@@ -37,7 +37,9 @@
   <rect x="16" y="48" width="290" height="32" rx="6" fill="#1b1e22" stroke="#2b3036"/>
   <circle cx="33" cy="63" r="5" fill="none" stroke="#8d959e" stroke-width="1.5"/>
   <path d="M37 67 l4 4" stroke="#8d959e" stroke-width="1.5"/>
-  <text x="50" y="68" class="t3">Rechercher un son   Ctrl+F</text>
+  <text x="50" y="68" class="t3">Rechercher un son</text>
+  <rect x="246" y="55" width="50" height="17" rx="4" class="chip"/>
+  <text x="271" y="67" text-anchor="middle" class="t2 small">Ctrl + F</text>
   <rect x="318" y="48" width="170" height="32" rx="6" fill="#22262b"/>
   <text x="332" y="68">Tri : Mon ordre</text>
   <path d="M470 61 l4 4 l4 -4" stroke="#b0b6bd" stroke-width="1.5" fill="none"/>
@@ -176,19 +178,17 @@
   <text x="1108" y="320" class="t3 small">0:02 / 0:03</text>
 
   <!-- Volumes -->
-  <path d="M880 560 h319" stroke="#2b3036"/>
-  <text x="896" y="590" class="t2">Casque</text>
-  <rect x="1010" y="584" width="120" height="4" rx="2" fill="#2b3036"/>
-  <rect x="1010" y="584" width="48" height="4" rx="2" fill="#e0a046"/>
-  <circle cx="1058" cy="586" r="6" fill="#e6e8eb"/>
-  <text x="1144" y="590" class="t2 small">80 %</text>
-  <text x="896" y="620" class="t2">Sons dans le micro</text>
+  <path d="M880 590 h319" stroke="#2b3036"/>
+  <text x="896" y="620" class="t2">Casque</text>
   <rect x="1010" y="614" width="120" height="4" rx="2" fill="#2b3036"/>
-  <rect x="1010" y="614" width="60" height="4" rx="2" fill="#e0a046"/>
-  <circle cx="1070" cy="616" r="6" fill="#e6e8eb"/>
-  <text x="1144" y="620" class="t2 small">100 %</text>
-  <text x="896" y="650" class="t3">Ta voix</text>
-  <rect x="1010" y="644" width="120" height="4" rx="2" fill="#2b3036" opacity="0.5"/>
+  <rect x="1010" y="614" width="48" height="4" rx="2" fill="#e0a046"/>
+  <circle cx="1058" cy="616" r="6" fill="#e6e8eb"/>
+  <text x="1144" y="620" class="t2 small">80 %</text>
+  <text x="896" y="650" class="t2">Sons dans le micro</text>
+  <rect x="1010" y="644" width="120" height="4" rx="2" fill="#2b3036"/>
+  <rect x="1010" y="644" width="60" height="4" rx="2" fill="#e0a046"/>
+  <circle cx="1070" cy="646" r="6" fill="#e6e8eb"/>
+  <text x="1144" y="650" class="t2 small">100 %</text>
   <text x="896" y="682" class="t3 small">Ce que les autres entendent</text>
   <rect x="896" y="692" width="288" height="6" rx="3" fill="#2b3036"/>
   <rect x="896" y="692" width="288" height="6" rx="3" fill="#e0a046" class="level"/>
@@ -198,5 +198,5 @@
   <g class="num"><circle cx="190" cy="186" r="13"/><text x="190" y="191">2</text></g>
   <g class="num"><circle cx="216" cy="98" r="13"/><text x="216" y="103">3</text></g>
   <g class="num"><circle cx="1180" cy="118" r="13"/><text x="1180" y="123">4</text></g>
-  <g class="num"><circle cx="1180" cy="548" r="13"/><text x="1180" y="553">5</text></g>
+  <g class="num"><circle cx="1180" cy="578" r="13"/><text x="1180" y="583">5</text></g>
 </svg>

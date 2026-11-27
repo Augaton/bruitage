@@ -1,6 +1,7 @@
 // The microphone filter (native/): status, install and uninstall, through native/mic-filter.ps1.
-// Install and uninstall need an administrator: they go through Windows' UAC prompt and leave
-// their JSON answer in a file.
+// Install and uninstall need an administrator: they go through Windows' UAC prompt and answer
+// with their exit code only, then the status is read as the user. The elevated run writes no file
+// in the user's folders: a link left there could turn that write onto a system file.
 //
 // The script and the filter DLL are embedded in the exe and written, for each run, to a new
 // folder of the user's temp directory, which anything running as the user can change. So
@@ -36,6 +37,13 @@ const DLL: Option<&[u8]> = None; // not built: the script answers "not-built"
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const TAMPERED: u32 = 3; // the launcher's exit code when the script on disk is not ours
+/// mic-filter.ps1's exit codes for its known errors.
+const SCRIPT_ERRORS: [(u32, &str); 4] = [
+    (10, "not-admin"),
+    (11, "not-built"),
+    (12, "no-mic"),
+    (13, "bad-dll"),
+];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FilterAction {
@@ -88,10 +96,15 @@ impl Staged {
         Ok(staged)
     }
 
-    /// PowerShell's -Command: reads the script once, checks its hash, runs those bytes.
+    /// PowerShell's -Command: reads the script once, checks its hash, runs those bytes. Modules
+    /// load only from PowerShell's own folder in System32: the user's PSModulePath starts with
+    /// Documents\WindowsPowerShell\Modules, where another program could plant a module that
+    /// replaces a command of the script, then run as administrator. Nothing before the script
+    /// uses a cmdlet, so no module is loaded until then.
     fn command(&self, args: &str) -> String {
         format!(
-            "$b=[IO.File]::ReadAllBytes({});\
+            "$env:PSModulePath=[IO.Path]::Combine($PSHOME,'Modules');\
+             $b=[IO.File]::ReadAllBytes({});\
              if([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($b)).Replace('-','') -ne '{}'){{exit {TAMPERED}}};\
              & ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString($b))) {args}",
             quote(&self.script),
@@ -144,19 +157,24 @@ fn parse(text: &str) -> FilterStatus {
     }
 }
 
-fn status_from(staged: &Staged) -> FilterStatus {
-    let out = Command::new(powershell())
+/// PowerShell running the staged script as the user, without a window.
+fn as_user(staged: &Staged, args: &str) -> Command {
+    let mut command = Command::new(powershell());
+    command
         .args([
             "-NoProfile",
             "-NonInteractive",
             "-ExecutionPolicy",
             "Bypass",
             "-Command",
-            &staged.command("-Action status"),
+            &staged.command(args),
         ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output();
-    match out {
+        .creation_flags(CREATE_NO_WINDOW);
+    command
+}
+
+fn status_from(staged: &Staged) -> FilterStatus {
+    match as_user(staged, "-Action status").output() {
         Ok(o) if o.status.code() == Some(TAMPERED as i32) => failed("tampered"),
         Ok(o) => parse(&String::from_utf8_lossy(&o.stdout)),
         Err(e) => failed(&e.to_string()),
@@ -177,15 +195,13 @@ pub fn run(action: FilterAction) -> FilterStatus {
         Ok(s) => s,
         Err(e) => return failed(&e),
     };
-    let out = staged.dir.join("result.json");
     let mut args = format!(
-        "-Action {} -Out {}",
+        "-Action {}",
         if action == FilterAction::Install {
             "install"
         } else {
             "uninstall"
-        },
-        quote(&out)
+        }
     );
     if let (Some(dll), Some(bytes)) = (&staged.dll, DLL) {
         args += &format!(" -Source {} -SourceHash '{}'", quote(dll), sha256(bytes));
@@ -197,9 +213,10 @@ pub fn run(action: FilterAction) -> FilterStatus {
     match run_elevated(&params) {
         None => failed("cancelled"), // the UAC prompt was declined
         Some(TAMPERED) => failed("tampered"),
-        Some(_) => match fs::read_to_string(&out) {
-            Ok(text) => parse(&text),
-            Err(_) => failed("no-result"),
+        Some(0) => status_from(&staged), // the new state, read as the user
+        Some(code) => match SCRIPT_ERRORS.iter().find(|(c, _)| *c == code) {
+            Some((_, error)) => failed(error),
+            None => failed(&format!("le script a échoué (code {code})")),
         },
     }
 }
@@ -279,6 +296,35 @@ mod tests {
         let dir = staged.dir.clone();
         drop(staged);
         assert!(!dir.exists());
+    }
+
+    #[test]
+    fn the_script_exits_with_the_codes_known_here() {
+        for (code, error) in SCRIPT_ERRORS {
+            assert!(SCRIPT.contains(&format!("'{error}' = {code}")), "{error}");
+        }
+    }
+
+    #[test]
+    fn modules_come_from_system32_only() {
+        // What another program could leave in a folder of the user's PSModulePath (Documents\
+        // WindowsPowerShell\Modules comes first): the module that holds ConvertTo-Json.
+        let staged = Staged::new(false).unwrap();
+        let modules = staged.dir.join("modules");
+        let fake = modules.join("Microsoft.PowerShell.Utility");
+        fs::create_dir_all(&fake).unwrap();
+        fs::write(
+            fake.join("Microsoft.PowerShell.Utility.psm1"),
+            "function ConvertTo-Json { 'hijacked' }",
+        )
+        .unwrap();
+        let out = as_user(&staged, "-Action status")
+            .env("PSModulePath", &modules)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(!text.contains("hijacked"), "{text}");
+        assert!(parse(&text).error != "no-result", "{text}");
     }
 
     #[test]

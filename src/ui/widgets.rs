@@ -2,8 +2,8 @@
 use std::ops::RangeInclusive;
 
 use eframe::egui::{
-    self, Align2, Button, Color32, CornerRadius, FontId, Id, Rect, Response, RichText, Role, Sense,
-    Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2,
+    self, Align2, Button, Color32, ComboBox, CornerRadius, FontId, Id, Rect, Response, RichText,
+    Role, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2,
     text::{LayoutJob, TextFormat, TextWrapping},
     vec2,
 };
@@ -87,6 +87,19 @@ pub fn slider(
         p.circle_stroke(pos2(x, y), KNOB + 3.0, Stroke::new(1.5, ACCENT));
     }
     resp
+}
+
+/// A drop-down list with the thin Windows chevron, in place of egui's filled triangle.
+pub fn combo<'a>(id_salt: &str) -> ComboBox<'a> {
+    ComboBox::from_id_salt(id_salt).icon(|ui, rect, _, _| {
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            I_CHEVRON,
+            icon_font(10.0),
+            TEXT_2,
+        );
+    })
 }
 
 pub fn primary(ui: &mut Ui, text: &str) -> Response {

@@ -6,10 +6,12 @@
 #                      on every active microphone whose effect slot is free or holds Soundpad's.
 #   -Action uninstall  administrator. Gives each microphone back the effect it had before.
 # install and uninstall restart the Windows audio service: sound cuts out for a second or two.
-# The result is one line of JSON, on stdout or in the -Out file (an elevated run has no stdout).
+# The result is one line of JSON on stdout. An elevated run has no stdout, and writes nothing in
+# the user's folders, where its file could be redirected onto a system file: its exit code is its
+# whole answer (0 done, 10 to 13 the known errors below, 1 any other), and the app then asks for
+# the status as the user.
 param(
   [Parameter(Mandatory = $true)][ValidateSet('status', 'install', 'uninstall')][string]$Action,
-  [string]$Out,
   [string]$Source,     # the DLL to install
   [string]$SourceHash  # its SHA-256, checked once copied where only administrators can write
 )
@@ -172,6 +174,9 @@ try {
 } catch {
   $result = @{ ok = $false; error = "$($_.Exception.Message)" }
 }
-$json = $result | ConvertTo-Json -Compress
-if ($Out) { [IO.File]::WriteAllText($Out, $json, (New-Object Text.UTF8Encoding $false)) } else { $json }
-if (-not $result.ok) { exit 1 }
+$result | ConvertTo-Json -Compress
+if (-not $result.ok) {
+  $codes = @{ 'not-admin' = 10; 'not-built' = 11; 'no-mic' = 12; 'bad-dll' = 13 } # as in filter.rs
+  if ($codes.ContainsKey($result.error)) { exit $codes[$result.error] }
+  exit 1
+}

@@ -2,8 +2,8 @@
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use eframe::egui::{
-    self, Button, ComboBox, Context, Frame, Grid, Id, Key, Margin, Modal, RichText, ScrollArea,
-    Stroke, TextEdit, Ui, vec2,
+    self, Button, Context, Frame, Grid, Id, Key, Margin, Modal, RichText, ScrollArea, Stroke,
+    TextEdit, Ui, vec2,
 };
 
 use super::capture::{Capture, Target};
@@ -140,7 +140,7 @@ fn device_combo(ui: &mut Ui, id: &str, saved: &mut Device, names: &[String], def
     } else {
         current.clone()
     };
-    ComboBox::from_id_salt(id)
+    combo(id)
         .selected_text(text)
         .width(ui.available_width())
         .show_ui(ui, |ui| {
@@ -169,7 +169,7 @@ fn cable_combo(ui: &mut Ui, cable: &mut Cable, names: &[String]) {
         (_, Some(n)) => n.clone(),
         _ => "Désactivé".to_string(),
     };
-    ComboBox::from_id_salt("cable")
+    combo("cable")
         .selected_text(text)
         .width(ui.available_width())
         .show_ui(ui, |ui| {
@@ -384,7 +384,7 @@ impl App {
                 });
                 ui.add_space(10.0);
                 field_label(ui, "Si on le relance pendant qu’il joue");
-                ComboBox::from_id_salt("mode")
+                combo("mode")
                     .selected_text(ed.mode.label())
                     .width(ui.available_width())
                     .show_ui(ui, |ui| {
@@ -602,7 +602,7 @@ impl App {
 
                 section(ui, "Lecture");
                 field_label(ui, "Quand on relance un son qui joue déjà");
-                ComboBox::from_id_salt("default-mode").selected_text(s.default_mode.label()).width(ui.available_width()).show_ui(ui, |ui| {
+                combo("default-mode").selected_text(s.default_mode.label()).width(ui.available_width()).show_ui(ui, |ui| {
                     for m in MODES {
                         ui.selectable_value(&mut s.default_mode, m, m.label());
                     }

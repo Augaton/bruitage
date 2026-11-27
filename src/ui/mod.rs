@@ -13,9 +13,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use eframe::egui::{
-    self, Align, Align2, CentralPanel, ComboBox, Context, CursorIcon, Frame, Id, Key,
-    KeyboardShortcut, Label, Layout, Margin, Modifiers, Panel, Rect, RichText, ScrollArea, Sense,
-    Stroke, StrokeKind, TextEdit, Ui, ViewportCommand, pos2, vec2,
+    self, Align, Align2, CentralPanel, Context, CursorIcon, Frame, Id, Key, KeyboardShortcut,
+    Label, Layout, Margin, Modifiers, Panel, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind,
+    TextEdit, Ui, ViewportCommand, pos2, vec2,
 };
 
 use crate::audio::engine::Status;
@@ -123,7 +123,10 @@ impl App {
                     ctx.send_viewport_cmd(ViewportCommand::Focus);
                     ctx.request_repaint();
                 }
-                tray::Command::StopAll => core.engine.stop_all(),
+                tray::Command::StopAll => {
+                    core.engine.stop_all();
+                    ctx.request_repaint(); // paused voices keep no repaint loop going
+                }
                 tray::Command::Quit => {
                     quitting.store(true, Ordering::Relaxed);
                     ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -239,7 +242,7 @@ impl App {
 
     // ---------- Top bar ----------
 
-    fn top_bar(&mut self, ui: &mut Ui) {
+    fn top_bar(&mut self, ui: &mut Ui, playing: bool) {
         Panel::top("top")
             .exact_size(56.0)
             .show_separator_line(false)
@@ -258,10 +261,15 @@ impl App {
                                 );
                                 let edit = ui.add(
                                     TextEdit::singleline(&mut self.query)
-                                        .hint_text("Rechercher un son   Ctrl+F")
+                                        .hint_text("Rechercher un son")
                                         .frame(Frame::NONE)
+                                        .align(Align2::LEFT_CENTER)
                                         .desired_width(280.0),
                                 );
+                                if self.query.is_empty() && !edit.has_focus() {
+                                    let y = edit.rect.center().y;
+                                    key_chip(ui, edit.rect.right(), y, "Ctrl + F", false);
+                                }
                                 if std::mem::take(&mut self.focus_search) {
                                     edit.request_focus();
                                 }
@@ -280,7 +288,7 @@ impl App {
                                 }
                             });
                         });
-                    ComboBox::from_id_salt("sort")
+                    combo("sort")
                         .selected_text(format!("Tri : {}", self.sort.label()))
                         .width(170.0)
                         .show_ui(ui, |ui| {
@@ -291,7 +299,13 @@ impl App {
                         .response
                         .on_hover_text("« Mon ordre » : glisse un son pour le déplacer");
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if danger(ui, "Tout arrêter")
+                        // In red only when there is something to stop.
+                        let stop = if playing {
+                            danger(ui, "Tout arrêter")
+                        } else {
+                            ui.button("Tout arrêter")
+                        };
+                        if stop
                             .on_hover_text(self.global_hint(crate::model::GlobalAction::StopAll))
                             .clicked()
                         {
@@ -426,7 +440,6 @@ impl App {
 
     fn sidebar(&mut self, ui: &mut Ui, snap: &Snapshot) {
         let lib = &snap.lib;
-        ui.add_space(4.0);
         let favorites = lib.sounds.iter().filter(|s| s.favorite).count();
         self.category_row(
             ui,
@@ -1002,7 +1015,7 @@ impl App {
         });
         ui.add_space(6.0);
         if voices.is_empty() {
-            ui.label(RichText::new("Rien en cours. Clique sur un son ou utilise un raccourci : plusieurs sons peuvent jouer en même temps.").color(TEXT_3));
+            ui.label(RichText::new("Rien ne joue.").color(TEXT_3));
             return;
         }
         ScrollArea::vertical()
@@ -1161,49 +1174,44 @@ impl App {
         let filter = s.cable_device == Cable::Filter;
         let label_w = 128.0;
         let value_w = 44.0;
-        let row =
-            |ui: &mut Ui, label: &str, value: f64, enabled: bool, hint: &str| -> Option<f32> {
-                let mut changed = None;
-                ui.horizontal(|ui| {
-                    ui.add_enabled_ui(enabled, |ui| {
-                        fixed_label(ui, label_w, RichText::new(label).color(TEXT_2))
-                            .on_hover_text(hint);
-                        let mut v = value as f32;
-                        if slider(
-                            ui,
-                            &mut v,
-                            0.0..=2.0,
-                            ui.available_width() - value_w - GAP,
-                            label,
-                        )
-                        .changed()
-                        {
-                            changed = Some((v * 100.0).round() / 100.0);
-                        }
-                        ui.label(RichText::new(pct(v)).color(TEXT_2).size(12.0));
-                    });
-                });
-                changed
-            };
-        let monitor = row(ui, "Casque", s.monitor_volume, true, "Ce que tu entends");
+        let row = |ui: &mut Ui, label: &str, value: f64, hint: &str| -> Option<f32> {
+            let mut changed = None;
+            ui.horizontal(|ui| {
+                fixed_label(ui, label_w, RichText::new(label).color(TEXT_2)).on_hover_text(hint);
+                let mut v = value as f32;
+                if slider(
+                    ui,
+                    &mut v,
+                    0.0..=2.0,
+                    ui.available_width() - value_w - GAP,
+                    label,
+                )
+                .changed()
+                {
+                    changed = Some((v * 100.0).round() / 100.0);
+                }
+                ui.label(RichText::new(pct(v)).color(TEXT_2).size(12.0));
+            });
+            changed
+        };
+        let monitor = row(ui, "Casque", s.monitor_volume, "Ce que tu entends");
         let cable = row(
             ui,
             "Sons dans le micro",
             s.cable_volume,
-            true,
             "Le volume des sons pour les autres",
         );
-        let voice = row(
-            ui,
-            "Ta voix",
-            s.mic_volume,
-            !filter,
-            if filter {
-                "Avec le filtre, ta voix passe déjà par ton vrai micro : l’appli n’y touche pas."
-            } else {
-                "Ta voix, mélangée dans le micro virtuel"
-            },
-        );
+        // With the filter, the voice goes through the real microphone untouched: no slider.
+        let voice = if filter {
+            None
+        } else {
+            row(
+                ui,
+                "Ta voix",
+                s.mic_volume,
+                "Ta voix, mélangée dans le micro virtuel",
+            )
+        };
         if monitor.is_some() || cable.is_some() || voice.is_some() {
             self.core.edit(|lib| {
                 let s = &mut lib.settings;
@@ -1230,7 +1238,8 @@ impl App {
         );
         let level = self.core.engine.take_level(CABLE);
         self.meter = level.max(self.meter * 0.82);
-        if self.meter < 1e-4 {
+        if self.meter < 1e-3 {
+            // -60 dBFS, the meter's floor: below, it draws nothing and need not be redrawn.
             self.meter = 0.0;
         }
         meter(ui, self.meter, "Niveau des sons envoyés aux autres");
@@ -1434,7 +1443,7 @@ impl eframe::App for App {
         self.seeking
             .retain(|id, _| voices.iter().any(|v| v.id == *id));
 
-        self.top_bar(ui);
+        self.top_bar(ui, !voices.is_empty());
         self.banner(ui, lib, &status);
         Panel::left("categories")
             .resizable(false)
@@ -1459,9 +1468,10 @@ impl eframe::App for App {
             )
             .show(ui, |ui| self.playing(ui, lib, &voices));
         CentralPanel::default()
+            // 2 + the 14 kept for the scroll bar: as far from the right column as from the left.
             .frame(Frame::new().fill(BG).inner_margin(Margin {
                 left: 8,
-                right: 16,
+                right: 2,
                 top: 4,
                 bottom: 0,
             }))
@@ -1470,7 +1480,9 @@ impl eframe::App for App {
         self.dialogs(&ctx, &snap, &status);
         self.drop_overlay(&ctx);
         self.toasts_ui(&ctx);
-        if !voices.is_empty() || self.meter > 0.0 || self.capture.is_some() {
+        // Paused voices do not move: a pause or a stop from elsewhere asks for a repaint itself.
+        let moving = voices.iter().any(|v| !v.paused);
+        if moving || self.meter > 0.0 || self.capture.is_some() {
             ctx.request_repaint_after(Duration::from_millis(33));
         }
     }

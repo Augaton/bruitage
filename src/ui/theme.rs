@@ -50,6 +50,7 @@ pub const I_SAVE: &str = "\u{E74E}";
 pub const I_WARNING: &str = "\u{E7BA}";
 pub const I_CHECK: &str = "\u{E73E}";
 pub const I_UPDATE: &str = "\u{E896}"; // download
+pub const I_CHEVRON: &str = "\u{E70D}"; // down
 
 pub fn strong() -> FontFamily {
     FontFamily::Name("strong".into())

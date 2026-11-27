@@ -10,6 +10,15 @@ huitième exécution de la CI pour la 0.3.
   avec Windows suit. Si Soundpad Improved est encore ouvert, Bruitage demande de le quitter d'abord.
 - Le filtre micro garde ses noms internes : un filtre déjà installé continue de marcher.
 - Licence MIT, README complet, guide de contribution.
+- Interface plus nette : « Tout arrêter » n'est rouge que si un son joue, le curseur « Ta voix »
+  disparaît avec le filtre (il n'agissait pas), chevron fin dans les listes, raccourci de recherche
+  en pastille, grille alignée sur la colonne des catégories et marges égales de chaque côté.
+- Sécurité du filtre micro : le PowerShell administrateur ne charge plus de modules que depuis
+  System32 (un module déposé dans Documents\WindowsPowerShell\Modules pouvait remplacer une de ses
+  commandes), et il n'écrit plus son résultat dans le dossier temporaire de l'utilisateur, où un
+  lien aurait pu détourner cette écriture vers un fichier système.
+- La fenêtre ne se redessine plus en continu pour un souffle de micro trop faible pour l'indicateur
+  de niveau, ni pour des sons en pause.
 
 ## 0.3 — 30 octobre 2026
 
