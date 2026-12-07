@@ -105,6 +105,41 @@ fn orphan_clips(removed: &[Sound], kept: &[Sound], dir: &Path) -> Vec<String> {
         .collect()
 }
 
+fn upload(server: &Server, sound: &Sound) -> Result<(), String> {
+    // Only what the app would open as a sound is ever sent.
+    if !store::is_audio_path(Path::new(&sound.path)) {
+        return Err("ce fichier ne peut pas être partagé".into());
+    }
+    let size = std::fs::metadata(&sound.path)
+        .map_err(|e| e.to_string())?
+        .len();
+    if size > link::MAX_SOUND_BYTES as u64 {
+        return Err("fichier trop gros".into());
+    }
+    let cut = sound.start > 0.0 || sound.end.is_some();
+    let audio = if cut {
+        // What was cut away never leaves the computer.
+        let pcm = std::panic::catch_unwind(|| decode::decode(&sound.path))
+            .unwrap_or_else(|_| Err("fichier illisible".into()))?;
+        pcm.wav_between(sound.start, sound.end)
+    } else {
+        std::fs::read(&sound.path).map_err(|e| e.to_string())?
+    };
+    let id = server.upload(&sound.title, &audio).map_err(|e| {
+        if cut && e == "fichier trop gros" {
+            "la partie gardée est trop longue pour le serveur (environ 50 s au plus)".into()
+        } else {
+            e
+        }
+    })?;
+    if sound.image
+        && let Some(png) = images::path(&sound.id).and_then(|p| std::fs::read(p).ok())
+    {
+        server.set_image(&id, &png)?;
+    }
+    Ok(())
+}
+
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -1023,31 +1058,39 @@ impl Core {
         });
     }
 
-    /// Sends one of your sounds, and its picture, to the friends.
-    pub fn share(self: &Arc<Core>, sound_id: &str) {
-        let Some(sound) = self.read(|l| l.sound(sound_id).cloned()) else {
-            return;
-        };
+    /// Sends one of your sounds, the part you kept and its picture, to the friends.
+    pub fn share(self: &Arc<Core>, sound: Sound) {
         self.toast(format!("Envoi de « {} »…", sound.title), false);
         self.with_server(move |core, server| {
-            // Only what the app would open as a sound is ever sent.
-            if !store::is_audio_path(Path::new(&sound.path)) {
-                return Err("ce fichier ne peut pas être partagé".into());
-            }
-            let size = std::fs::metadata(&sound.path)
-                .map_err(|e| e.to_string())?
-                .len();
-            if size > link::MAX_SOUND_BYTES as u64 {
-                return Err("fichier trop gros".into());
-            }
-            let audio = std::fs::read(&sound.path).map_err(|e| e.to_string())?;
-            let id = server.upload(&sound.title, &audio)?;
-            if sound.image
-                && let Some(png) = images::path(&sound.id).and_then(|p| std::fs::read(p).ok())
-            {
-                server.set_image(&id, &png)?;
-            }
+            upload(&server, &sound)?;
             core.toast(format!("« {} » partagé", sound.title), false);
+            Ok(())
+        });
+    }
+
+    /// One after the other: a failed sound does not stop the rest.
+    pub fn share_all(self: &Arc<Core>, sounds: Vec<Sound>) {
+        self.toast(format!("Envoi de {} sons…", sounds.len()), false);
+        self.with_server(move |core, server| {
+            let (mut sent, mut already, mut failures) = (0, 0, 0);
+            for sound in &sounds {
+                match upload(&server, sound) {
+                    Ok(()) => (sent, failures) = (sent + 1, 0),
+                    Err(e) if e == "déjà présent" => (already, failures) = (already + 1, 0),
+                    Err(e) => {
+                        failures += 1;
+                        core.toast(format!("« {} » : {e}", sound.title), true);
+                        if failures == 3 {
+                            break; // the server is down or full
+                        }
+                    }
+                }
+            }
+            let mut text = format!("{sent} son{} partagé{0}", if sent > 1 { "s" } else { "" });
+            if already > 0 {
+                text += &format!(", {already} déjà en ligne");
+            }
+            core.toast(text, false);
             Ok(())
         });
     }

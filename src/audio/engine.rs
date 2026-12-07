@@ -509,6 +509,7 @@ fn app_process(
         && loopback::is_running(&loopback::AppSource {
             exe: exe.clone(),
             pid: *pid,
+            heard: false,
         })
     {
         return Some((exe.clone(), *pid));

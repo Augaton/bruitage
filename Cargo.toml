@@ -1,6 +1,6 @@
 [package]
 name = "bruitage"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2024"
 description = "Soundboard polyphonique pour Windows : plusieurs sons à la fois, envoyés dans le vrai micro, raccourcis globaux, import de la bibliothèque Soundpad."
 publish = false

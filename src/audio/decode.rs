@@ -83,6 +83,30 @@ impl Pcm {
         peaks
     }
 
+    /// The part from `start` to `end` seconds as a WAV file, faded over 5 ms where it was cut.
+    /// A part that does not fit the sound gives all of it, as when playing.
+    pub fn wav_between(&self, start: f64, end: Option<f64>) -> Vec<u8> {
+        const FADE: usize = RATE as usize / 200;
+        let frames = self.frames();
+        let at = |t: f64| ((t * f64::from(RATE)).max(0.0) as usize).min(frames);
+        let (mut first, mut last) = (at(start), end.map_or(frames, at));
+        if last <= first {
+            (first, last) = (0, frames);
+        }
+        let mut stereo = Vec::with_capacity((last - first) * 2);
+        for i in first..last {
+            let mut gain = 1.0;
+            if first > 0 {
+                gain *= ((i - first) as f32 / FADE as f32).min(1.0);
+            }
+            if last < frames {
+                gain *= ((last - i) as f32 / FADE as f32).min(1.0);
+            }
+            stereo.extend(self.frame(i).map(|s| s * gain));
+        }
+        wav(&stereo)
+    }
+
     pub fn bytes(&self) -> usize {
         self.samples.len() * 2
     }
@@ -251,6 +275,17 @@ mod tests {
         let peaks = pcm.peaks(4);
         assert_eq!(peaks.len(), 4);
         assert!((peaks[0] - 0.5).abs() < 0.01 && (peaks[3] - 1.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn only_the_part_kept_is_written() {
+        let pcm = Pcm::new(&vec![0.5; 96000], 1.0); // 1 s
+        let part = pcm.wav_between(0.25, Some(0.75));
+        assert_eq!(part.len(), 44 + 24000 * 4);
+        let sample = |i: usize| i16::from_le_bytes([part[44 + 4 * i], part[45 + 4 * i]]);
+        assert_eq!(sample(0), 0); // faded in
+        assert!((sample(12000) - 16384).abs() <= 2);
+        assert_eq!(pcm.wav_between(5.0, None).len(), 44 + 48000 * 4); // does not fit: all
     }
 
     #[test]

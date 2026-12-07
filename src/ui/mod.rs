@@ -904,7 +904,7 @@ impl App {
             all_favorite &= s.favorite;
         }
         let plural = if n > 1 { "s" } else { "" };
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(
                 RichText::new(format!("{n} son{plural} sélectionné{plural}"))
                     .family(strong())
@@ -968,6 +968,23 @@ impl App {
                     }
                 });
                 self.core.save();
+            }
+            let share = ui
+                .add_enabled(
+                    self.core.server().is_ok(),
+                    egui::Button::new(format!("Partager ({n})")),
+                )
+                .on_hover_text("Envoie la partie jouée de chacun dans la bibliothèque de tes amis")
+                .on_disabled_hover_text("Connecte-toi d’abord à la bibliothèque : « En ligne »");
+            if share.clicked() {
+                let sounds = lib
+                    .sounds
+                    .iter()
+                    .filter(|s| self.selected.contains(&s.id))
+                    .cloned()
+                    .collect();
+                self.core.share_all(sounds);
+                self.selected.clear();
             }
             if danger(ui, "Retirer de la bibliothèque").clicked() {
                 self.confirm = Some(Confirm::RemoveSounds {
@@ -1285,12 +1302,13 @@ impl App {
                         .truncate()
                         .show_ui(ui, |ui| {
                             if self.apps.is_empty() {
-                                hint(
-                                    ui,
-                                    "Aucune appli n’a de son : lance la lecture, puis rouvre.",
-                                );
+                                hint(ui, "Aucune appli ouverte.");
                             }
-                            for a in &self.apps {
+                            let silent = self.apps.iter().position(|a| !a.heard);
+                            for (i, a) in self.apps.iter().enumerate() {
+                                if silent == Some(i) {
+                                    hint(ui, "Sans son pour l’instant");
+                                }
                                 let on = chosen.as_deref() == Some(a.exe.as_str());
                                 if ui.selectable_label(on, a.label()).clicked() {
                                     picked = Some(a.exe.clone());

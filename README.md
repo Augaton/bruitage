@@ -76,7 +76,8 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 **Envoyer aux autres**
 
 - **Rejouer une appli en direct** : le son d'un navigateur, d'un lecteur ou d'un jeu passe dans ton
-  micro (Windows 10 2004 ou plus récent). Un navigateur est capté en entier, tous onglets compris.
+  micro (Windows 10 2004 ou plus récent). Un navigateur est capté en entier, tous onglets compris. La liste
+  montre d'abord les applis qui ont du son, puis les autres applis ouvertes.
 - **Garder les 15 dernières secondes** de l'appli rejouée : elles deviennent un nouveau son, prêt à
   découper. Retirer ce son efface aussi son fichier.
 - **Les sons dans ton vrai micro** : un filtre Windows les ajoute au micro, et toutes les applis les
@@ -93,7 +94,8 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 
 - **Une image par son**, prise sur Voicemod Tuna à l'import ou choisie par toi.
 - **Une bibliothèque entre amis**, sur ton propre serveur et sur invitation : écouter (au casque
-  seulement), ajouter, partager. Voir [server/](server/README.md).
+  seulement), ajouter, partager un son ou plusieurs d'un coup. Seule la partie jouée d'un son découpé
+  est envoyée. Voir [server/](server/README.md).
 - **Import de Soundpad en un clic** : sons, catégories et raccourcis. Le fichier de Soundpad est
   seulement lu, jamais modifié.
 - **Sons en ligne** : colle le lien d'un son Voicemod Tuna ou MyInstants, ou d'un fichier audio, et

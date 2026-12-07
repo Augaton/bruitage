@@ -451,7 +451,7 @@ impl App {
                                 && ui
                                     .button("Partager")
                                     .on_hover_text(
-                                        "L’envoie, en entier, dans la bibliothèque de tes amis",
+                                        "Envoie la partie jouée dans la bibliothèque de tes amis",
                                     )
                                     .clicked();
                         });
@@ -612,8 +612,14 @@ impl App {
         if forget {
             self.core.remove_image(&id);
         }
-        if share {
-            self.core.share(&id);
+        if share && let Some(ed) = &self.editor {
+            let mut s = sound.clone();
+            let title = ed.title.trim();
+            if !title.is_empty() {
+                s.title = title.to_string();
+            }
+            (s.start, s.end) = ed.cut(ed.total().or(sound.duration));
+            self.core.share(s);
         }
         if capture {
             self.start_capture(Target::Sound);

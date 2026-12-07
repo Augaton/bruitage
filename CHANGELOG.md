@@ -3,6 +3,13 @@
 Chaque version mineure est publiée en plusieurs Releases, une par push sur `main` : 0.3.8 est la
 huitième exécution de la CI pour la 0.3.
 
+## 0.9 — 7 décembre 2026
+
+- **« Partager » n'envoie que la partie jouée** d'un son découpé.
+- **Partager plusieurs sons d'un coup** : sélectionne-les, puis « Partager ».
+- **Toutes les applis ouvertes** sont proposées à rejouer, même celles qui n'ont encore rien joué.
+- Corrigé : une sortie audio récalcitrante pouvait vider la liste des applis.
+
 ## 0.8 — 7 décembre 2026
 
 - **Nouvelle disposition** : les sons en tuiles (six colonnes dans la plus petite fenêtre), la
