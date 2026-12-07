@@ -213,7 +213,7 @@ class Apo final : public IAudioProcessingObject,
   }
 
   // The voice, before the sounds join it: noise reduced when the app asks (10 ms later than it
-  // came in, 30 in all: gate.h), and its level reported, so the app can lower the sounds while you speak. Without a
+  // came in, 60 in all: gate.h), and its level reported, so the app can lower the sounds while you speak. Without a
   // live app, the microphone is not touched. True when `d` was rewritten.
   bool voice(float* d, UINT32 frames) {
     SpiRing* r = ring_;

@@ -1014,8 +1014,11 @@ struct VoiceGate {
     gain: f32,      // closed until a voice comes
     hold: u32,      // frames of 10 ms it stays open after the last voiced one
     row: u32,       // voiced frames in a row
-    late: Vec<f32>, // the frame before: the gate opens ahead of the word
+    late: Vec<f32>, // GATE_LATE frames held back: the gate opens ahead of the word
+    at: usize,      // the oldest of them
 }
+
+const GATE_LATE: usize = 4;
 
 impl Default for VoiceGate {
     fn default() -> VoiceGate {
@@ -1023,15 +1026,16 @@ impl Default for VoiceGate {
             gain: 0.0,
             hold: 0,
             row: 0,
-            late: vec![0.0; DenoiseState::FRAME_SIZE],
+            late: vec![0.0; GATE_LATE * DenoiseState::FRAME_SIZE],
+            at: 0,
         }
     }
 }
 
 impl VoiceGate {
     /// `probability` is what RNNoise returned for `frame`. A click can pass for a voice during
-    /// one frame, not three; once open, a lesser doubt keeps it open. Leaves in `frame` the
-    /// previous one, gated.
+    /// one frame, not three; once open, a lesser doubt keeps it open. Leaves in `frame` the one
+    /// given GATE_LATE calls ago, gated.
     fn run(&mut self, frame: &mut [f32], probability: f32) {
         self.row = if probability >= 0.9 { self.row + 1 } else { 0 };
         if self.row >= 3 || (self.hold > 0 && probability >= 0.6) {
@@ -1046,10 +1050,15 @@ impl VoiceGate {
         } else {
             1.0 / 2400.0
         };
-        for (x, late) in frame.iter_mut().zip(&mut self.late) {
+        let oldest = &mut self.late[self.at * DenoiseState::FRAME_SIZE..];
+        for (x, late) in frame.iter_mut().zip(oldest) {
             self.gain += (target - self.gain) * step;
             std::mem::swap(x, late);
             *x *= self.gain;
+        }
+        self.at = (self.at + 1) % GATE_LATE;
+        if target == 0.0 && self.gain < 1e-4 {
+            self.gain = 0.0; // not down into denormals, slow to compute
         }
     }
 }
@@ -1233,11 +1242,17 @@ mod tests {
             assert_eq!(frame(0.2, 0.5), 0.0, "noise");
             assert_eq!(frame(0.95, 0.5), 0.0, "one frame is a click");
         }
-        frame(0.2, 0.5);
+        for _ in 0..4 {
+            frame(0.2, 0.1);
+        }
         frame(0.95, 0.7); // the word starts
         frame(0.95, 0.5);
-        assert!(frame(0.95, 0.5) > 0.4, "open");
-        assert!(frame(0.7, 0.5) > 0.4, "kept open by a lesser doubt");
+        frame(0.95, 0.5); // sure of it: the gate opens
+        frame(0.7, 0.5);
+        assert!(
+            (frame(0.7, 0.5) - 0.7).abs() < 0.01,
+            "its start comes out whole"
+        );
         for _ in 0..28 {
             frame(0.0, 0.5);
         }
@@ -1245,7 +1260,7 @@ mod tests {
         for _ in 0..100 {
             frame(0.0, 0.5);
         }
-        assert!(frame(0.0, 0.5) < 1e-3, "then closed");
+        assert_eq!(frame(0.0, 0.5), 0.0, "then closed");
     }
 
     #[test]

@@ -687,7 +687,7 @@ impl App {
                     } else if matches!(live, FilterLive::Live(rate) if rate != 48000) {
                         hint(ui, "Ton micro n’est pas en 48 000 Hz : la réduction ne s’applique pas. Change son format dans Windows : Son, ton micro, Propriétés, Avancé.");
                     } else {
-                        hint(ui, "Ne laisse passer que ta voix : ventilateur, clavier et souffle sont coupés. Active tant que Bruitage est ouvert, avec 30 ms de retard.");
+                        hint(ui, "Ne laisse passer que ta voix : ventilateur, clavier et souffle sont coupés. Active tant que Bruitage est ouvert, avec 60 ms de retard.");
                     }
                 }
                 ui.checkbox(&mut s.ducking, "Baisser les sons et l’appli rejouée quand je parle");
