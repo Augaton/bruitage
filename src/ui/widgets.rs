@@ -363,6 +363,90 @@ pub fn cover(ui: &Ui, rect: Rect, title: &str, picture: Option<&TextureHandle>) 
     );
 }
 
+pub const TILE: Vec2 = vec2(152.0, 104.0);
+const TILE_ICON: f32 = 40.0;
+
+/// One application of the picker: its icon, its name, the title of one of its windows. The
+/// `selected` one is the one sent now.
+pub fn app_tile(
+    ui: &mut Ui,
+    name: &str,
+    title: &str,
+    icon: Option<&TextureHandle>,
+    selected: bool,
+) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(TILE, Sense::click());
+    resp.widget_info(|| {
+        let label = if title.is_empty() {
+            name.to_string()
+        } else {
+            format!("{name}, {title}")
+        };
+        let mut info = WidgetInfo::labeled(Role::Button, true, label);
+        info.selected = selected.then_some(true);
+        info
+    });
+    let fill = match (selected, resp.hovered()) {
+        (true, _) => ACCENT_SOFT,
+        (false, true) => SURFACE_3,
+        (false, false) => SURFACE_2,
+    };
+    let p = ui.painter();
+    p.rect_filled(rect, RADIUS, fill);
+    if selected || resp.has_focus() {
+        p.rect_stroke(rect, RADIUS, Stroke::new(2.0, ACCENT), StrokeKind::Inside);
+    }
+    let picture = Rect::from_center_size(
+        pos2(rect.center().x, rect.top() + 14.0 + TILE_ICON / 2.0),
+        Vec2::splat(TILE_ICON),
+    );
+    cover(ui, picture, name, icon);
+
+    let width = rect.width() - 16.0;
+    let mut y = picture.bottom() + 8.0;
+    for (text, font, color) in [
+        (name, FontId::new(13.0, strong()), TEXT),
+        (title, FontId::proportional(11.5), TEXT_3),
+    ] {
+        let mut job = LayoutJob::single_section(
+            text.to_string(),
+            TextFormat {
+                font_id: font,
+                color,
+                ..Default::default()
+            },
+        );
+        job.wrap = TextWrapping {
+            max_width: width,
+            max_rows: 1,
+            break_anywhere: true,
+            overflow_character: Some('…'),
+        };
+        let galley = ui.painter().layout_job(job);
+        let (w, h) = (galley.size().x, galley.size().y);
+        ui.painter()
+            .galley(pos2(rect.center().x - w / 2.0, y), galley, color);
+        y += h + 3.0;
+    }
+    if selected {
+        let at = pos2(rect.right() - 14.0, rect.top() + 14.0);
+        let p = ui.painter();
+        p.circle_filled(at, 9.0, ACCENT);
+        p.text(
+            at,
+            Align2::CENTER_CENTER,
+            I_CHECK,
+            icon_font(11.0),
+            ACCENT_TEXT,
+        );
+    }
+    resp.on_hover_text(if title.is_empty() {
+        name.to_string()
+    } else {
+        format!("{name}\n{title}")
+    })
+}
+
 pub struct Pad<'a> {
     pub title: &'a str,
     pub picture: Option<&'a TextureHandle>,
@@ -638,6 +722,42 @@ mod tests {
         press(Some(egui::Key::ArrowRight));
         let (a, b) = press(Some(egui::Key::ArrowRight));
         assert!((a - 1.2).abs() < 1e-4 && b == 4.0, "{a} {b}");
+    }
+
+    #[test]
+    fn a_tile_is_chosen_with_the_keyboard_and_only_the_focused_one() {
+        let ctx = egui::Context::default();
+        let mut chosen = Vec::new();
+        let mut frame = |key: Option<egui::Key>| {
+            let events = key
+                .map(|key| egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                })
+                .into_iter()
+                .collect();
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                // A title, none, and the one already chosen: each must lay out and answer alike.
+                for (name, title, on) in [("Spotify", "Premium", false), ("Steam", "", true)] {
+                    if app_tile(ui, name, title, None, on).clicked() {
+                        chosen.push(name);
+                    }
+                }
+            });
+            out.textures_delta.clear();
+        };
+        frame(None);
+        frame(Some(egui::Key::Tab)); // the first tile
+        frame(None);
+        frame(Some(egui::Key::Enter));
+        assert_eq!(chosen, ["Spotify"]);
     }
 
     #[test]

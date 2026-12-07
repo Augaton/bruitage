@@ -20,6 +20,7 @@ use eframe::egui::{
     TextEdit, TextureHandle, Ui, ViewportCommand, pos2, vec2,
 };
 
+use crate::appicon;
 use crate::audio::engine::Status;
 use crate::audio::loopback::{self, AppSource};
 use crate::audio::mixer::{CABLE, MONITOR, VoiceInfo};
@@ -91,7 +92,10 @@ pub struct App {
     capture: Option<Capture>,
     toasts: Vec<Toast>,
     meter: f32,
-    apps: Vec<AppSource>, // the applications with sound, read when their list is opened
+    apps: Vec<AppSource>, // the open applications, read while the picker is open
+    apps_read: f64,       // when (egui time)
+    app_picker: bool,
+    app_icons: HashMap<String, Option<TextureHandle>>, // by exe, lower case: None if unreadable
     app_choice: Option<String>,
     covers: HashMap<PathBuf, Option<TextureHandle>>, // pictures loaded for drawing
     invitation: String,                              // to the shared library, being typed
@@ -163,6 +167,9 @@ impl App {
             toasts: Vec::new(),
             meter: 0.0,
             apps: Vec::new(),
+            apps_read: 0.0,
+            app_picker: false,
+            app_icons: HashMap::new(),
             app_choice: None,
             covers: HashMap::new(),
             invitation: String::new(),
@@ -274,6 +281,24 @@ impl App {
             )
         });
         self.covers.insert(file, texture.clone());
+        texture
+    }
+
+    /// The icon of an application, read from its program once. `pid` is None when it is not
+    /// known to run: nothing is kept then, it is looked for again.
+    fn app_icon(&mut self, ctx: &Context, exe: &str, pid: Option<u32>) -> Option<TextureHandle> {
+        let key = exe.to_ascii_lowercase();
+        if let Some(known) = self.app_icons.get(&key) {
+            return known.clone();
+        }
+        let texture = appicon::of_process(pid?).map(|(size, rgba)| {
+            ctx.load_texture(
+                "app-icon",
+                egui::ColorImage::from_rgba_unmultiplied(size, &rgba),
+                egui::TextureOptions::LINEAR,
+            )
+        });
+        self.app_icons.insert(key, texture.clone());
         texture
     }
 
@@ -1292,41 +1317,34 @@ impl App {
             .inner_margin(Margin::symmetric(4, 3))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let mut picked = None;
-                    let list = combo("app")
-                        .selected_text(
-                            chosen
-                                .as_deref()
-                                .map_or_else(|| "Choisir une appli".into(), loopback::label),
+                    // The one chosen shows with its icon, so it is known at a glance.
+                    let icon = chosen.as_deref().and_then(|exe| {
+                        let pid = self.apps.iter().find(|a| a.exe.eq_ignore_ascii_case(exe));
+                        self.app_icon(ui.ctx(), exe, pid.map(|a| a.pid))
+                    });
+                    let name = chosen
+                        .as_deref()
+                        .map_or_else(|| "Choisir une appli".into(), loopback::label);
+                    let button = match &icon {
+                        Some(texture) => egui::Button::image_and_text(
+                            egui::Image::new(texture).fit_to_exact_size(vec2(18.0, 18.0)),
+                            name,
+                        ),
+                        None => egui::Button::new(name),
+                    };
+                    let picker = ui
+                        .add_sized(
+                            vec2(
+                                if narrow { 130.0 } else { 182.0 },
+                                ui.spacing().interact_size.y,
+                            ),
+                            button.truncate(),
                         )
-                        .width(if narrow { 118.0 } else { 170.0 })
-                        .truncate()
-                        .show_ui(ui, |ui| {
-                            if self.apps.is_empty() {
-                                hint(ui, "Aucune appli ouverte.");
-                            }
-                            let silent = self.apps.iter().position(|a| !a.heard);
-                            for (i, a) in self.apps.iter().enumerate() {
-                                if silent == Some(i) {
-                                    hint(ui, "Sans son pour l’instant");
-                                }
-                                let on = chosen.as_deref() == Some(a.exe.as_str());
-                                if ui.selectable_label(on, a.label()).clicked() {
-                                    picked = Some(a.exe.clone());
-                                }
-                            }
-                        });
-                    if list.response.clicked() {
+                        .on_hover_text("Choisir l’appli à rejouer dans ton micro");
+                    if picker.clicked() {
+                        self.app_picker = true;
                         self.apps = loopback::list();
-                    }
-                    list.response.on_hover_text(
-                        "L’appli à rejouer dans ton micro. Évite ton logiciel d’appel : les autres s’entendraient eux-mêmes",
-                    );
-                    if let Some(exe) = picked {
-                        if shared.is_some() {
-                            self.core.set_app_source(Some(exe.clone()));
-                        }
-                        self.app_choice = Some(exe);
+                        self.apps_read = ui.input(|i| i.time);
                     }
                     let can_send = status.running[CABLE];
                     ui.add_enabled_ui(shared.is_some() || (chosen.is_some() && can_send), |ui| {
@@ -1348,7 +1366,11 @@ impl App {
                                 }),
                         };
                         if r.clicked() {
-                            let next = if shared.is_some() { None } else { chosen.clone() };
+                            let next = if shared.is_some() {
+                                None
+                            } else {
+                                chosen.clone()
+                            };
                             self.core.set_app_source(next);
                         }
                     });

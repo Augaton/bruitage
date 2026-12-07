@@ -11,6 +11,7 @@ use super::theme::*;
 use super::widgets::*;
 use super::{App, View};
 use crate::audio::engine::Status;
+use crate::audio::loopback;
 use crate::audio::mixer::VoiceInfo;
 use crate::filter::FilterAction;
 use crate::images;
@@ -265,6 +266,83 @@ impl App {
         }
         if self.confirm.is_some() {
             self.confirm_ui(ctx);
+        }
+        if self.app_picker {
+            self.app_picker_ui(ctx);
+        }
+    }
+
+    // ---------- Application to send ----------
+
+    /// The open applications as tiles, each with its icon and the title of its window: a bare
+    /// list of names does not say which one is which, nor which one was chosen.
+    fn app_picker_ui(&mut self, ctx: &Context) {
+        const REFRESH: f64 = 2.0; // seconds
+        let escape = self.escape(ctx);
+        // One that starts to play moves up: the list is read again while it is open.
+        let now = ctx.input(|i| i.time);
+        if now - self.apps_read >= REFRESH {
+            self.apps = loopback::list();
+            self.apps_read = now;
+        }
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(REFRESH));
+        let mut icons = Vec::with_capacity(self.apps.len());
+        for i in 0..self.apps.len() {
+            let (exe, pid) = (self.apps[i].exe.clone(), self.apps[i].pid);
+            icons.push(self.app_icon(ctx, &exe, Some(pid)));
+        }
+        let chosen = self.core.app_source().or_else(|| self.app_choice.clone());
+        let apps = &self.apps;
+        let (mut picked, mut close) = (None, false);
+        Modal::new(Id::unique("app-picker")).frame(dialog_frame()).backdrop_color(egui::Color32::from_black_alpha(150)).show(ctx, |ui| {
+            ui.set_width(496.0);
+            ui.label(RichText::new("Quelle appli diffuser ?").heading());
+            ui.add_space(4.0);
+            hint(
+                ui,
+                "Bruitage rejoue tout le son de l’appli choisie, pas celui d’une seule fenêtre. Évite ton logiciel d’appel : les autres s’entendraient eux-mêmes.",
+            );
+            ui.add_space(12.0);
+            if apps.is_empty() {
+                hint(ui, "Aucune appli ouverte.");
+            }
+            // As tall as the window allows, with its bar always there: the applications that
+            // have not played come last, and must not look like they are missing.
+            let height = (ctx.content_rect().height() - 300.0).clamp(200.0, 520.0);
+            // Both bounds: left to itself, the modal only offers the room under its own top.
+            ScrollArea::vertical().min_scrolled_height(height).max_height(height).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible).show(ui, |ui| {
+                for (heading, heard) in [("Elles jouent du son", true), ("Sans son pour l’instant", false)] {
+                    if !apps.iter().any(|a| a.heard == heard) {
+                        continue;
+                    }
+                    field_label(ui, heading);
+                    ui.add_space(2.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                        for (a, icon) in apps.iter().zip(&icons).filter(|(a, _)| a.heard == heard) {
+                            let on = chosen.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(&a.exe));
+                            if app_tile(ui, &a.label(), &a.title, icon.as_ref(), on).clicked() {
+                                picked = Some(a.exe.clone());
+                            }
+                        }
+                    });
+                    ui.add_space(10.0);
+                }
+            });
+            ui.add_space(4.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                close = ui.button("Fermer").clicked();
+            });
+        });
+        if let Some(exe) = picked {
+            // Sending already: what the others hear changes at once.
+            if self.core.app_source().is_some() {
+                self.core.set_app_source(Some(exe.clone()));
+            }
+            self.app_choice = Some(exe);
+            self.app_picker = false;
+        } else if close || escape {
+            self.app_picker = false;
         }
     }
 

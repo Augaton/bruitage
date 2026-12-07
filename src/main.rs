@@ -1,6 +1,7 @@
 // Bruitage: a polyphonic soundboard for Windows, formerly Soundpad Improved.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod appicon;
 mod audio;
 mod autostart;
 mod filter;

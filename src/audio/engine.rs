@@ -506,11 +506,7 @@ fn app_process(
     if let Some((e, pid)) = held
         && e == exe
         && *pid != 0
-        && loopback::is_running(&loopback::AppSource {
-            exe: exe.clone(),
-            pid: *pid,
-            heard: false,
-        })
+        && loopback::is_running(exe, *pid)
     {
         return Some((exe.clone(), *pid));
     }

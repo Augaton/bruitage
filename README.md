@@ -76,9 +76,10 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 **Envoyer aux autres**
 
 - **Rejouer une appli en direct** : le son d'un navigateur, d'un lecteur ou d'un jeu passe dans ton
-  micro (Windows 10 2004 ou plus récent). Un navigateur est capté en entier, tous onglets compris. La liste
-  montre d'abord les applis qui ont du son, puis les autres applis ouvertes ; une appli encore muette
-  est captée à son premier son.
+  micro (Windows 10 2004 ou plus récent). Un navigateur est capté en entier, tous onglets compris. Le
+  choix se fait sur des tuiles (icône, nom, titre d'une fenêtre) : d'abord les applis qui ont du son,
+  puis les autres applis ouvertes ; celle qui est choisie est entourée et son icône reste dans la
+  barre du bas. Une appli encore muette est captée à son premier son.
 - **Garder les 15 dernières secondes** de l'appli rejouée : elles deviennent un nouveau son, prêt à
   découper. Retirer ce son efface aussi son fichier.
 - **Les sons dans ton vrai micro** : un filtre Windows les ajoute au micro, et toutes les applis les
@@ -304,7 +305,8 @@ Bruitage est écrit en Rust : [egui](https://github.com/emilk/egui) pour l'inter
 | `src/audio/decode.rs` | Fichier vers PCM stéréo 48 kHz, silence de début coupé, gain d'égalisation |
 | `src/audio/mixer.rs` | Les voix, rendues par chaque sortie avec son propre curseur |
 | `src/audio/engine.rs` | Cache de décodage, sorties, ta voix et sa réduction de bruit (RNNoise), limiteur, envoi au filtre micro au rythme de 48 kHz |
-| `src/audio/loopback.rs` | La capture du son d'une autre appli (WASAPI « process loopback ») |
+| `src/audio/loopback.rs` | La capture du son d'une autre appli (WASAPI « process loopback ») et la liste des applis ouvertes, avec le titre de leur fenêtre |
+| `src/appicon.rs` | L'icône d'une appli, lue dans son programme, pour les tuiles du choix de l'appli |
 | `src/audio/ring.rs` | L'écriture dans la mémoire partagée du filtre (`native/shared.h`) |
 | `src/hotkeys.rs` | Raccourcis globaux via l'API Windows `RegisterHotKey`, toutes touches comprises |
 | `src/filter.rs` | État, installation et retrait du filtre, par `native/mic-filter.ps1` (embarqué avec la DLL) |

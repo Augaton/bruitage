@@ -31,8 +31,8 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
 use windows::Win32::System::Variant::VT_BLOB;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GWL_EXSTYLE, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowThreadProcessId,
-    IsWindowVisible, WS_EX_TOOLWINDOW,
+    EnumWindows, GWL_EXSTYLE, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
+    GetWindowThreadProcessId, IsWindowVisible, WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, HRESULT, IUnknown, Interface, PCWSTR, Ref, implement};
 
@@ -41,9 +41,10 @@ use super::decode::RATE;
 /// An application running now.
 #[derive(Clone, PartialEq, Debug)]
 pub struct AppSource {
-    pub exe: String, // "chrome.exe"
-    pub pid: u32,    // the root of its process tree
-    pub heard: bool, // it has played sound
+    pub exe: String,   // "chrome.exe"
+    pub pid: u32,      // the root of its process tree
+    pub heard: bool,   // it has played sound
+    pub title: String, // the title of one of its windows, "" if it has none
 }
 
 impl AppSource {
@@ -160,14 +161,15 @@ fn session_pids() -> windows::core::Result<Vec<u32>> {
 }
 
 /// Whether the process is still there: a paused application may drop its audio session.
-pub fn is_running(app: &AppSource) -> bool {
+pub fn is_running(exe: &str, pid: u32) -> bool {
     processes()
-        .get(&app.pid)
-        .is_some_and(|(_, exe)| exe.eq_ignore_ascii_case(&app.exe))
+        .get(&pid)
+        .is_some_and(|(_, e)| e.eq_ignore_ascii_case(exe))
 }
 
-/// The processes with a window in the taskbar: applications that have not played anything yet.
-fn window_pids() -> Vec<u32> {
+/// The windows in the taskbar, with the process of each and its title: applications that have
+/// not played anything yet, and what to tell several of the same name apart by.
+fn open_windows() -> Vec<(u32, String)> {
     unsafe extern "system" fn visit(window: HWND, found: LPARAM) -> BOOL {
         unsafe {
             let mut pid = 0;
@@ -185,41 +187,64 @@ fn window_pids() -> Vec<u32> {
                 size_of::<u32>() as u32,
             );
             let tool = GetWindowLongPtrW(window, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0;
-            if IsWindowVisible(window).as_bool()
-                && GetWindowTextLengthW(window) > 0
-                && cloaked == 0
-                && !tool
-            {
-                (*(found.0 as *mut Vec<u32>)).push(pid);
+            let length = GetWindowTextLengthW(window);
+            if IsWindowVisible(window).as_bool() && length > 0 && cloaked == 0 && !tool {
+                // Titles can change between the two calls: the text read is what counts.
+                let mut text = vec![0u16; length as usize + 1];
+                let read = GetWindowTextW(window, &mut text).max(0) as usize;
+                let title = String::from_utf16_lossy(&text[..read]);
+                (*(found.0 as *mut Vec<(u32, String)>)).push((pid, title));
             }
         }
         true.into()
     }
-    let mut pids = Vec::new();
-    // `visit` only runs during this call, while `pids` is borrowed for it alone.
-    let _ = unsafe { EnumWindows(Some(visit), LPARAM((&raw mut pids) as isize)) };
-    pids
+    let mut windows = Vec::new();
+    // `visit` only runs during this call, while `windows` is borrowed for it alone.
+    let _ = unsafe { EnumWindows(Some(visit), LPARAM((&raw mut windows) as isize)) };
+    windows
 }
 
 /// One entry per application, those that have played first, each group by name. `skip` holds
 /// this app and whatever launched it: capturing them would loop its own sounds.
-fn gather(processes: &Processes, heard: &[u32], windows: &[u32], skip: &[u32]) -> Vec<AppSource> {
+fn gather(
+    processes: &Processes,
+    heard: &[u32],
+    windows: &[(u32, String)],
+    skip: &[u32],
+) -> Vec<AppSource> {
     // The desktop and the frame around Store apps: not applications to replay. The desktop's
     // tree would hold nearly everything.
     const SHELL: [&str; 2] = ["explorer.exe", "applicationframehost.exe"];
-    let entry = |pid: u32, heard: bool| {
+    let entry = |pid: u32, heard: bool, title: &str| {
         let pid = tree_root(processes, pid);
         let exe = processes.get(&pid)?.1.clone();
         let shell = SHELL.iter().any(|s| exe.eq_ignore_ascii_case(s));
-        (pid != 0 && !shell && !skip.contains(&pid)).then_some(AppSource { exe, pid, heard })
+        (pid != 0 && !shell && !skip.contains(&pid)).then(|| AppSource {
+            exe,
+            pid,
+            heard,
+            title: title.to_string(),
+        })
     };
     let mut apps: Vec<AppSource> = heard
         .iter()
-        .filter_map(|&pid| entry(pid, true))
-        .chain(windows.iter().filter_map(|&pid| entry(pid, false)))
+        .filter_map(|&pid| entry(pid, true, ""))
+        .chain(
+            windows
+                .iter()
+                .filter_map(|(pid, title)| entry(*pid, false, title)),
+        )
         .collect();
     apps.sort_by_key(|a| (a.exe.to_lowercase(), !a.heard, a.pid));
-    apps.dedup_by(|a, b| a.exe.eq_ignore_ascii_case(&b.exe));
+    // The entry kept is the one that played, which has no window of its own: it takes the title
+    // of the first window of the name (the topmost: the sort is stable).
+    apps.dedup_by(|dup, kept| {
+        let same = dup.exe.eq_ignore_ascii_case(&kept.exe);
+        if same && kept.title.is_empty() {
+            kept.title = std::mem::take(&mut dup.title);
+        }
+        same
+    });
     apps.sort_by_key(|a| !a.heard); // stable: the names stay in order
     apps
 }
@@ -229,7 +254,7 @@ pub fn list() -> Vec<AppSource> {
     let heard = session_pids().unwrap_or_default();
     let processes = processes();
     let own = lineage(&processes, std::process::id());
-    gather(&processes, &heard, &window_pids(), &own)
+    gather(&processes, &heard, &open_windows(), &own)
 }
 
 // ---------- Capture ----------
@@ -434,7 +459,10 @@ mod tests {
         ]
         .map(|(pid, exe)| (pid, (0, exe.to_string())))
         .into();
-        let apps = gather(&processes, &[2, 1], &[1, 2, 3, 4, 5], &[5]); // the desktop made a sound too
+        let windows: Vec<_> = [1, 2, 3, 4, 5]
+            .map(|pid| (pid, format!("fenêtre {pid}")))
+            .into();
+        let apps = gather(&processes, &[2, 1], &windows, &[5]); // the desktop made a sound too
         let seen: Vec<_> = apps.iter().map(|a| (a.exe.as_str(), a.heard)).collect();
         assert_eq!(
             seen,
@@ -443,6 +471,29 @@ mod tests {
                 ("firefox.exe", false),
                 ("notepad.exe", false)
             ]
+        );
+    }
+
+    #[test]
+    fn the_application_that_played_keeps_the_title_of_its_window() {
+        // Chrome plays from a child process and shows its windows from the root; two of them.
+        let processes: Processes = [
+            (1, (0, "explorer.exe")),
+            (2, (1, "chrome.exe")),
+            (3, (2, "chrome.exe")),
+        ]
+        .map(|(pid, (parent, exe))| (pid, (parent, exe.to_string())))
+        .into();
+        let windows = [(2, "YouTube".to_string()), (2, "Mail".to_string())];
+        let apps = gather(&processes, &[3], &windows, &[]);
+        assert_eq!(
+            apps,
+            [AppSource {
+                exe: "chrome.exe".into(),
+                pid: 2,
+                heard: true,
+                title: "YouTube".into(),
+            }]
         );
     }
 

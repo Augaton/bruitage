@@ -10,6 +10,9 @@ huitième exécution de la CI pour la 0.3.
 - **Toutes les applis ouvertes** sont proposées à rejouer, même celles qui n'ont encore rien joué : la
   capture démarre alors à leur premier son.
 - Corrigé : une sortie audio récalcitrante pouvait vider la liste des applis.
+- **Choisir l'appli sur des tuiles**, comme le partage d'écran de Discord : l'icône, le nom et le
+  titre d'une fenêtre de chaque appli, celle qui est choisie entourée. Son icône reste dans la barre
+  du bas.
 - **Réduction de bruit sur tous les micros avec le filtre** : elle ne marchait qu'avec un micro réglé
   sur 48 000 Hz dans Windows (44 100 Hz et 16 000 Hz sont courants). Le filtre micro est à mettre à
   jour une fois.
