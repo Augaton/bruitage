@@ -676,6 +676,7 @@ impl Core {
             };
             let result = link::download(&url, &dir, known).map(|d| {
                 let id = core.add_sound(&d.path, &d.title, d.duration, category.as_deref());
+                core.engine.preload(&d.path.to_string_lossy());
                 if let Some(bytes) = d.image {
                     core.set_image(&id, &bytes);
                 }
@@ -747,7 +748,6 @@ impl Core {
             id
         });
         self.save_now();
-        self.engine.preload(&path);
         id
     }
 
@@ -869,6 +869,7 @@ impl Core {
         }
         self.online_fetch(item, store::sounds_dir(), |core, item, path, duration| {
             core.online_keep(item, &path, duration);
+            core.engine.preload(&path.to_string_lossy());
             core.toast(format!("« {} » ajouté", item.title), false);
         });
     }
@@ -883,11 +884,13 @@ impl Core {
                 .collect()
         };
         self.with_server(move |core, server| {
-            let (mut added, mut error) = (0, None);
+            let (mut added, mut failed, mut error) = (0, 0, None);
             for item in &items {
-                if !core
-                    .downloaded_titles()
-                    .contains(&item.title.to_lowercase())
+                // Three in a row: the server is gone, not worth waiting for each of the others.
+                if failed < 3
+                    && !core
+                        .downloaded_titles()
+                        .contains(&item.title.to_lowercase())
                 {
                     let kept = server.audio(&item.id).and_then(|audio| {
                         link::keep(&store::sounds_dir(), &item.title, "", &audio)
@@ -896,8 +899,12 @@ impl Core {
                         Ok((path, duration)) => {
                             core.online_keep(item, &path, duration);
                             added += 1;
+                            failed = 0;
                         }
-                        Err(e) => error = Some(e),
+                        Err(e) => {
+                            failed += 1;
+                            error = Some(e);
+                        }
                     }
                 }
                 lock(&core.online).busy.remove(&item.id);

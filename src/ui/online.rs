@@ -32,7 +32,11 @@ impl App {
             .map(|(i, _)| i)
             .collect();
         // What "Tout ajouter" would fetch, among the sounds shown.
-        let have = self.core.downloaded_titles();
+        let revision = self.core.revision();
+        if self.downloaded.0 != revision {
+            self.downloaded = (revision, self.core.downloaded_titles());
+        }
+        let have = &self.downloaded.1;
         let missing: Vec<usize> = {
             let o = lock(&self.core.online);
             shown

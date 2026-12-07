@@ -218,7 +218,9 @@ class Apo final : public IAudioProcessingObject,
   bool voice(float* d, UINT32 frames) {
     SpiRing* r = ring_;
     if (!spiReady(r)) return false;
-    bool live = GetTickCount64() - __atomic_load_n(&r->writerTick, __ATOMIC_RELAXED) <= kStaleMs;
+    // The app's tick first: read after the clock, a newer one would wrap the difference around.
+    uint64_t tick = __atomic_load_n(&r->writerTick, __ATOMIC_RELAXED);
+    bool live = GetTickCount64() - tick <= kStaleMs;
     bool on = live && denoise_ && (__atomic_load_n(&r->flags, __ATOMIC_RELAXED) & SPI_DENOISE);
     if (!on && denoising_) clearDenoise();
     denoising_ = on;
@@ -254,11 +256,12 @@ class Apo final : public IAudioProcessingObject,
   bool mix(float* d, UINT32 frames) {
     SpiRing* r = ring_;
     if (!spiReady(r)) return false;
+    uint64_t tick = __atomic_load_n(&r->writerTick, __ATOMIC_RELAXED); // before the clock
     uint64_t now = GetTickCount64();
     __atomic_store_n(&r->readerTick, now, __ATOMIC_RELAXED);
     __atomic_store_n(&r->readerRate, uint32_t(rate_), __ATOMIC_RELAXED);
     int64_t w = __atomic_load_n(&r->writePos, __ATOMIC_ACQUIRE);
-    if (now - __atomic_load_n(&r->writerTick, __ATOMIC_RELAXED) > kStaleMs) {
+    if (now - tick > kStaleMs) {
       primed_ = false;
       return false;
     }

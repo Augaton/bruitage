@@ -40,7 +40,8 @@ impl Editor {
     /// What to keep of a sound `total` seconds long, as the library stores it.
     fn cut(&self, total: Option<f64>) -> (f64, Option<f64>) {
         let end = f64::from(self.end);
-        let cut = total.is_some_and(|t| end < t - 0.05) || (total.is_none() && end > 0.0);
+        // An end at 0 is a length not known yet when the editor opened: nothing was cut.
+        let cut = end > 0.0 && total.is_none_or(|t| end < t - 0.05);
         (f64::from(self.start), cut.then_some(end))
     }
 
@@ -425,6 +426,9 @@ impl App {
                         if let Some(total) =
                             sound.duration.map(|d| d as f32).filter(|d| *d > MIN_CUT)
                         {
+                            if ed.end <= 0.0 {
+                                ed.end = total; // "Écouter" just told the length
+                            }
                             ui.add_space(10.0);
                             ui.columns(2, |cols| {
                                 field_label(&mut cols[0], &format!("Début   {:.1} s", ed.start));
@@ -659,10 +663,7 @@ impl App {
                             ui.add_space(4.0);
                             ui.add_enabled_ui(!busy, |ui| {
                                 ui.horizontal(|ui| {
-                                    if st.outdated && !can_install && primary(ui, "Mettre à jour le filtre").clicked() {
-                                        filter_action = Some(FilterAction::Install);
-                                    }
-                                    if can_install && primary(ui, "Installer le filtre").clicked() {
+                                    if (st.outdated || can_install) && primary(ui, if st.outdated { "Mettre à jour le filtre" } else { "Installer le filtre" }).clicked() {
                                         filter_action = Some(FilterAction::Install);
                                     }
                                     if can_remove && ui.button("Retirer le filtre").clicked() {
@@ -1035,5 +1036,22 @@ impl App {
             }
             None => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cut_is_kept_only_when_there_is_one() {
+        let library = crate::model::normalize_library(&serde_json::Value::Null);
+        let mut ed = Editor::open(&Sound::new("a.wav"), &library);
+        assert_eq!(ed.cut(None), (0.0, None));
+        assert_eq!(ed.cut(Some(3.0)), (0.0, None), "listened to after opening");
+        ed.end = 3.0;
+        assert_eq!(ed.cut(Some(3.0)), (0.0, None));
+        (ed.start, ed.end) = (0.5, 2.0);
+        assert_eq!(ed.cut(Some(3.0)), (0.5, Some(2.0)));
     }
 }

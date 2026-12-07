@@ -94,11 +94,12 @@ pub struct App {
     app_choice: Option<String>,
     covers: HashMap<PathBuf, Option<TextureHandle>>, // pictures loaded for drawing
     invitation: String,                              // to the shared library, being typed
-    seeking: HashMap<u64, f32>, // voice id -> position (0..1) while its bar is dragged
-    warm: HashSet<String>,      // sounds already decoded ahead on hover
-    hover: Option<(String, f64)>, // the sound under the pointer, since when (egui time)
-    selected: HashSet<String>,  // sound ids, picked with Ctrl or Shift + click
-    anchor: Option<String>,     // where a Shift + click range starts
+    downloaded: (u64, HashSet<String>), // titles already fetched, as of that library revision
+    seeking: HashMap<u64, f32>,         // voice id -> position (0..1) while its bar is dragged
+    warm: HashSet<String>,              // sounds already decoded ahead on hover
+    hover: Option<(String, f64)>,       // the sound under the pointer, since when (egui time)
+    selected: HashSet<String>,          // sound ids, picked with Ctrl or Shift + click
+    anchor: Option<String>,             // where a Shift + click range starts
     drag: Option<Drag>,
     focus_search: bool,
     snap: Arc<Snapshot>, // the library as drawn, taken again only when it changed
@@ -163,6 +164,7 @@ impl App {
             app_choice: None,
             covers: HashMap::new(),
             invitation: String::new(),
+            downloaded: (u64::MAX, HashSet::new()),
             seeking: HashMap::new(),
             warm: HashSet::new(),
             hover: None,
@@ -729,7 +731,10 @@ impl App {
                         let view = Pad {
                             title: &sound.title,
                             picture: picture.as_ref(),
-                            duration: sound.duration.filter(|d| *d > 0.0),
+                            duration: sound
+                                .duration
+                                .map(|d| sound.end.map_or(d, |e| e.min(d)) - sound.start)
+                                .filter(|d| *d > 0.0),
                             hotkey: sound.hotkey.as_deref().map(keys::format_accelerator),
                             hotkey_failed: sound
                                 .hotkey
