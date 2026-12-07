@@ -16,6 +16,7 @@ huitième exécution de la CI pour la 0.3.
 - Corrigé : l'aperçu au casque et le son diffusé aux autres ne s'arrêtent plus l'un l'autre.
 - Corrigé : au clavier, les flèches restent sur la poignée ou le curseur choisi.
 - « Garder 15 s » garde les silences de l'appli, au lieu de recoller des passages éloignés.
+- Retirer un clip de « Garder 15 s » efface aussi son fichier (après confirmation).
 
 ## 0.7 — 7 décembre 2026
 

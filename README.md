@@ -78,7 +78,7 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 - **Rejouer une appli en direct** : le son d'un navigateur, d'un lecteur ou d'un jeu passe dans ton
   micro (Windows 10 2004 ou plus récent). Un navigateur est capté en entier, tous onglets compris.
 - **Garder les 15 dernières secondes** de l'appli rejouée : elles deviennent un nouveau son, prêt à
-  découper.
+  découper. Retirer ce son efface aussi son fichier.
 - **Les sons dans ton vrai micro** : un filtre Windows les ajoute au micro, et toutes les applis les
   entendent (Discord, jeux, OBS…) sans réglage de leur côté.
 - **Ou le câble virtuel VB-Cable**, avec ta voix mélangée par l'appli.
@@ -190,8 +190,10 @@ virtuel gratuit, que Discord écoute comme un micro.
 - La bibliothèque et les réglages sont dans `%APPDATA%\bruitage\library.json`.
 - À chaque lancement, la bibliothèque est copiée dans `library.json.bak`. Après une erreur, quitte
   Bruitage (clic droit sur son icône, « Quitter ») et remets ce fichier à la place de `library.json`.
-- Les fichiers audio restent où ils sont : retirer un son ne supprime jamais le fichier. Les sons
+- Les fichiers audio restent où ils sont : retirer un son ne supprime pas son fichier. Les sons
   ajoutés depuis un lien sont enregistrés dans `%APPDATA%\bruitage\sons`.
+- Seule exception : les clips de « Garder 15 s », dans `%APPDATA%\bruitage\sons\clips`. Retirer le
+  son efface le fichier, après confirmation.
 - Venant de Soundpad Improved, le dossier `%APPDATA%\soundpad-improved` est déplacé au premier
   lancement, et le lancement avec Windows suit.
 

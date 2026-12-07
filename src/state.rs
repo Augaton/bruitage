@@ -95,6 +95,16 @@ pub struct Core {
     ctx: OnceLock<eframe::egui::Context>,
 }
 
+/// The files to delete with the `removed` sounds: clips in `dir` that no `kept` sound plays.
+fn orphan_clips(removed: &[Sound], kept: &[Sound], dir: &Path) -> Vec<String> {
+    removed
+        .iter()
+        .filter(|s| store::is_in(&s.path, dir))
+        .filter(|s| !kept.iter().any(|k| k.path.eq_ignore_ascii_case(&s.path)))
+        .map(|s| s.path.clone())
+        .collect()
+}
+
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -791,7 +801,7 @@ impl Core {
                 content_type: "audio/wav".to_string(),
                 body: decode::wav(&history),
             };
-            match link::keep(&store::sounds_dir(), &title, "", &file) {
+            match link::keep(&store::clips_dir(), &title, "", &file) {
                 Ok((path, duration)) => {
                     let id = core.add_sound(&path, &title, duration, None);
                     *lock(&core.to_edit) = Some(id);
@@ -1098,6 +1108,17 @@ impl Core {
             images::remove(&s.id);
         }
         self.save_now();
+        // Never when the library on disk is left as it was: it still names these files.
+        if self.writable {
+            let dead = self.read(|l| orphan_clips(&removed, &l.sounds, &store::clips_dir()));
+            for path in dead {
+                if let Err(e) = std::fs::remove_file(&path)
+                    && e.kind() != std::io::ErrorKind::NotFound
+                {
+                    self.toast(format!("Impossible d’effacer {path} : {e}"), true);
+                }
+            }
+        }
         if removed.iter().any(|s| s.hotkey.is_some()) {
             self.apply_hotkeys();
         }
@@ -1173,5 +1194,23 @@ impl Core {
             *lock(&self.update) = Some(v);
             self.repaint();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_unused_clips_are_deleted() {
+        let dir = Path::new("data").join("clips");
+        let sound = |path: &Path| Sound::new(&path.to_string_lossy());
+        let clip = sound(&dir.join("a.wav"));
+        let shared = sound(&dir.join("b.wav"));
+        let elsewhere = sound(&Path::new("musique").join("c.wav"));
+        let sneaky = sound(&dir.join("..").join("d.wav"));
+        let kept = [shared.clone()];
+        let removed = [clip.clone(), shared, elsewhere, sneaky];
+        assert_eq!(orphan_clips(&removed, &kept, &dir), [clip.path]);
     }
 }

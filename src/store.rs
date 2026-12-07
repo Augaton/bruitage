@@ -54,6 +54,16 @@ pub fn sounds_dir() -> PathBuf {
     data_dir().join("sons")
 }
 
+/// Where "Garder 15 s" saves. Bruitage made these files: removing the sound deletes them.
+pub fn clips_dir() -> PathBuf {
+    sounds_dir().join("clips")
+}
+
+/// A file right in `dir`: not elsewhere, and not reached through "..".
+pub fn is_in(path: &str, dir: &Path) -> bool {
+    Path::new(path).parent() == Some(dir)
+}
+
 fn library_file() -> PathBuf {
     data_dir().join("library.json")
 }

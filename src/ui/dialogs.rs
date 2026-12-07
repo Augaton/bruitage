@@ -1073,6 +1073,19 @@ impl App {
 
     fn confirm_ui(&mut self, ctx: &Context) {
         let Some(c) = &self.confirm else { return };
+        // How many of the sounds to remove are clips, whose files go with them.
+        let clips = match c {
+            Confirm::RemoveSounds { ids, .. } => {
+                let dir = crate::store::clips_dir();
+                self.core.read(|l| {
+                    ids.iter()
+                        .filter_map(|id| l.sound(id))
+                        .filter(|s| crate::store::is_in(&s.path, &dir))
+                        .count()
+                })
+            }
+            Confirm::RemoveCategory { .. } => 0,
+        };
         let (title, text, verb) = match c {
             Confirm::RemoveCategory { name, .. } => (
                 format!("Supprimer la catégorie « {name} » ?"),
@@ -1081,10 +1094,14 @@ impl App {
             ),
             Confirm::RemoveSounds { ids, label } => (
                 format!("Retirer {label} de la bibliothèque ?"),
-                if ids.len() > 1 {
-                    "Les fichiers audio restent sur le disque."
-                } else {
-                    "Le fichier audio reste sur le disque."
+                match (clips, ids.len()) {
+                    (0, 1) => "Le fichier audio reste sur le disque.",
+                    (0, _) => "Les fichiers audio restent sur le disque.",
+                    (1, 1) => "Ce clip sera effacé du disque, c’est définitif.",
+                    (n, all) if n == all => "Ces clips seront effacés du disque, c’est définitif.",
+                    _ => {
+                        "Les clips de « Garder 15 s » seront effacés du disque, c’est définitif. Les autres fichiers restent."
+                    }
                 },
                 "Retirer",
             ),
