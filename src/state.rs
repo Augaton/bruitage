@@ -75,6 +75,7 @@ pub struct Core {
     pub engine: Arc<Engine>,
     // The application sent to the others, by its exe. Never saved: it only starts by hand.
     app_source: Mutex<Option<String>>,
+    last_app: Mutex<Option<String>>, // what the hotkey resumes
     pub filter: Mutex<FilterState>,
     pub online: Mutex<Online>,
     pub soundpad_count: Mutex<usize>, // sounds in Soundpad's list, shown while the library is empty
@@ -110,6 +111,7 @@ impl Core {
                 writable: loaded.writable,
                 engine,
                 app_source: Mutex::default(),
+                last_app: Mutex::default(),
                 filter: Mutex::default(),
                 online: Mutex::default(),
                 soundpad_count: Mutex::new(0),
@@ -233,6 +235,7 @@ impl Core {
             Action::Global(GlobalAction::PauseAll) => self.engine.toggle_pause_all(),
             Action::Global(GlobalAction::VolUp) => self.engine.nudge_volumes(VOLUME_STEP),
             Action::Global(GlobalAction::VolDown) => self.engine.nudge_volumes(-VOLUME_STEP),
+            Action::Global(GlobalAction::ToggleApp) => self.toggle_app(),
         }
         self.repaint();
     }
@@ -249,7 +252,22 @@ impl Core {
         lock(&self.app_source).clone()
     }
 
+    /// Cuts the captured application, or captures the last one again.
+    pub fn toggle_app(&self) {
+        if self.app_source().is_some() {
+            return self.set_app_source(None);
+        }
+        let last = lock(&self.last_app).clone();
+        match last {
+            Some(exe) => self.set_app_source(Some(exe)),
+            None => self.toast("Choisis d’abord une appli à rejouer", false),
+        }
+    }
+
     pub fn set_app_source(&self, exe: Option<String>) {
+        if exe.is_some() {
+            *lock(&self.last_app) = exe.clone();
+        }
         *lock(&self.app_source) = exe;
         self.configure_audio();
         self.repaint();
@@ -351,6 +369,8 @@ impl Core {
                 volume: sound.volume as f32,
                 rate: sound.rate as f32,
                 local: false,
+                start: sound.start,
+                end: sound.end,
             });
         }
     }
@@ -810,24 +830,73 @@ impl Core {
         });
     }
 
-    pub fn online_add(self: &Arc<Core>, item: Remote) {
+    /// The titles already fetched, lower case: what not to fetch twice.
+    pub fn downloaded_titles(&self) -> std::collections::HashSet<String> {
         let dir = store::sounds_dir();
-        if self.read(|l| {
-            l.sounds.iter().any(|s| {
-                s.title.eq_ignore_ascii_case(&item.title) && Path::new(&s.path).starts_with(&dir)
-            })
-        }) {
+        self.read(|l| {
+            l.sounds
+                .iter()
+                .filter(|s| Path::new(&s.path).starts_with(&dir))
+                .map(|s| s.title.to_lowercase())
+                .collect()
+        })
+    }
+
+    fn online_keep(self: &Arc<Core>, item: &Remote, path: &Path, duration: f64) {
+        let id = self.add_sound(path, &item.title, duration, None);
+        if let Ok(bytes) = std::fs::read(remote_image(&item.id)) {
+            self.set_image(&id, &bytes);
+        }
+    }
+
+    pub fn online_add(self: &Arc<Core>, item: Remote) {
+        if self
+            .downloaded_titles()
+            .contains(&item.title.to_lowercase())
+        {
             return self.toast(
                 format!("« {} » est déjà dans ta bibliothèque", item.title),
                 false,
             );
         }
         self.online_fetch(item, store::sounds_dir(), |core, item, path, duration| {
-            let id = core.add_sound(&path, &item.title, duration, None);
-            if let Ok(bytes) = std::fs::read(remote_image(&item.id)) {
-                core.set_image(&id, &bytes);
-            }
+            core.online_keep(item, &path, duration);
             core.toast(format!("« {} » ajouté", item.title), false);
+        });
+    }
+
+    /// One after the other: a failed sound does not stop the rest.
+    pub fn online_add_all(self: &Arc<Core>, items: Vec<Remote>) {
+        let items: Vec<Remote> = {
+            let mut o = lock(&self.online);
+            items
+                .into_iter()
+                .filter(|x| o.busy.insert(x.id.clone()))
+                .collect()
+        };
+        self.with_server(move |core, server| {
+            let (mut added, mut error) = (0, None);
+            for item in &items {
+                if !core
+                    .downloaded_titles()
+                    .contains(&item.title.to_lowercase())
+                {
+                    let kept = server.audio(&item.id).and_then(|audio| {
+                        link::keep(&store::sounds_dir(), &item.title, "", &audio)
+                    });
+                    match kept {
+                        Ok((path, duration)) => {
+                            core.online_keep(item, &path, duration);
+                            added += 1;
+                        }
+                        Err(e) => error = Some(e),
+                    }
+                }
+                lock(&core.online).busy.remove(&item.id);
+                core.repaint();
+            }
+            core.toast(format!("Sons ajoutés : {added}"), false);
+            error.map_or(Ok(()), Err)
         });
     }
 
@@ -846,6 +915,8 @@ impl Core {
                 volume: 1.0,
                 rate: 1.0,
                 local: true,
+                start: 0.0,
+                end: None,
             });
         });
     }

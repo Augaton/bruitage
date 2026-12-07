@@ -49,6 +49,8 @@ pub struct Sound {
     pub plays: u64,
     pub duration: Option<f64>,
     pub image: bool, // it has a picture (images.rs)
+    pub start: f64,  // the part to play, in seconds; the file stays whole
+    pub end: Option<f64>,
 }
 
 impl Sound {
@@ -65,6 +67,8 @@ impl Sound {
             plays: 0,
             duration: None,
             image: false,
+            start: 0.0,
+            end: None,
         }
     }
 }
@@ -125,6 +129,7 @@ pub struct GlobalHotkeys {
     pub pause_all: Option<String>,
     pub vol_up: Option<String>,
     pub vol_down: Option<String>,
+    pub toggle_app: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -133,14 +138,16 @@ pub enum GlobalAction {
     PauseAll,
     VolUp,
     VolDown,
+    ToggleApp,
 }
 
 impl GlobalAction {
-    pub const ALL: [GlobalAction; 4] = [
+    pub const ALL: [GlobalAction; 5] = [
         GlobalAction::StopAll,
         GlobalAction::PauseAll,
         GlobalAction::VolUp,
         GlobalAction::VolDown,
+        GlobalAction::ToggleApp,
     ];
 
     pub fn label(self) -> &'static str {
@@ -149,6 +156,7 @@ impl GlobalAction {
             GlobalAction::PauseAll => "Pause / reprise de tout",
             GlobalAction::VolUp => "Monter le volume des sons en cours",
             GlobalAction::VolDown => "Baisser le volume des sons en cours",
+            GlobalAction::ToggleApp => "Couper / reprendre l’appli rejouée",
         }
     }
 }
@@ -160,6 +168,7 @@ impl GlobalHotkeys {
             GlobalAction::PauseAll => &self.pause_all,
             GlobalAction::VolUp => &self.vol_up,
             GlobalAction::VolDown => &self.vol_down,
+            GlobalAction::ToggleApp => &self.toggle_app,
         }
     }
 
@@ -169,6 +178,7 @@ impl GlobalHotkeys {
             GlobalAction::PauseAll => &mut self.pause_all,
             GlobalAction::VolUp => &mut self.vol_up,
             GlobalAction::VolDown => &mut self.vol_down,
+            GlobalAction::ToggleApp => &mut self.toggle_app,
         }
     }
 }
@@ -377,6 +387,8 @@ pub fn normalize_library(raw: &Value) -> Library {
                 plays: num(s.get("plays"), 0.0, 9.007_199_254_740_991e15).unwrap_or(0.0) as u64,
                 duration: num(s.get("duration"), 0.0, 86400.0),
                 image: boolean(s.get("image")) == Some(true),
+                start: num(s.get("start"), 0.0, 86400.0).unwrap_or(0.0),
+                end: num(s.get("end"), 0.0, 86400.0),
             })
         })
         .collect();
@@ -445,6 +457,7 @@ pub fn normalize_library(raw: &Value) -> Library {
             pause_all: string(hk.get("pauseAll")),
             vol_up: string(hk.get("volUp")),
             vol_down: string(hk.get("volDown")),
+            toggle_app: string(hk.get("toggleApp")),
         },
         close_to_tray: boolean(s.get("closeToTray")).unwrap_or(d.close_to_tray),
         tray_tip_shown: boolean(s.get("trayTipShown")) == Some(true),

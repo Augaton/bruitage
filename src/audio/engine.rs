@@ -59,6 +59,8 @@ pub struct PlayRequest {
     pub volume: f32,
     pub rate: f32,
     pub local: bool, // for your ears only: an audition
+    pub start: f64,  // the part to play, in seconds
+    pub end: Option<f64>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -257,10 +259,11 @@ impl Engine {
                     req.rate,
                     generation,
                 );
-                if req.local
-                    && let Ok(Some(id)) = id
-                {
-                    m.make_local(id);
+                if let Ok(Some(id)) = id {
+                    m.trim(id, req.start, req.end);
+                    if req.local {
+                        m.make_local(id);
+                    }
                 }
                 (id, m.take_retired())
             };

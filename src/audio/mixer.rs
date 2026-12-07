@@ -10,6 +10,7 @@ pub const BUSES: usize = 2;
 
 const SMOOTH_S: f32 = 0.01; // gain changes, fades in and out
 const SILENT: f32 = 1e-4;
+const CUT_FADE: f64 = 240.0; // frames (5 ms): a cut in the middle of a sound does not click
 
 #[derive(Clone, Debug)]
 pub struct VoiceInfo {
@@ -42,6 +43,8 @@ struct Voice {
     looping: bool,
     paused: bool,
     stopping: bool, // fading out, then removed
+    first: f64,     // the part to play, in frames
+    last: f64,
     cursors: [Cursor; BUSES],
 }
 
@@ -98,14 +101,14 @@ impl Mixer {
             .iter()
             .filter(|v| !v.stopping)
             .map(|v| {
-                let frames = v.pcm.frames().max(1) as f64;
-                let pos = v.primary().pos.min(frames);
+                let length = (v.last - v.first).max(1.0);
+                let pos = (v.primary().pos - v.first).clamp(0.0, length);
                 VoiceInfo {
                     id: v.id,
                     sound_id: v.sound_id.clone(),
                     title: v.title.clone(),
                     position: pos / f64::from(RATE),
-                    duration: v.pcm.duration(),
+                    duration: (v.last - v.first) / f64::from(RATE),
                     volume: v.volume,
                     rate: v.rate,
                     looping: v.looping,
@@ -152,6 +155,7 @@ impl Mixer {
             live,
             done: false,
         });
+        let last = pcm.frames() as f64;
         self.voices.push(Voice {
             id,
             sound_id: sound_id.into(),
@@ -162,9 +166,27 @@ impl Mixer {
             looping: false,
             paused: false,
             stopping: false,
+            first: 0.0,
+            last,
             cursors,
         });
         Ok(Some(id))
+    }
+
+    /// Keeps only a part of a voice that just started, in seconds; `end` None is the end.
+    pub fn trim(&mut self, id: u64, start: f64, end: Option<f64>) {
+        if let Some(v) = self.find(id) {
+            let frames = v.pcm.frames() as f64;
+            let first = (start * f64::from(RATE)).clamp(0.0, frames);
+            let last = end.map_or(frames, |e| (e * f64::from(RATE)).clamp(0.0, frames));
+            // A part that no longer fits the file (it was replaced): all of it.
+            if last - first >= 1.0 {
+                (v.first, v.last) = (first.floor(), last.floor());
+                for c in &mut v.cursors {
+                    c.pos = v.first;
+                }
+            }
+        }
     }
 
     /// Takes a voice that just started off what the others hear.
@@ -213,8 +235,8 @@ impl Mixer {
 
     pub fn seek(&mut self, id: u64, seconds: f64) {
         if let Some(v) = self.find(id) {
-            let frames = v.pcm.frames() as f64;
-            let pos = (seconds * f64::from(RATE)).clamp(0.0, (frames - 480.0).max(0.0));
+            let pos =
+                (v.first + seconds * f64::from(RATE)).clamp(v.first, (v.last - 480.0).max(v.first));
             for c in &mut v.cursors {
                 c.pos = pos;
                 c.done = false;
@@ -290,6 +312,8 @@ impl Mixer {
             let step = step_base * f64::from(v.rate);
             let pcm = &v.pcm;
             let frames = v.pcm.frames();
+            let (first, last) = (v.first, v.last);
+            let (cut_in, cut_out) = (first > 0.0, last < frames as f64);
             let c = &mut v.cursors[bus];
             if !c.live || c.done || frames == 0 {
                 continue;
@@ -303,21 +327,28 @@ impl Mixer {
                 }
                 let i0 = c.pos as usize;
                 let frac = (c.pos - i0 as f64) as f32;
-                let i1 = if i0 + 1 < frames {
+                let i1 = if i0 + 1 < last as usize {
                     i0 + 1
                 } else if v.looping {
-                    0
+                    first as usize
                 } else {
                     i0
                 };
+                let mut gain = c.gain;
+                if cut_in {
+                    gain *= ((c.pos - first) / CUT_FADE).clamp(0.0, 1.0) as f32;
+                }
+                if cut_out {
+                    gain *= ((last - c.pos) / CUT_FADE).clamp(0.0, 1.0) as f32;
+                }
                 let (a, b) = (pcm.frame(i0), pcm.frame(i1));
                 for ch in 0..2 {
-                    frame[ch] += (a[ch] + (b[ch] - a[ch]) * frac) * c.gain;
+                    frame[ch] += (a[ch] + (b[ch] - a[ch]) * frac) * gain;
                 }
                 c.pos += step;
-                if c.pos >= frames as f64 {
+                if c.pos >= last {
                     if v.looping {
-                        c.pos %= frames as f64;
+                        c.pos = first + (c.pos - last) % (last - first);
                     } else {
                         c.done = true;
                         break;
@@ -380,6 +411,38 @@ mod tests {
         assert!(m.voices().is_empty());
         assert_eq!(m.take_retired().len(), 1, "its sound, freed by the caller");
         assert!(m.take_retired().is_empty());
+    }
+
+    #[test]
+    fn a_trimmed_voice_plays_only_its_part() {
+        let mut m = mixer();
+        let id = m
+            .start("s", "t", pcm(48000, 0.4), 1.0, 1.0, 0)
+            .unwrap()
+            .unwrap();
+        m.trim(id, 0.25, Some(0.5));
+        assert!((m.voices()[0].duration - 0.25).abs() < 1e-9);
+        assert_eq!(m.voices()[0].position, 0.0);
+        let mut out = vec![0f32; 6000 * 2];
+        m.render(MONITOR, &mut out, RATE);
+        assert!(
+            out[0] == 0.0 && (out[2 * 1000] - 0.2).abs() < 1e-4,
+            "fades in"
+        );
+        assert!((m.voices()[0].position - 0.125).abs() < 1e-9);
+        m.set_loop(id, true);
+        m.render(MONITOR, &mut out, RATE);
+        assert!(m.voices()[0].position < 1e-9, "loops back to the cut start");
+        m.set_loop(id, false);
+        m.render(MONITOR, &mut vec![0f32; 12000 * 2], RATE);
+        assert!(m.voices().is_empty(), "ends at the cut end");
+        // Cuts that make no sense for this file are ignored.
+        let id = m
+            .start("s", "t", pcm(4800, 0.4), 1.0, 1.0, 0)
+            .unwrap()
+            .unwrap();
+        m.trim(id, 5.0, None);
+        assert!((m.voices()[0].duration - 0.1).abs() < 1e-9);
     }
 
     #[test]

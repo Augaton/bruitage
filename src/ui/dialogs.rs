@@ -25,6 +25,8 @@ pub struct Editor {
     title: String,
     volume: f32,
     rate: f32,
+    start: f32,
+    end: f32, // the whole length: not cut
     mode: Mode,
     favorite: bool,
     hotkey: Option<String>,
@@ -32,13 +34,24 @@ pub struct Editor {
     categories: Vec<(String, String, bool)>, // id, name, member
 }
 
+const MIN_CUT: f32 = 0.1; // seconds
+
 impl Editor {
+    /// What to keep of a sound `total` seconds long, as the library stores it.
+    fn cut(&self, total: Option<f64>) -> (f64, Option<f64>) {
+        let end = f64::from(self.end);
+        let cut = total.is_some_and(|t| end < t - 0.05) || (total.is_none() && end > 0.0);
+        (f64::from(self.start), cut.then_some(end))
+    }
+
     pub fn open(sound: &Sound, lib: &Library) -> Editor {
         Editor {
             id: sound.id.clone(),
             title: sound.title.clone(),
             volume: sound.volume as f32,
             rate: sound.rate as f32,
+            start: sound.start as f32,
+            end: sound.end.or(sound.duration).unwrap_or(0.0) as f32,
             mode: sound.mode,
             favorite: sound.favorite,
             hotkey: sound.hotkey.clone(),
@@ -360,7 +373,7 @@ impl App {
                     share = shareable
                         && ui
                             .button("Partager")
-                            .on_hover_text("L’envoie dans la bibliothèque de tes amis")
+                            .on_hover_text("L’envoie, en entier, dans la bibliothèque de tes amis")
                             .clicked();
                 });
                 ui.add_space(10.0);
@@ -398,6 +411,22 @@ impl App {
                         ed.rate = (ed.rate * 20.0).round() / 20.0;
                     }
                 });
+                // The length is known once the sound has been played.
+                if let Some(total) = sound.duration.map(|d| d as f32).filter(|d| *d > MIN_CUT) {
+                    ui.add_space(10.0);
+                    ui.columns(2, |cols| {
+                        field_label(&mut cols[0], &format!("Début   {:.1} s", ed.start));
+                        let w = cols[0].available_width() - 8.0;
+                        if slider(&mut cols[0], &mut ed.start, 0.0..=total, w, "Début").changed() {
+                            ed.start = ed.start.min(ed.end - MIN_CUT).max(0.0);
+                        }
+                        field_label(&mut cols[1], &format!("Fin   {:.1} s", ed.end));
+                        let w = cols[1].available_width();
+                        if slider(&mut cols[1], &mut ed.end, 0.0..=total, w, "Fin").changed() {
+                            ed.end = ed.end.max(ed.start + MIN_CUT).min(total);
+                        }
+                    });
+                }
                 ui.add_space(10.0);
                 field_label(ui, "Si on le relance pendant qu’il joue");
                 combo("mode")
@@ -503,6 +532,7 @@ impl App {
             let mut s = sound.clone();
             s.volume = f64::from(ed.volume);
             s.rate = f64::from(ed.rate);
+            (s.start, s.end) = ed.cut(sound.duration);
             self.core.preview(&s);
         }
         if save {
@@ -529,6 +559,7 @@ impl App {
             }
             s.volume = f64::from(ed.volume);
             s.rate = f64::from(ed.rate);
+            (s.start, s.end) = ed.cut(s.duration);
             s.mode = ed.mode;
             s.favorite = ed.favorite;
             let changed = s.hotkey != ed.hotkey;

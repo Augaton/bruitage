@@ -31,6 +31,20 @@ impl App {
             .filter(|(_, x)| q.is_empty() || search_key(&x.title).contains(&q))
             .map(|(i, _)| i)
             .collect();
+        // What "Tout ajouter" would fetch, among the sounds shown.
+        let have = self.core.downloaded_titles();
+        let missing: Vec<usize> = {
+            let o = lock(&self.core.online);
+            shown
+                .iter()
+                .copied()
+                .filter(|&i| {
+                    o.items.get(i).is_some_and(|x| {
+                        !x.mine && !busy.contains(&x.id) && !have.contains(&x.title.to_lowercase())
+                    })
+                })
+                .collect()
+        };
         ui.horizontal(|ui| {
             ui.label(RichText::new("Bibliothèque en ligne").heading().color(TEXT));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -45,6 +59,17 @@ impl App {
                     .clicked()
                 {
                     self.core.online_refresh();
+                }
+                let label = format!("Tout ajouter ({})", missing.len());
+                if !missing.is_empty() && ui.button(label).clicked() {
+                    let items = {
+                        let o = lock(&self.core.online);
+                        missing
+                            .iter()
+                            .filter_map(|&i| o.items.get(i).cloned())
+                            .collect()
+                    };
+                    self.core.online_add_all(items);
                 }
             });
         });

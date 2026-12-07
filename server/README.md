@@ -6,7 +6,9 @@ visible. Les sons et la liste sont des fichiers dans `data/` : sauvegarder ce do
 ## Installer sur Pelican
 
 1. Administration, Eggs, « Importer » : `egg-bruitage-server.yaml`.
-2. Créer un serveur avec cet egg et une allocation (un port).
+2. Créer une allocation : IP `127.0.0.1`, port `8090` (Wings occupe déjà le 8080). Puis créer un
+   serveur avec cet egg et cette allocation. Wings la place sur son réseau interne : le port n'est
+   pas joignable de l'extérieur.
 3. Si le téléchargement du programme a échoué à l'installation, envoyer `bruitage-server` (Linux
    x86_64) à la racine avec le gestionnaire de fichiers.
 4. Mettre dans « Adresse publique » l'adresse HTTPS du serveur (voir plus bas).
@@ -16,27 +18,46 @@ visible. Les sons et la liste sont des fichiers dans `data/` : sauvegarder ce do
 ## HTTPS, obligatoire
 
 Le serveur parle HTTP ; l'appli n'accepte que HTTPS, pour que les codes ne circulent pas en clair.
-Place un proxy devant le port du serveur, avec un nom de domaine. Avec Caddy :
+Place un proxy devant le port du serveur, avec un nom de domaine qui pointe vers la machine.
+
+L'adresse à lui donner est celle que `docker ps` affiche devant `->8090/tcp` (souvent
+`172.18.0.1:8090` avec Pelican ; `127.0.0.1:8090` sans Pelican).
+
+Avec Caddy :
 
 ```
 sons.exemple.fr {
-    reverse_proxy 127.0.0.1:8080
+    reverse_proxy 172.18.0.1:8090
 }
 ```
 
-Avec Nginx (déjà là si le panel s'en sert), dans un `server` en HTTPS :
+Avec Nginx, dans `/etc/nginx/sites-available/bruitage.conf` :
 
 ```
-location / {
-    proxy_pass http://127.0.0.1:8080;
-    client_max_body_size 50m;
+server {
+    listen 80;
+    server_name sons.exemple.fr;
+
+    location / {
+        proxy_pass http://172.18.0.1:8090;
+        client_max_body_size 50m;
+    }
 }
 ```
+
+Puis activer le site et demander le certificat :
+
+```
+sudo ln -s /etc/nginx/sites-available/bruitage.conf /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d sons.exemple.fr
+```
+
+Sans Pelican, lance le serveur avec `BIND_IP=127.0.0.1` : seul le proxy y accède. Ne compte pas sur
+`ufw` pour fermer un port publié par Docker, Docker passe devant.
 
 Les invitations restent dans l'historique de la console : qui a accès à la console du serveur peut
 les lire. `revoke` puis `invite` en refait une.
-
-Ferme ensuite le port du serveur à l'extérieur (pare-feu), pour que seul le proxy y accède.
 
 Dans Bruitage : « En ligne », coller l'invitation, « Se connecter ».
 
