@@ -65,6 +65,24 @@ impl Pcm {
         self.frames() as f64 / f64::from(RATE)
     }
 
+    /// The loudest sample of each of `n` equal slices, 0 to 1, the loudest slice brought to 1.
+    pub fn peaks(&self, n: usize) -> Vec<f32> {
+        let size = self.frames().div_ceil(n.max(1)).max(1) * 2;
+        let mut peaks: Vec<f32> = self
+            .samples
+            .chunks(size)
+            .map(|c| {
+                c.iter()
+                    .map(|s| s.unsigned_abs())
+                    .max()
+                    .map_or(0.0, f32::from)
+            })
+            .collect();
+        let top = peaks.iter().copied().fold(1.0, f32::max);
+        peaks.iter_mut().for_each(|p| *p /= top);
+        peaks
+    }
+
     pub fn bytes(&self) -> usize {
         self.samples.len() * 2
     }
@@ -155,6 +173,28 @@ pub fn decode(path: &str) -> Result<Pcm, String> {
     Ok(Pcm::new(stereo, normalize_gain(peak, rms)))
 }
 
+/// 48 kHz stereo as a 16-bit WAV file.
+pub fn wav(stereo: &[f32]) -> Vec<u8> {
+    let data = (stereo.len() * 2) as u32;
+    let mut file = Vec::with_capacity(44 + stereo.len() * 2);
+    file.extend(b"RIFF");
+    file.extend((36 + data).to_le_bytes());
+    file.extend(b"WAVEfmt ");
+    file.extend(16u32.to_le_bytes()); // size of what follows, up to "data"
+    file.extend(1u16.to_le_bytes()); // PCM
+    file.extend(2u16.to_le_bytes()); // channels
+    file.extend(RATE.to_le_bytes());
+    file.extend((RATE * 4).to_le_bytes()); // bytes per second
+    file.extend(4u16.to_le_bytes()); // bytes per frame
+    file.extend(16u16.to_le_bytes()); // bits per sample
+    file.extend(b"data");
+    file.extend(data.to_le_bytes());
+    for s in stereo {
+        file.extend(((s.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes());
+    }
+    file
+}
+
 /// Frames of silence at the start of interleaved stereo, minus PRE_ROLL. A sound silent all
 /// along is kept whole.
 fn leading_silence(stereo: &[f32]) -> usize {
@@ -194,6 +234,24 @@ fn resample(stereo: &[f32], rate: u32) -> Result<Vec<f32>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_kept_clip_reads_back_and_has_a_shape() {
+        // 1 s, quiet then loud.
+        let stereo: Vec<f32> = (0..96000)
+            .map(|i| if i % 2 == 0 { 0.5 } else { -0.5 } * if i < 48000 { 0.5 } else { 1.0 })
+            .collect();
+        let dir = std::env::temp_dir().join(format!("bruitage-wav-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("clip.wav");
+        std::fs::write(&path, wav(&stereo)).unwrap();
+        let pcm = decode(&path.to_string_lossy()).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(pcm.frames(), 48000);
+        let peaks = pcm.peaks(4);
+        assert_eq!(peaks.len(), 4);
+        assert!((peaks[0] - 0.5).abs() < 0.01 && (peaks[3] - 1.0).abs() < 0.01);
+    }
 
     #[test]
     fn resampling_keeps_length_and_pitch() {

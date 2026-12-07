@@ -61,7 +61,8 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 - **Comportement par son** quand on le relance : le superposer, le redémarrer, ou l'arrêter
   (bascule). L'option « un seul son à la fois » reproduit le fonctionnement de Soundpad.
 - **Volumes égalisés** : les sons trop forts sont baissés, les faibles remontés.
-- **Découpe** : début et fin de chaque son, sans toucher au fichier.
+- **Découpe sur la forme d'onde** : tu glisses le début et la fin, le résultat se relance aussitôt
+  dans ton casque, et le fichier n'est pas touché.
 - **Départ immédiat** : le silence au début des fichiers est coupé, et les sons à raccourci sont
   décodés d'avance.
 
@@ -76,6 +77,8 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 
 - **Rejouer une appli en direct** : le son d'un navigateur, d'un lecteur ou d'un jeu passe dans ton
   micro (Windows 10 2004 ou plus récent). Un navigateur est capté en entier, tous onglets compris.
+- **Garder les 15 dernières secondes** de l'appli rejouée : elles deviennent un nouveau son, prêt à
+  découper.
 - **Les sons dans ton vrai micro** : un filtre Windows les ajoute au micro, et toutes les applis les
   entendent (Discord, jeux, OBS…) sans réglage de leur côté.
 - **Ou le câble virtuel VB-Cable**, avec ta voix mélangée par l'appli.
@@ -114,9 +117,10 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
   sur une catégorie : son raccourci, qui joue un de ses sons au hasard.
 - **Au centre** : les sons, avec leur image. Un clic joue ; la barre orange suit la lecture et « ×2 »
   compte les instances. Clic droit ou `•••` pour modifier. Ctrl ou Maj + clic pour sélectionner.
-- **À droite** : l'appli à rejouer dans le micro, puis les sons en cours, chacun avec son volume, sa
+- **Sous les sons**, quand quelque chose joue : les sons en cours, chacun avec son volume, sa
   vitesse, sa position, sa boucle et sa pause.
-- **En bas** : les volumes, le niveau envoyé aux autres et « Tout arrêter ».
+- **En bas** : la réduction de bruit (un clic pour la couper), l'appli à rejouer dans le micro avec
+  « Garder 15 s », le niveau envoyé aux autres, « M'écouter », les volumes et « Tout arrêter ».
 
 ## Installation
 
@@ -148,7 +152,7 @@ dépôt, filtre micro compris.
 | Geste | Effet |
 |---|---|
 | Clic sur un son | Le joue, selon son comportement (superposer par défaut) |
-| Clic droit, ou bouton `•••` | Modifier : titre, volume et vitesse par défaut, comportement, raccourci, catégories, favori |
+| Clic droit, ou bouton `•••` | Modifier : titre, volume et vitesse par défaut, partie jouée, comportement, raccourci, catégories, favori, partage |
 | Ctrl+clic, Maj+clic, Ctrl+A | Sélectionner plusieurs sons. Échap désélectionne |
 | Glisser un son | Le déplacer, avec le tri « Mon ordre » et sans recherche en cours |
 | Clic droit sur une catégorie | Son raccourci, qui joue un de ses sons au hasard |

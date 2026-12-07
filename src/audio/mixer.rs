@@ -43,6 +43,7 @@ struct Voice {
     looping: bool,
     paused: bool,
     stopping: bool, // fading out, then removed
+    local: bool,    // an audition: your ears only
     first: f64,     // the part to play, in frames
     last: f64,
     cursors: [Cursor; BUSES],
@@ -174,6 +175,7 @@ impl Mixer {
             volume,
             rate,
             looping: false,
+            local: false,
             paused: false,
             stopping: false,
             first: 0.0,
@@ -235,8 +237,21 @@ impl Mixer {
     pub fn make_local(&mut self, id: u64) {
         if let Some(v) = self.find(id) {
             v.cursors[CABLE].live = false;
+            v.local = true;
         }
         self.sweep();
+    }
+
+    pub fn stop_local(&mut self, sound_id: &str) {
+        let ids: Vec<u64> = self
+            .voices
+            .iter()
+            .filter(|v| v.local && v.sound_id == sound_id)
+            .map(|v| v.id)
+            .collect();
+        for id in ids {
+            self.stop(id);
+        }
     }
 
     /// The sounds of the voices that ended, for the caller to drop once the mixer is unlocked:

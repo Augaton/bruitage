@@ -9,7 +9,11 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use windows::Win32::System::SystemInformation::GetLocalTime;
+
+use crate::audio::decode::{self, RATE};
 use crate::audio::engine::{AudioConfig, Engine, Event, PlayRequest};
+use crate::audio::loopback;
 use crate::audio::mixer::{CABLE, MONITOR};
 use crate::filter::{self, FilterAction};
 use crate::hotkeys::Hotkeys;
@@ -84,6 +88,7 @@ pub struct Core {
     next_random: Mutex<HashMap<String, String>>, // category id -> its hotkey's next sound, decoded ahead
     toasts: Mutex<Vec<Toast>>,
     new_pictures: Mutex<Vec<String>>, // sound ids whose picture the window must read again
+    pub to_edit: Mutex<Option<String>>, // a sound just kept, for the window to open
     hotkeys: OnceLock<Hotkeys<Action>>,
     saves: Mutex<Option<Sender<()>>>,
     write_lock: Mutex<()>,
@@ -121,6 +126,7 @@ impl Core {
                 next_random: Mutex::default(),
                 toasts: Mutex::default(),
                 new_pictures: Mutex::default(),
+                to_edit: Mutex::default(),
                 hotkeys: OnceLock::new(),
                 saves: Mutex::new(None),
                 write_lock: Mutex::new(()),
@@ -212,10 +218,14 @@ impl Core {
 
     fn on_engine_event(&self, e: Event) {
         match e {
-            Event::Started { sound_id, duration } => {
+            Event::Started {
+                sound_id,
+                duration,
+                local,
+            } => {
                 self.edit(|lib| {
                     if let Some(s) = lib.sound_mut(&sound_id) {
-                        s.plays += 1;
+                        s.plays += u64::from(!local); // an audition is not a play
                         s.duration = Some(duration); // the file's own, its leading silence cut
                     }
                 });
@@ -291,7 +301,7 @@ impl Core {
         }) else {
             return;
         };
-        self.play(&sound, mode, exclusive);
+        self.play(&sound, mode, exclusive, false);
     }
 
     /// The sounds a category's hotkey may play, as (id, path): those whose file is there.
@@ -348,10 +358,10 @@ impl Core {
 
     /// The editor's "Listen": the settings being edited, from the start.
     pub fn preview(&self, sound: &Sound) {
-        self.play(sound, Mode::Restart, false);
+        self.play(sound, Mode::Restart, false, true);
     }
 
-    fn play(&self, sound: &Sound, mode: Mode, exclusive: bool) {
+    fn play(&self, sound: &Sound, mode: Mode, exclusive: bool, local: bool) {
         if lock(&self.missing).contains(&sound.id) {
             self.toast(format!("Fichier introuvable : {}", sound.path), true);
             return;
@@ -374,7 +384,7 @@ impl Core {
                 title: sound.title.clone(),
                 volume: sound.volume as f32,
                 rate: sound.rate as f32,
-                local: false,
+                local,
                 start: sound.start,
                 end: sound.end,
             });
@@ -753,6 +763,35 @@ impl Core {
         });
         lock(&self.new_pictures).push(id.to_string());
         self.save();
+    }
+
+    /// Keeps the last seconds of the application being replayed as a new sound, then asks the
+    /// window to open it so it can be cut.
+    pub fn keep_app(self: &Arc<Core>) {
+        let Some(exe) = self.app_source() else { return };
+        let history = self.engine.app_history();
+        let seconds = history.len() / (2 * RATE as usize);
+        if seconds == 0 {
+            return self.toast("Rien à garder pour l’instant".to_string(), true);
+        }
+        let core = self.clone();
+        thread::spawn(move || {
+            let app = loopback::label(&exe);
+            let now = unsafe { GetLocalTime() };
+            let title = format!("{app}, {} h {:02}", now.wHour, now.wMinute);
+            let file = link::Response {
+                content_type: "audio/wav".to_string(),
+                body: decode::wav(&history),
+            };
+            match link::keep(&store::sounds_dir(), &title, "", &file) {
+                Ok((path, duration)) => {
+                    let id = core.add_sound(&path, &title, duration, None);
+                    *lock(&core.to_edit) = Some(id);
+                    core.toast(format!("{seconds} s de {app} gardées"), false);
+                }
+                Err(e) => core.toast(format!("Impossible de garder le son : {e}"), true),
+            }
+        });
     }
 
     /// Returns the new sound's id.

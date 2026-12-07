@@ -32,9 +32,11 @@ pub struct Editor {
     hotkey: Option<String>,
     error: Option<String>,
     categories: Vec<(String, String, bool)>, // id, name, member
+    loading: Option<Receiver<Result<Wave, String>>>,
+    wave: Option<Result<Wave, String>>,
 }
 
-const MIN_CUT: f32 = 0.1; // seconds
+type Wave = (Vec<f32>, f64); // the shape, the length in seconds
 
 impl Editor {
     /// What to keep of a sound `total` seconds long, as the library stores it.
@@ -43,6 +45,14 @@ impl Editor {
         // An end at 0 is a length not known yet when the editor opened: nothing was cut.
         let cut = end > 0.0 && total.is_none_or(|t| end < t - 0.05);
         (f64::from(self.start), cut.then_some(end))
+    }
+
+    /// The decoded length, once known.
+    fn total(&self) -> Option<f64> {
+        match &self.wave {
+            Some(Ok((_, total))) => Some(*total),
+            _ => None,
+        }
     }
 
     pub fn open(sound: &Sound, lib: &Library) -> Editor {
@@ -57,6 +67,8 @@ impl Editor {
             favorite: sound.favorite,
             hotkey: sound.hotkey.clone(),
             error: None,
+            loading: None,
+            wave: None,
             categories: lib
                 .categories
                 .iter()
@@ -124,6 +136,23 @@ fn dialog_frame() -> Frame {
             color: egui::Color32::from_black_alpha(150),
         })
 }
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum SettingsTab {
+    Audio,
+    Voice,
+    Playback,
+    Hotkeys,
+    General,
+}
+
+const TABS: [(SettingsTab, &str); 5] = [
+    (SettingsTab::Audio, "Audio"),
+    (SettingsTab::Voice, "Ma voix"),
+    (SettingsTab::Playback, "Lecture"),
+    (SettingsTab::Hotkeys, "Raccourcis"),
+    (SettingsTab::General, "Général"),
+];
 
 fn section(ui: &mut Ui, title: &str) {
     ui.add_space(18.0);
@@ -349,9 +378,43 @@ impl App {
         let picture = self.sound_picture(ctx, sound);
         let shareable = !missing && self.core.server().is_ok();
         let (mut choose, mut forget, mut share) = (false, false, false);
+        let listening = self.core.listening();
+        // The newest voice of this sound: where the audition is.
+        let heard = self
+            .core
+            .engine
+            .voices()
+            .iter()
+            .rfind(|v| v.sound_id == id)
+            .map(|v| v.position as f32);
         let Some(ed) = self.editor.as_mut() else {
             return;
         };
+        // The shape and the length come from the decoded file, which is what is played.
+        if ed.wave.is_none() && !missing {
+            match &ed.loading {
+                None => {
+                    let repaint = ctx.clone();
+                    ed.loading = Some(self.core.engine.waveform(&sound.path, move || {
+                        repaint.request_repaint();
+                    }));
+                }
+                Some(rx) => match rx.try_recv() {
+                    Ok(wave) => ed.wave = Some(wave),
+                    Err(TryRecvError::Disconnected) => {
+                        ed.wave = Some(Err("fichier illisible".into()));
+                    }
+                    Err(TryRecvError::Empty) => {}
+                },
+            }
+            if let Some(Ok((_, total))) = &ed.wave {
+                let total = *total as f32;
+                if ed.end <= 0.0 || ed.end > total {
+                    ed.end = total;
+                }
+                ed.start = ed.start.min(ed.end - MIN_CUT).max(0.0);
+            }
+        }
         Modal::new(Id::unique("editor"))
             .frame(dialog_frame())
             .backdrop_color(egui::Color32::from_black_alpha(150))
@@ -422,30 +485,35 @@ impl App {
                                 ed.rate = (ed.rate * 20.0).round() / 20.0;
                             }
                         });
-                        // The length is known once the sound has been played.
-                        if let Some(total) =
-                            sound.duration.map(|d| d as f32).filter(|d| *d > MIN_CUT)
-                        {
-                            if ed.end <= 0.0 {
-                                ed.end = total; // "Écouter" just told the length
+                        ui.add_space(10.0);
+                        field_label(ui, "Partie jouée");
+                        match &ed.wave {
+                            Some(Ok((peaks, total))) => {
+                                let playhead = heard.map(|t| ed.start + t);
+                                preview |= waveform(
+                                    ui,
+                                    peaks,
+                                    *total as f32,
+                                    &mut ed.start,
+                                    &mut ed.end,
+                                    playhead,
+                                );
+                                hint(
+                                    ui,
+                                    &format!(
+                                        "Début {:.1} s, fin {:.1} s : {:.1} s gardées.",
+                                        ed.start,
+                                        ed.end,
+                                        ed.end - ed.start
+                                    ),
+                                );
+                                if listening {
+                                    hint(ui, "« M’écouter » est actif : coupe-le pour entendre cet aperçu.");
+                                }
                             }
-                            ui.add_space(10.0);
-                            ui.columns(2, |cols| {
-                                field_label(&mut cols[0], &format!("Début   {:.1} s", ed.start));
-                                let w = cols[0].available_width() - 8.0;
-                                if slider(&mut cols[0], &mut ed.start, 0.0..=total, w, "Début")
-                                    .changed()
-                                {
-                                    ed.start = ed.start.min(ed.end - MIN_CUT).max(0.0);
-                                }
-                                field_label(&mut cols[1], &format!("Fin   {:.1} s", ed.end));
-                                let w = cols[1].available_width();
-                                if slider(&mut cols[1], &mut ed.end, 0.0..=total, w, "Fin")
-                                    .changed()
-                                {
-                                    ed.end = ed.end.max(ed.start + MIN_CUT).min(total);
-                                }
-                            });
+                            Some(Err(e)) => hint(ui, &format!("Son illisible : {e}")),
+                            None if missing => hint(ui, "Fichier introuvable."),
+                            None => hint(ui, "Lecture du son…"),
                         }
                         ui.add_space(10.0);
                         field_label(ui, "Si on le relance pendant qu’il joue");
@@ -522,7 +590,9 @@ impl App {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         save = primary(ui, "Enregistrer").clicked();
                         cancel = ui.button("Annuler").clicked();
-                        preview = icon_text(ui, I_PLAY, "Écouter").clicked();
+                        preview |= icon_text(ui, I_PLAY, "Écouter")
+                            .on_hover_text("Dans ton casque seulement")
+                            .clicked();
                     });
                 });
             });
@@ -557,7 +627,7 @@ impl App {
             let mut s = sound.clone();
             s.volume = f64::from(ed.volume);
             s.rate = f64::from(ed.rate);
-            (s.start, s.end) = ed.cut(sound.duration);
+            (s.start, s.end) = ed.cut(ed.total().or(sound.duration));
             self.core.preview(&s);
         }
         if save {
@@ -567,6 +637,7 @@ impl App {
             if capturing {
                 self.finish_capture(None);
             }
+            self.core.engine.stop_local(&id);
             self.editor = None;
         }
     }
@@ -576,6 +647,7 @@ impl App {
             self.finish_capture(None);
         }
         let Some(ed) = self.editor.take() else { return };
+        self.core.engine.stop_local(&ed.id);
         let Some(hotkey_changed) = self.core.edit(|lib| {
             let s = lib.sound_mut(&ed.id)?;
             let title = ed.title.trim();
@@ -584,6 +656,7 @@ impl App {
             }
             s.volume = f64::from(ed.volume);
             s.rate = f64::from(ed.rate);
+            s.duration = ed.total().or(s.duration);
             (s.start, s.end) = ed.cut(s.duration);
             s.mode = ed.mode;
             s.favorite = ed.favorite;
@@ -626,139 +699,151 @@ impl App {
         };
         let live = self.core.engine.filter_live();
         let (mut close, mut import, mut capture, mut filter_action) = (false, false, None, None);
-        let max_height = ctx.content_rect().height() - 150.0;
+        // The same height on every tab, so the dialog does not jump; less in a small window.
+        let height = (ctx.content_rect().height() - 200.0).clamp(200.0, 420.0);
+        let mut tab = self.settings_tab;
         Modal::new(Id::unique("settings")).frame(dialog_frame()).backdrop_color(egui::Color32::from_black_alpha(150)).show(ctx, |ui| {
             ui.set_width(560.0);
             ui.label(RichText::new("Réglages").heading());
-            ScrollArea::vertical().max_height(max_height).auto_shrink([false, true]).show(ui, |ui| {
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                for (t, name) in TABS {
+                    ui.selectable_value(&mut tab, t, name);
+                }
+            });
+            ui.separator();
+            ScrollArea::vertical().id_salt(tab as u8).min_scrolled_height(height).max_height(height).auto_shrink(false).show(ui, |ui| {
                 ui.set_width(548.0);
+                ui.add_space(6.0);
                 let filter = s.cable_device == Cable::Filter;
 
-                section(ui, "Sorties audio");
-                field_label(ui, "Casque : ce que tu entends");
-                device_combo(ui, "monitor", &mut s.monitor_device, &status.outputs, "Sortie par défaut de Windows");
-                ui.add_space(8.0);
-                field_label(ui, "Envoi aux autres : ce que Discord et les jeux entendent");
-                cable_combo(ui, &mut s.cable_device, &status.outputs);
-                let cable_found = status.outputs.iter().any(|n| is_virtual_cable(n));
-                hint(
-                    ui,
+                if tab == SettingsTab::Audio {
+                    field_label(ui, "Casque : ce que tu entends");
+                    device_combo(ui, "monitor", &mut s.monitor_device, &status.outputs, "Sortie par défaut de Windows");
+                    ui.add_space(8.0);
+                    field_label(ui, "Envoi aux autres : ce que Discord et les jeux entendent");
+                    cable_combo(ui, &mut s.cable_device, &status.outputs);
+                    let cable_found = status.outputs.iter().any(|n| is_virtual_cable(n));
+                    hint(
+                        ui,
+                        if filter {
+                            "Windows ajoute les sons à ton vrai micro : dans Discord, garde ton micro habituel. Coupe la suppression de bruit de Discord (Krisp), sinon elle efface la musique : celle de Bruitage, dans l’onglet Ma voix, ne touche qu’à ta voix."
+                        } else if cable_found {
+                            "Dans Discord : Paramètres, Voix et vidéo, Périphérique d’entrée : « CABLE Output (VB-Audio Virtual Cable) ». Coupe aussi la suppression de bruit de Discord, sinon elle efface la musique."
+                        } else {
+                            "Aucun câble virtuel trouvé. Choisis plutôt « Mon micro, avec le filtre », ou installe VB-Cable (gratuit, vb-audio.com), redémarre le PC, puis choisis ici « CABLE Input »."
+                        },
+                    );
                     if filter {
-                        "Windows ajoute les sons à ton vrai micro : dans Discord, garde ton micro habituel. Coupe la suppression de bruit de Discord (Krisp), sinon elle efface la musique : celle de Bruitage, plus bas, ne touche qu’à ta voix."
-                    } else if cable_found {
-                        "Dans Discord : Paramètres, Voix et vidéo, Périphérique d’entrée : « CABLE Output (VB-Audio Virtual Cable) ». Coupe aussi la suppression de bruit de Discord, sinon elle efface la musique."
-                    } else {
-                        "Aucun câble virtuel trouvé. Choisis plutôt « Mon micro, avec le filtre », ou installe VB-Cable (gratuit, vb-audio.com), redémarre le PC, puis choisis ici « CABLE Input »."
-                    },
-                );
-                if filter {
-                    ui.add_space(6.0);
-                    Frame::new().fill(SURFACE_2).corner_radius(RADIUS).inner_margin(Margin::same(12)).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        let text = if busy { "Windows demande l’autorisation dans sa fenêtre de contrôle de compte…".to_string() } else { filter_message(filter_status.as_ref(), live) };
-                        ui.add(egui::Label::new(RichText::new(text).color(TEXT_2)).wrap());
-                        if let Some(st) = filter_status.as_ref().filter(|st| st.ok) {
-                            let can_install = st.eligible.iter().any(|n| !st.installed.contains(n));
-                            let can_remove = !st.installed.is_empty() || st.dll;
-                            ui.add_space(4.0);
-                            ui.add_enabled_ui(!busy, |ui| {
-                                ui.horizontal(|ui| {
-                                    if (st.outdated || can_install) && primary(ui, if st.outdated { "Mettre à jour le filtre" } else { "Installer le filtre" }).clicked() {
-                                        filter_action = Some(FilterAction::Install);
-                                    }
-                                    if can_remove && ui.button("Retirer le filtre").clicked() {
-                                        filter_action = Some(FilterAction::Uninstall);
-                                    }
+                        ui.add_space(6.0);
+                        Frame::new().fill(SURFACE_2).corner_radius(RADIUS).inner_margin(Margin::same(12)).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            let text = if busy { "Windows demande l’autorisation dans sa fenêtre de contrôle de compte…".to_string() } else { filter_message(filter_status.as_ref(), live) };
+                            ui.add(egui::Label::new(RichText::new(text).color(TEXT_2)).wrap());
+                            if let Some(st) = filter_status.as_ref().filter(|st| st.ok) {
+                                let can_install = st.eligible.iter().any(|n| !st.installed.contains(n));
+                                let can_remove = !st.installed.is_empty() || st.dll;
+                                ui.add_space(4.0);
+                                ui.add_enabled_ui(!busy, |ui| {
+                                    ui.horizontal(|ui| {
+                                        if (st.outdated || can_install) && primary(ui, if st.outdated { "Mettre à jour le filtre" } else { "Installer le filtre" }).clicked() {
+                                            filter_action = Some(FilterAction::Install);
+                                        }
+                                        if can_remove && ui.button("Retirer le filtre").clicked() {
+                                            filter_action = Some(FilterAction::Uninstall);
+                                        }
+                                    });
                                 });
-                            });
+                            }
+                        });
+                    }
+
+                }
+                if tab == SettingsTab::Voice {
+                    if !filter {
+                        ui.checkbox(&mut s.mic_enabled, "Mélanger ma voix dans le micro virtuel");
+                        field_label(ui, "Micro");
+                        device_combo(ui, "mic", &mut s.mic_device, &status.inputs, "Micro par défaut de Windows");
+                    }
+                    ui.checkbox(&mut s.mic_noise_suppression, "Réduction de bruit sur ma voix");
+                    if s.mic_noise_suppression {
+                        let (name, effect) = match s.noise_strength {
+                            0 => ("douce", "Le bruit est atténué, le micro reste toujours ouvert. 20 ms de retard."),
+                            1 => ("moyenne", "Le micro se ferme quand tu ne parles pas. 60 ms de retard."),
+                            _ => ("forte", "Se ferme aussi sur le clavier et le souffle. Baisse d’un cran si ta voix est coupée. 60 ms de retard."),
+                        };
+                        field_label(ui, &format!("Force   {name}"));
+                        let mut strength = f32::from(s.noise_strength);
+                        if slider(ui, &mut strength, 0.0..=2.0, 220.0, "Force de la réduction de bruit").changed() {
+                            s.noise_strength = strength.round() as u8;
+                        }
+                        hint(ui, effect);
+                    }
+                    if filter && s.mic_noise_suppression {
+                        if filter_status.as_ref().is_some_and(|st| st.outdated) {
+                            hint(ui, "Mets d’abord le filtre à jour, dans l’onglet Audio.");
+                        } else if matches!(live, FilterLive::Live(rate) if rate != 48000) {
+                            hint(ui, "Ton micro n’est pas en 48 000 Hz : la réduction ne s’applique pas. Change son format dans Windows : Son, ton micro, Propriétés, Avancé.");
+                        } else {
+                            hint(ui, "Active tant que Bruitage est ouvert.");
+                        }
+                    }
+                    ui.checkbox(&mut s.ducking, "Baisser les sons et l’appli rejouée quand je parle");
+                }
+                if tab == SettingsTab::Playback {
+                    field_label(ui, "Quand on relance un son qui joue déjà");
+                    combo("default-mode").selected_text(s.default_mode.label()).width(ui.available_width()).show_ui(ui, |ui| {
+                        for m in MODES {
+                            ui.selectable_value(&mut s.default_mode, m, m.label());
                         }
                     });
+                    ui.checkbox(&mut s.exclusive, "Un seul son à la fois : un nouveau son coupe les autres (comme Soundpad)");
+                    ui.checkbox(&mut s.normalize, "Égaliser le volume des sons (les sons trop forts sont baissés, les faibles remontés)");
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Sons simultanés au maximum").color(TEXT_2));
+                        ui.add(egui::DragValue::new(&mut s.max_voices).range(1..=64));
+                    });
                 }
-
-                section(ui, "Ta voix");
-                if !filter {
-                    ui.checkbox(&mut s.mic_enabled, "Mélanger ma voix dans le micro virtuel");
-                    field_label(ui, "Micro");
-                    device_combo(ui, "mic", &mut s.mic_device, &status.inputs, "Micro par défaut de Windows");
-                }
-                ui.checkbox(&mut s.mic_noise_suppression, "Réduction de bruit sur ma voix");
-                if s.mic_noise_suppression {
-                    let (name, effect) = match s.noise_strength {
-                        0 => ("douce", "Le bruit est atténué, le micro reste toujours ouvert. 20 ms de retard."),
-                        1 => ("moyenne", "Le micro se ferme quand tu ne parles pas. 60 ms de retard."),
-                        _ => ("forte", "Se ferme aussi sur le clavier et le souffle. Baisse d’un cran si ta voix est coupée. 60 ms de retard."),
-                    };
-                    field_label(ui, &format!("Force   {name}"));
-                    let mut strength = f32::from(s.noise_strength);
-                    if slider(ui, &mut strength, 0.0..=2.0, 220.0, "Force de la réduction de bruit").changed() {
-                        s.noise_strength = strength.round() as u8;
-                    }
-                    hint(ui, effect);
-                }
-                if filter && s.mic_noise_suppression {
-                    if filter_status.as_ref().is_some_and(|st| st.outdated) {
-                        hint(ui, "Mets d’abord le filtre à jour, avec le bouton ci-dessus.");
-                    } else if matches!(live, FilterLive::Live(rate) if rate != 48000) {
-                        hint(ui, "Ton micro n’est pas en 48 000 Hz : la réduction ne s’applique pas. Change son format dans Windows : Son, ton micro, Propriétés, Avancé.");
-                    } else {
-                        hint(ui, "Active tant que Bruitage est ouvert.");
-                    }
-                }
-                ui.checkbox(&mut s.ducking, "Baisser les sons et l’appli rejouée quand je parle");
-
-                section(ui, "Lecture");
-                field_label(ui, "Quand on relance un son qui joue déjà");
-                combo("default-mode").selected_text(s.default_mode.label()).width(ui.available_width()).show_ui(ui, |ui| {
-                    for m in MODES {
-                        ui.selectable_value(&mut s.default_mode, m, m.label());
-                    }
-                });
-                ui.checkbox(&mut s.exclusive, "Un seul son à la fois : un nouveau son coupe les autres (comme Soundpad)");
-                ui.checkbox(&mut s.normalize, "Égaliser le volume des sons (les sons trop forts sont baissés, les faibles remontés)");
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Sons simultanés au maximum").color(TEXT_2));
-                    ui.add(egui::DragValue::new(&mut s.max_voices).range(1..=64));
-                });
-
-                section(ui, "Raccourcis globaux");
-                Grid::new("global-hotkeys").num_columns(3).spacing(vec2(12.0, 6.0)).show(ui, |ui| {
-                    for a in GlobalAction::ALL {
-                        ui.label(RichText::new(a.label()).color(TEXT_2));
-                        if hotkey_button(ui, s.hotkeys.get(a).as_ref(), capturing == Some(a), a.label()) {
-                            capture = Some(a);
+                if tab == SettingsTab::Hotkeys {
+                    Grid::new("global-hotkeys").num_columns(3).spacing(vec2(12.0, 6.0)).show(ui, |ui| {
+                        for a in GlobalAction::ALL {
+                            ui.label(RichText::new(a.label()).color(TEXT_2));
+                            if hotkey_button(ui, s.hotkeys.get(a).as_ref(), capturing == Some(a), a.label()) {
+                                capture = Some(a);
+                            }
+                            if s.hotkeys.get(a).is_some() && ui.button("Effacer").clicked() {
+                                *s.hotkeys.get_mut(a) = None;
+                            }
+                            ui.end_row();
                         }
-                        if s.hotkeys.get(a).is_some() && ui.button("Effacer").clicked() {
-                            *s.hotkeys.get_mut(a) = None;
-                        }
-                        ui.end_row();
+                    });
+                    if let Some(e) = &self.settings_error {
+                        ui.label(RichText::new(e).color(DANGER));
                     }
-                });
-                if let Some(e) = &self.settings_error {
-                    ui.label(RichText::new(e).color(DANGER));
+                    hint(
+                        ui,
+                        "Un raccourci global marche partout, même en jeu, mais sa touche n’arrive plus aux autres applis. Préfère le pavé numérique, Pause, F13 à F24 ou une combinaison avec Ctrl ou Alt.",
+                    );
                 }
-                hint(
-                    ui,
-                    "Un raccourci global marche partout, même en jeu, mais sa touche n’arrive plus aux autres applis. Préfère le pavé numérique, Pause, F13 à F24 ou une combinaison avec Ctrl ou Alt.",
-                );
+                if tab == SettingsTab::General {
+                    ui.checkbox(&mut s.close_to_tray, "Fermer la fenêtre la range dans la zone de notification : les raccourcis restent actifs");
+                    ui.checkbox(&mut autostart, "Lancer avec Windows, rangé dans la zone de notification");
+                    hint(ui, "Clic droit sur l’icône de la zone de notification pour quitter pour de bon.");
 
-                section(ui, "Démarrage et fermeture");
-                ui.checkbox(&mut s.close_to_tray, "Fermer la fenêtre la range dans la zone de notification : les raccourcis restent actifs");
-                ui.checkbox(&mut autostart, "Lancer avec Windows, rangé dans la zone de notification");
-                hint(ui, "Clic droit sur l’icône de la zone de notification pour quitter pour de bon.");
-
-                section(ui, "Bibliothèque");
-                hint(ui, "Les sons, catégories et raccourcis de Soundpad. Son fichier est seulement lu, jamais modifié.");
-                import = ui.button("Importer depuis Soundpad").clicked();
-                let missing = snap.missing.len();
-                if missing > 0 {
+                    section(ui, "Bibliothèque");
+                    hint(ui, "Les sons, catégories et raccourcis de Soundpad. Son fichier est seulement lu, jamais modifié.");
+                    import = ui.button("Importer depuis Soundpad").clicked();
+                    let missing = snap.missing.len();
+                    if missing > 0 {
+                        ui.add_space(6.0);
+                        hint(ui, &format!("{missing} son{} introuvable{0} : fichier déplacé, renommé ou supprimé.", if missing > 1 { "s" } else { "" }));
+                        find = ui.button("Chercher dans un dossier…").on_hover_text("Retrouve les fichiers déplacés, d’après leur nom").clicked();
+                    }
                     ui.add_space(6.0);
-                    hint(ui, &format!("{missing} son{} introuvable{0} : fichier déplacé, renommé ou supprimé.", if missing > 1 { "s" } else { "" }));
-                    find = ui.button("Chercher dans un dossier…").on_hover_text("Retrouve les fichiers déplacés, d’après leur nom").clicked();
-                }
-                ui.add_space(6.0);
-                hint(ui, &format!("Ta bibliothèque : {}. Celle d’avant le dernier lancement est gardée dans library.json.bak.", crate::store::data_dir().join("library.json").display()));
-                if let Some(v) = crate::state::VERSION {
-                    hint(ui, &format!("Bruitage {v}"));
+                    hint(ui, &format!("Ta bibliothèque : {}. Celle d’avant le dernier lancement est gardée dans library.json.bak.", crate::store::data_dir().join("library.json").display()));
+                    if let Some(v) = crate::state::VERSION {
+                        hint(ui, &format!("Bruitage {v}"));
+                    }
                 }
                 ui.add_space(4.0);
             });
@@ -768,6 +853,7 @@ impl App {
             });
         });
 
+        self.settings_tab = tab;
         if s != before {
             let audio = s.monitor_device != before.monitor_device
                 || s.cable_device != before.cable_device

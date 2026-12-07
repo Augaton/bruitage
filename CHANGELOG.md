@@ -3,6 +3,16 @@
 Chaque version mineure est publiée en plusieurs Releases, une par push sur `main` : 0.3.8 est la
 huitième exécution de la CI pour la 0.3.
 
+## 0.8 — 7 décembre 2026
+
+- **Nouvelle disposition** : les sons en tuiles (six colonnes dans la plus petite fenêtre), la
+  colonne de droite remplacée par la barre du bas, les sons en cours en bandeau.
+- **Découpe sur la forme d'onde**, avec relance automatique à chaque poignée lâchée.
+- **« Garder 15 s »** : les dernières secondes de l'appli rejouée deviennent un son.
+- **Réglages en onglets**, et la réduction de bruit s'active d'un clic depuis la barre du bas.
+- L'aperçu de « Modifier le son » ne s'entend plus que dans ton casque, et ne compte plus comme une
+  lecture.
+
 ## 0.7 — 7 décembre 2026
 
 - **« M'écouter »** (barre du bas) : entends au casque ce que les autres reçoivent, ta voix traitée

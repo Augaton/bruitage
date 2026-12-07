@@ -24,9 +24,15 @@ const CACHE_LIMIT_BYTES: usize = 768 * 1024 * 1024; // decoded PCM is large: ~11
 const LIMIT: f32 = 0.708; // safety limiter threshold, -3 dBFS
 const POLL: Duration = Duration::from_secs(2); // device list check
 const FILTER_BLOCK: usize = 480; // 10 ms at 48 kHz
+pub const HISTORY_S: usize = 15; // of the captured application, kept in case you want it
+const HISTORY: usize = HISTORY_S * RATE as usize * 2; // stereo samples
 
 pub enum Event {
-    Started { sound_id: String, duration: f64 },
+    Started {
+        sound_id: String,
+        duration: f64,
+        local: bool,
+    },
     Error(String),
     Changed, // outputs, devices or the filter's state
 }
@@ -132,6 +138,7 @@ struct Shared {
     mic: Arc<MicPipe>,
     app: Arc<MicPipe>,    // the captured application, mixed down like your voice
     listen: Arc<MicPipe>, // what the others receive, recorded back for your headphones
+    history: Arc<Mutex<VecDeque<f32>>>, // the captured application's last seconds, stereo
     events: Events,
 }
 
@@ -164,6 +171,7 @@ impl Engine {
             mic: Arc::default(),
             app: Arc::new(MicPipe::new(APP_TARGET)),
             listen: Arc::new(MicPipe::new(APP_TARGET)),
+            history: Arc::default(),
             events,
         };
         let (commands, rx) = mpsc::channel();
@@ -278,12 +286,39 @@ impl Engine {
             Ok(Some(duration)) => (self.shared.events)(Event::Started {
                 sound_id: req.sound_id,
                 duration,
+                local: req.local,
             }),
             Ok(None) => {} // "stop all" while the file was decoding
             Err(e) => self
                 .shared
                 .error(format!("Lecture impossible de « {} » : {e}", req.title)),
         }
+    }
+
+    /// The shape of a sound and its length in seconds, for the editor to draw: decoded in the
+    /// background, then `done` is called.
+    pub fn waveform(
+        self: &Arc<Self>,
+        path: &str,
+        done: impl FnOnce() + Send + 'static,
+    ) -> Receiver<Result<(Vec<f32>, f64), String>> {
+        const BARS: usize = 150;
+        let (tx, rx) = mpsc::channel();
+        let (engine, path) = (self.clone(), path.to_string());
+        let cell = lock(&self.cache).get(&path);
+        thread::spawn(move || {
+            let shape = engine
+                .decode(&path, &cell)
+                .map(|pcm| (pcm.peaks(BARS), pcm.duration()));
+            let _ = tx.send(shape);
+            done();
+        });
+        rx
+    }
+
+    /// Stops the auditions of a sound, which only you hear.
+    pub fn stop_local(&self, sound_id: &str) {
+        self.mixer().stop_local(sound_id);
     }
 
     /// Decodes in the background so the first play starts at once.
@@ -369,6 +404,11 @@ impl Engine {
 
     pub fn set_app_volume(&self, volume: f32) {
         self.mixer().app_volume = volume;
+    }
+
+    /// The last seconds of the captured application, 48 kHz stereo; empty when none is.
+    pub fn app_history(&self) -> Vec<f32> {
+        lock(&self.shared.history).iter().copied().collect()
     }
 
     /// Peak level (0..1) that left the output since the last call.
@@ -649,10 +689,15 @@ fn apply(host: &cpal::Host, c: &AudioConfig, l: &Lists, out: &mut Outputs, sh: &
     if out.app != app {
         out.app_capture = None;
         sh.app.reset(false);
+        lock(&sh.history).clear(); // never two applications in the same clip
         if let Some((exe, pid)) = app.as_ref().filter(|(_, pid)| *pid != 0) {
             // Already 48 kHz stereo: only the mixing down of MicInput is used.
             let mut input = MicInput::new(RATE, 2, None, sh.app.clone());
-            let push = move |data: &[f32]| input.push(data);
+            let history = sh.history.clone();
+            let push = move |data: &[f32]| {
+                remember(&mut lock(&history), data, HISTORY);
+                input.push(data);
+            };
             match loopback::start(*pid, push, sh.failed[3].clone()) {
                 Ok(capture) => {
                     out.app_capture = Some(capture);
@@ -1237,6 +1282,14 @@ impl MicInput {
     }
 }
 
+/// Appends to a history that keeps its last `limit` samples.
+fn remember(history: &mut VecDeque<f32>, data: &[f32], limit: usize) {
+    let data = &data[data.len().saturating_sub(limit)..];
+    let excess = (history.len() + data.len()).saturating_sub(limit);
+    history.drain(..excess);
+    history.extend(data);
+}
+
 // ---------- Microphone filter feed ----------
 
 /// Renders the cable bus at 48 kHz on its own clock and writes it into the filter's ring.
@@ -1322,6 +1375,16 @@ fn encode_live(state: FilterLive) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_history_keeps_only_the_latest() {
+        let mut h = VecDeque::new();
+        remember(&mut h, &[1.0, 2.0, 3.0], 4);
+        remember(&mut h, &[4.0, 5.0], 4);
+        assert_eq!(h, [2.0, 3.0, 4.0, 5.0]);
+        remember(&mut h, &[6.0, 7.0, 8.0, 9.0, 10.0], 4);
+        assert_eq!(h, [7.0, 8.0, 9.0, 10.0]);
+    }
 
     #[test]
     fn the_gate_opens_for_a_voice_only() {
@@ -1460,6 +1523,7 @@ mod tests {
             mic: Arc::default(),
             app: Arc::default(),
             listen: Arc::default(),
+            history: Arc::default(),
             events: Arc::new(|_| {}),
         };
         {
