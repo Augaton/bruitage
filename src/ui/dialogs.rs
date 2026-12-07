@@ -357,140 +357,161 @@ impl App {
             .show(ctx, |ui| {
                 ui.set_width(460.0);
                 ui.label(RichText::new("Modifier le son").heading());
-                ui.add_space(12.0);
-                field_label(ui, "Titre");
-                ui.add(
-                    TextEdit::singleline(&mut ed.title)
-                        .char_limit(200)
-                        .desired_width(f32::INFINITY),
-                );
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(vec2(56.0, 56.0), egui::Sense::hover());
-                    cover(ui, rect, &ed.title, picture.as_ref());
-                    choose = ui.button("Choisir une image…").clicked();
-                    forget = sound.image && ui.button("Retirer l’image").clicked();
-                    share = shareable
-                        && ui
-                            .button("Partager")
-                            .on_hover_text("L’envoie, en entier, dans la bibliothèque de tes amis")
-                            .clicked();
-                });
-                ui.add_space(10.0);
-                ui.columns(2, |cols| {
-                    field_label(
-                        &mut cols[0],
-                        &format!("Volume par défaut   {}", pct(ed.volume)),
-                    );
-                    let w = cols[0].available_width() - 8.0;
-                    if slider(
-                        &mut cols[0],
-                        &mut ed.volume,
-                        0.0..=2.0,
-                        w,
-                        "Volume par défaut",
-                    )
-                    .changed()
-                    {
-                        ed.volume = (ed.volume * 100.0).round() / 100.0;
-                    }
-                    field_label(
-                        &mut cols[1],
-                        &format!("Vitesse par défaut   {}", rate_label(ed.rate)),
-                    );
-                    let w = cols[1].available_width();
-                    if slider(
-                        &mut cols[1],
-                        &mut ed.rate,
-                        0.5..=2.0,
-                        w,
-                        "Vitesse par défaut",
-                    )
-                    .changed()
-                    {
-                        ed.rate = (ed.rate * 20.0).round() / 20.0;
-                    }
-                });
-                // The length is known once the sound has been played.
-                if let Some(total) = sound.duration.map(|d| d as f32).filter(|d| *d > MIN_CUT) {
-                    ui.add_space(10.0);
-                    ui.columns(2, |cols| {
-                        field_label(&mut cols[0], &format!("Début   {:.1} s", ed.start));
-                        let w = cols[0].available_width() - 8.0;
-                        if slider(&mut cols[0], &mut ed.start, 0.0..=total, w, "Début").changed() {
-                            ed.start = ed.start.min(ed.end - MIN_CUT).max(0.0);
+                // The fields scroll in a small window; the buttons stay in sight.
+                let max_height = ui.ctx().content_rect().height() - 150.0;
+                ScrollArea::vertical()
+                    .max_height(max_height)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.set_width(448.0); // room for the scroll bar
+                        ui.add_space(12.0);
+                        field_label(ui, "Titre");
+                        ui.add(
+                            TextEdit::singleline(&mut ed.title)
+                                .char_limit(200)
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            let (rect, _) =
+                                ui.allocate_exact_size(vec2(56.0, 56.0), egui::Sense::hover());
+                            cover(ui, rect, &ed.title, picture.as_ref());
+                            choose = ui.button("Choisir une image…").clicked();
+                            forget = sound.image && ui.button("Retirer l’image").clicked();
+                            share = shareable
+                                && ui
+                                    .button("Partager")
+                                    .on_hover_text(
+                                        "L’envoie, en entier, dans la bibliothèque de tes amis",
+                                    )
+                                    .clicked();
+                        });
+                        ui.add_space(10.0);
+                        ui.columns(2, |cols| {
+                            field_label(
+                                &mut cols[0],
+                                &format!("Volume par défaut   {}", pct(ed.volume)),
+                            );
+                            let w = cols[0].available_width() - 8.0;
+                            if slider(
+                                &mut cols[0],
+                                &mut ed.volume,
+                                0.0..=2.0,
+                                w,
+                                "Volume par défaut",
+                            )
+                            .changed()
+                            {
+                                ed.volume = (ed.volume * 100.0).round() / 100.0;
+                            }
+                            field_label(
+                                &mut cols[1],
+                                &format!("Vitesse par défaut   {}", rate_label(ed.rate)),
+                            );
+                            let w = cols[1].available_width();
+                            if slider(
+                                &mut cols[1],
+                                &mut ed.rate,
+                                0.5..=2.0,
+                                w,
+                                "Vitesse par défaut",
+                            )
+                            .changed()
+                            {
+                                ed.rate = (ed.rate * 20.0).round() / 20.0;
+                            }
+                        });
+                        // The length is known once the sound has been played.
+                        if let Some(total) =
+                            sound.duration.map(|d| d as f32).filter(|d| *d > MIN_CUT)
+                        {
+                            ui.add_space(10.0);
+                            ui.columns(2, |cols| {
+                                field_label(&mut cols[0], &format!("Début   {:.1} s", ed.start));
+                                let w = cols[0].available_width() - 8.0;
+                                if slider(&mut cols[0], &mut ed.start, 0.0..=total, w, "Début")
+                                    .changed()
+                                {
+                                    ed.start = ed.start.min(ed.end - MIN_CUT).max(0.0);
+                                }
+                                field_label(&mut cols[1], &format!("Fin   {:.1} s", ed.end));
+                                let w = cols[1].available_width();
+                                if slider(&mut cols[1], &mut ed.end, 0.0..=total, w, "Fin")
+                                    .changed()
+                                {
+                                    ed.end = ed.end.max(ed.start + MIN_CUT).min(total);
+                                }
+                            });
                         }
-                        field_label(&mut cols[1], &format!("Fin   {:.1} s", ed.end));
-                        let w = cols[1].available_width();
-                        if slider(&mut cols[1], &mut ed.end, 0.0..=total, w, "Fin").changed() {
-                            ed.end = ed.end.max(ed.start + MIN_CUT).min(total);
+                        ui.add_space(10.0);
+                        field_label(ui, "Si on le relance pendant qu’il joue");
+                        combo("mode")
+                            .selected_text(ed.mode.label())
+                            .width(ui.available_width())
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut ed.mode,
+                                    Mode::Default,
+                                    Mode::Default.label(),
+                                );
+                                for m in MODES {
+                                    ui.selectable_value(&mut ed.mode, m, m.label());
+                                }
+                            });
+                        ui.add_space(10.0);
+                        field_label(ui, "Raccourci clavier global");
+                        ui.horizontal(|ui| {
+                            capture = hotkey_button(
+                                ui,
+                                ed.hotkey.as_ref(),
+                                capturing,
+                                "Raccourci clavier global",
+                            );
+                            if ed.hotkey.is_some() && ui.button("Effacer").clicked() {
+                                ed.hotkey = None;
+                                ed.error = None;
+                            }
+                        });
+                        if let Some(e) = &ed.error {
+                            ui.label(RichText::new(e).color(DANGER));
+                        }
+                        ui.add_space(10.0);
+                        field_label(ui, "Catégories");
+                        if ed.categories.is_empty() {
+                            hint(
+                                ui,
+                                "Aucune catégorie : crée-en une dans la colonne de gauche.",
+                            );
+                        } else {
+                            ui.horizontal_wrapped(|ui| {
+                                for (_, name, member) in &mut ed.categories {
+                                    ui.checkbox(member, name.as_str());
+                                }
+                            });
+                        }
+                        ui.add_space(6.0);
+                        ui.checkbox(&mut ed.favorite, "Favori");
+                        ui.add_space(6.0);
+                        let path = if missing {
+                            format!("{} (introuvable)", sound.path)
+                        } else {
+                            sound.path.clone()
+                        };
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(path)
+                                    .color(if missing { DANGER } else { TEXT_3 })
+                                    .size(12.0),
+                            )
+                            .wrap(),
+                        );
+                        if missing {
+                            find = ui
+                                .button("Chercher dans un dossier…")
+                                .on_hover_text("Retrouve les fichiers déplacés, d’après leur nom")
+                                .clicked();
                         }
                     });
-                }
-                ui.add_space(10.0);
-                field_label(ui, "Si on le relance pendant qu’il joue");
-                combo("mode")
-                    .selected_text(ed.mode.label())
-                    .width(ui.available_width())
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut ed.mode, Mode::Default, Mode::Default.label());
-                        for m in MODES {
-                            ui.selectable_value(&mut ed.mode, m, m.label());
-                        }
-                    });
-                ui.add_space(10.0);
-                field_label(ui, "Raccourci clavier global");
-                ui.horizontal(|ui| {
-                    capture = hotkey_button(
-                        ui,
-                        ed.hotkey.as_ref(),
-                        capturing,
-                        "Raccourci clavier global",
-                    );
-                    if ed.hotkey.is_some() && ui.button("Effacer").clicked() {
-                        ed.hotkey = None;
-                        ed.error = None;
-                    }
-                });
-                if let Some(e) = &ed.error {
-                    ui.label(RichText::new(e).color(DANGER));
-                }
-                ui.add_space(10.0);
-                field_label(ui, "Catégories");
-                if ed.categories.is_empty() {
-                    hint(
-                        ui,
-                        "Aucune catégorie : crée-en une dans la colonne de gauche.",
-                    );
-                } else {
-                    ui.horizontal_wrapped(|ui| {
-                        for (_, name, member) in &mut ed.categories {
-                            ui.checkbox(member, name.as_str());
-                        }
-                    });
-                }
-                ui.add_space(6.0);
-                ui.checkbox(&mut ed.favorite, "Favori");
-                ui.add_space(6.0);
-                let path = if missing {
-                    format!("{} (introuvable)", sound.path)
-                } else {
-                    sound.path.clone()
-                };
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(path)
-                            .color(if missing { DANGER } else { TEXT_3 })
-                            .size(12.0),
-                    )
-                    .wrap(),
-                );
-                if missing {
-                    find = ui
-                        .button("Chercher dans un dossier…")
-                        .on_hover_text("Retrouve les fichiers déplacés, d’après leur nom")
-                        .clicked();
-                }
                 ui.add_space(16.0);
                 ui.horizontal(|ui| {
                     remove = danger(ui, "Retirer de la bibliothèque").clicked();
