@@ -11,6 +11,7 @@ use super::theme::*;
 use super::widgets::*;
 use super::{App, View};
 use crate::audio::engine::Status;
+use crate::audio::mixer::VoiceInfo;
 use crate::filter::FilterAction;
 use crate::images;
 use crate::keys::format_accelerator;
@@ -62,7 +63,8 @@ impl Editor {
             volume: sound.volume as f32,
             rate: sound.rate as f32,
             start: sound.start as f32,
-            end: sound.end.or(sound.duration).unwrap_or(0.0) as f32,
+            // 0: the whole sound, set from the decoded length. `duration` may be rounded.
+            end: sound.end.unwrap_or(0.0) as f32,
             mode: sound.mode,
             favorite: sound.favorite,
             hotkey: sound.hotkey.clone(),
@@ -241,9 +243,15 @@ fn cable_combo(ui: &mut Ui, cable: &mut Cable, names: &[String]) {
 }
 
 impl App {
-    pub(super) fn dialogs(&mut self, ctx: &Context, snap: &Snapshot, status: &Status) {
+    pub(super) fn dialogs(
+        &mut self,
+        ctx: &Context,
+        snap: &Snapshot,
+        status: &Status,
+        voices: &[VoiceInfo],
+    ) {
         if self.editor.is_some() {
-            self.editor_ui(ctx, snap);
+            self.editor_ui(ctx, snap, voices);
         }
         if self.settings {
             self.settings_ui(ctx, snap, status);
@@ -359,7 +367,7 @@ impl App {
 
     // ---------- Sound editor ----------
 
-    fn editor_ui(&mut self, ctx: &Context, snap: &Snapshot) {
+    fn editor_ui(&mut self, ctx: &Context, snap: &Snapshot, voices: &[VoiceInfo]) {
         let lib = &snap.lib;
         let capturing = self
             .capture
@@ -380,10 +388,7 @@ impl App {
         let (mut choose, mut forget, mut share) = (false, false, false);
         let listening = self.core.listening();
         // The newest voice of this sound: where the audition is.
-        let heard = self
-            .core
-            .engine
-            .voices()
+        let heard = voices
             .iter()
             .rfind(|v| v.sound_id == id)
             .map(|v| v.position as f32);

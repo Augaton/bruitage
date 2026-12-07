@@ -23,6 +23,7 @@ pub struct VoiceInfo {
     pub rate: f32,
     pub looping: bool,
     pub paused: bool,
+    pub local: bool, // an audition
 }
 
 #[derive(Clone, Copy, Default)]
@@ -124,6 +125,7 @@ impl Mixer {
                     rate: v.rate,
                     looping: v.looping,
                     paused: v.paused,
+                    local: v.local,
                 }
             })
             .collect()

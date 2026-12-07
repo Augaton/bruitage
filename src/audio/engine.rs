@@ -689,13 +689,24 @@ fn apply(host: &cpal::Host, c: &AudioConfig, l: &Lists, out: &mut Outputs, sh: &
     if out.app != app {
         out.app_capture = None;
         sh.app.reset(false);
-        lock(&sh.history).clear(); // never two applications in the same clip
+        // Never two applications in the same clip, and nothing held once it stops.
+        *lock(&sh.history) = VecDeque::new();
         if let Some((exe, pid)) = app.as_ref().filter(|(_, pid)| *pid != 0) {
             // Already 48 kHz stereo: only the mixing down of MicInput is used.
             let mut input = MicInput::new(RATE, 2, None, sh.app.clone());
             let history = sh.history.clone();
+            let mut last = Instant::now();
             let push = move |data: &[f32]| {
-                remember(&mut lock(&history), data, HISTORY);
+                let now = Instant::now();
+                {
+                    let mut h = lock(&history);
+                    let silence = silence_in(now - last, data.len());
+                    if silence > 0 && !h.is_empty() {
+                        remember(&mut h, &vec![0.0; silence], HISTORY);
+                    }
+                    remember(&mut h, data, HISTORY);
+                }
+                last = now;
                 input.push(data);
             };
             match loopback::start(*pid, push, sh.failed[3].clone()) {
@@ -1282,6 +1293,20 @@ impl MicInput {
     }
 }
 
+/// A silent application sends nothing: the samples of silence missing before a block of
+/// `incoming` samples that came `gap` after the one before. Short gaps are only jitter.
+fn silence_in(gap: Duration, incoming: usize) -> usize {
+    if gap < Duration::from_millis(100) {
+        return 0;
+    }
+    let frames = (gap.as_secs_f64() * f64::from(RATE)) as usize;
+    frames
+        .saturating_mul(2)
+        .saturating_sub(incoming)
+        .min(HISTORY)
+        & !1
+}
+
 /// Appends to a history that keeps its last `limit` samples.
 fn remember(history: &mut VecDeque<f32>, data: &[f32], limit: usize) {
     let data = &data[data.len().saturating_sub(limit)..];
@@ -1375,6 +1400,13 @@ fn encode_live(state: FilterLive) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_silent_application_leaves_silence_in_the_history() {
+        assert_eq!(silence_in(Duration::from_millis(10), 960), 0);
+        assert_eq!(silence_in(Duration::from_secs(1), 960), 96000 - 960);
+        assert_eq!(silence_in(Duration::from_secs(3600), 960), HISTORY);
+    }
 
     #[test]
     fn the_history_keeps_only_the_latest() {

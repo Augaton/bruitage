@@ -223,13 +223,21 @@ impl Core {
                 duration,
                 local,
             } => {
-                self.edit(|lib| {
-                    if let Some(s) = lib.sound_mut(&sound_id) {
-                        s.plays += u64::from(!local); // an audition is not a play
-                        s.duration = Some(duration); // the file's own, its leading silence cut
-                    }
-                });
-                self.save();
+                // Auditions come at every handle let go: write only if there is something new.
+                let known = local
+                    && self.read(|l| {
+                        l.sound(&sound_id)
+                            .is_none_or(|s| s.duration == Some(duration))
+                    });
+                if !known {
+                    self.edit(|lib| {
+                        if let Some(s) = lib.sound_mut(&sound_id) {
+                            s.plays += u64::from(!local); // an audition is not a play
+                            s.duration = Some(duration); // the file's own, its leading silence cut
+                        }
+                    });
+                    self.save();
+                }
                 self.repaint();
             }
             Event::Error(text) => self.toast(text, true),
@@ -369,7 +377,7 @@ impl Core {
         let voices = self.engine.voices();
         let same: Vec<u64> = voices
             .iter()
-            .filter(|v| v.sound_id == sound.id)
+            .filter(|v| v.sound_id == sound.id && v.local == local)
             .map(|v| v.id)
             .collect();
         let all: Vec<u64> = voices.iter().map(|v| v.id).collect();

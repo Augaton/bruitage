@@ -42,6 +42,7 @@ pub fn slider(
         v = lo + ((p.x - track.min) / track.span()).clamp(0.0, 1.0) * (hi - lo);
     }
     if resp.has_focus() {
+        keep_arrows(ui, resp.id, true);
         let step = (hi - lo) / 100.0;
         ui.input_mut(|i| {
             if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)
@@ -87,6 +88,16 @@ pub fn slider(
         p.circle_stroke(pos2(x, y), KNOB + 3.0, Stroke::new(1.5, ACCENT));
     }
     resp
+}
+
+/// The arrows change the focused control: without this, egui also moves the focus with them.
+fn keep_arrows(ui: &Ui, id: Id, vertical: bool) {
+    let filter = egui::EventFilter {
+        horizontal_arrows: true,
+        vertical_arrows: vertical,
+        ..Default::default()
+    };
+    ui.memory_mut(|m| m.set_focus_lock_filter(id, filter));
 }
 
 pub const MIN_CUT: f32 = 0.1; // seconds
@@ -174,6 +185,7 @@ pub fn waveform(
         let grip = Rect::from_center_size(pos2(at, rect.center().y), vec2(GRIP, rect.height()));
         let resp = ui.interact(grip, area.id.with(label), Sense::focusable_noninteractive());
         if resp.has_focus() {
+            keep_arrows(ui, resp.id, false);
             let step = ui.input_mut(|i| {
                 let mut step = 0.0;
                 if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight) {
@@ -593,6 +605,40 @@ pub fn hint(ui: &mut Ui, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arrows_move_the_focused_handle_only() {
+        let ctx = egui::Context::default();
+        let (mut start, mut end) = (1.0f32, 4.0f32);
+        let mut press = |key: Option<egui::Key>| {
+            let events = key
+                .map(|key| egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                })
+                .into_iter()
+                .collect();
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut frame = ctx.run_ui(input, |ui| {
+                waveform(ui, &[0.5; 10], 10.0, &mut start, &mut end, None);
+            });
+            frame.textures_delta.clear(); // nothing draws them here
+            (start, end)
+        };
+        press(None);
+        press(Some(egui::Key::Tab)); // the wave itself
+        press(Some(egui::Key::Tab)); // its start
+        press(None);
+        press(Some(egui::Key::ArrowRight));
+        let (a, b) = press(Some(egui::Key::ArrowRight));
+        assert!((a - 1.2).abs() < 1e-4 && b == 4.0, "{a} {b}");
+    }
 
     #[test]
     fn the_two_ends_of_a_cut_never_cross() {

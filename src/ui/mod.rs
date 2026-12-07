@@ -1685,7 +1685,7 @@ impl eframe::App for App {
             }))
             .show(ui, |ui| self.grid(ui, &snap, &voices));
 
-        self.dialogs(&ctx, &snap, &status);
+        self.dialogs(&ctx, &snap, &status, &voices);
         self.drop_overlay(&ctx);
         self.toasts_ui(&ctx, !voices.is_empty());
         // Paused voices do not move: a pause or a stop from elsewhere asks for a repaint itself.

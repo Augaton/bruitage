@@ -12,6 +12,10 @@ huitième exécution de la CI pour la 0.3.
 - **Réglages en onglets**, et la réduction de bruit s'active d'un clic depuis la barre du bas.
 - L'aperçu de « Modifier le son » ne s'entend plus que dans ton casque, et ne compte plus comme une
   lecture.
+- Corrigé : enregistrer un son importé de Soundpad et jamais joué pouvait en couper la fin.
+- Corrigé : l'aperçu au casque et le son diffusé aux autres ne s'arrêtent plus l'un l'autre.
+- Corrigé : au clavier, les flèches restent sur la poignée ou le curseur choisi.
+- « Garder 15 s » garde les silences de l'appli, au lieu de recoller des passages éloignés.
 
 ## 0.7 — 7 décembre 2026
 
