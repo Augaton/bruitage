@@ -4,6 +4,10 @@ on:
   push:
   pull_request:
 
+# Lecture seule partout ; seul le job « release » demande à écrire.
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: windows-latest
