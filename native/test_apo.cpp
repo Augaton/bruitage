@@ -63,8 +63,11 @@ struct Feeder {
   SpiRing* ring = nullptr;
   uint32_t lastRate = 0;
   std::string output; // "LIVE <rate>" each time the reported rate changes
+  uint32_t flags = 0;
+  float level = 0.5f; // of the sine
   void write(const std::vector<float>& frames) {
     if (!ring) ring = spiOpenRing(&mapping, false);
+    if (ring) __atomic_store_n(&ring->flags, flags, __ATOMIC_RELAXED);
     if (ring && spiReady(ring)) spiWrite(ring, frames.data(), uint32_t(frames.size() / SPI_CHANNELS));
   }
   void poll() {
@@ -97,6 +100,7 @@ static double seconds() {
 struct Result {
   std::vector<float> extra; // output minus the microphone input, first channel
   std::vector<float> second; // same, second channel (stereo microphones)
+  std::vector<float> in, out; // first channel, as given and as received
   float maxOut = 0;
   int passthroughErrors = 0; // frames that differ from the input while no sound is expected
 };
@@ -104,7 +108,7 @@ struct Result {
 // Runs one APO instance for `duration` seconds of real time. The writer sends a sine at
 // `writeRate` frames per second (48000 = in step with the microphone) while `feeding`.
 static Result run(IClassFactory* factory, Feeder* feeder, DWORD channels, float rate, float micLevel,
-                  double duration, double writeRate, bool feeding) {
+                  double duration, double writeRate, bool feeding, bool noisy = false) {
   Result res;
   IAudioProcessingObject* apo = nullptr;
   HRESULT hr = factory->CreateInstance(nullptr, IID_IAudioProcessingObject, reinterpret_cast<void**>(&apo));
@@ -130,6 +134,7 @@ static Result run(IClassFactory* factory, Feeder* feeder, DWORD channels, float 
   const UINT32 chunk = 512;
   double phase = 0;
   int64_t written = 0, processed = 0;
+  float low = 0;
   double t0 = seconds();
   for (;;) {
     double t = seconds() - t0;
@@ -137,7 +142,7 @@ static Result run(IClassFactory* factory, Feeder* feeder, DWORD channels, float 
     while (feeding && written < int64_t(t * writeRate) + chunk) {
       std::vector<float> pcm(chunk * 2);
       for (UINT32 i = 0; i < chunk; i++) {
-        float v = float(0.5 * sin(phase));
+        float v = float(feeder->level * sin(phase));
         phase += 2 * kPi * 1000 / writeRate;
         pcm[i * 2] = pcm[i * 2 + 1] = v;
       }
@@ -145,7 +150,12 @@ static Result run(IClassFactory* factory, Feeder* feeder, DWORD channels, float 
       written += chunk;
     }
     while (processed + block <= int64_t(t * rate)) {
-      for (auto& x : inBuf) x = micLevel;
+      for (UINT32 i = 0; i < block; i++) {
+        // Noisy: low-passed noise, like a fan (RNNoise barely touches flat white noise).
+        if (noisy) low = 0.9f * low + 0.1f * micLevel * (float(rand()) / float(RAND_MAX) * 2 - 1);
+        float x = noisy ? low : micLevel;
+        for (DWORD c = 0; c < channels; c++) inBuf[i * channels + c] = x;
+      }
       APO_CONNECTION_PROPERTY pi = {UINT_PTR(inBuf.data()), block, BUFFER_VALID, 0};
       APO_CONNECTION_PROPERTY po = {UINT_PTR(outBuf.data()), 0, BUFFER_INVALID, 0};
       APO_CONNECTION_PROPERTY* ppi = &pi;
@@ -157,6 +167,8 @@ static Result run(IClassFactory* factory, Feeder* feeder, DWORD channels, float 
         res.maxOut = fmaxf(res.maxOut, fabsf(a));
         if (!feeding && a != micLevel) res.passthroughErrors++;
         res.extra.push_back(a - micLevel);
+        res.in.push_back(inBuf[i * channels]);
+        res.out.push_back(a);
         if (channels > 1) res.second.push_back(outBuf[i * channels + 1] - micLevel);
       }
       processed += block;
@@ -297,6 +309,38 @@ int main(int argc, char** argv) {
         r.passthroughErrors);
   r = run(factory, &feeder, 1, 48000, 0.25f, 0.3, 48000, false);
   CHECK(r.passthroughErrors == 0, "micro modifié après l'arrêt : %d échantillons", r.passthroughErrors);
+
+  // 7. Noise reduction asked: a steady noise is strongly lowered; at another rate it is left alone.
+  auto level = [](const std::vector<float>& x, size_t skip) {
+    double sum = 0;
+    for (size_t i = skip; i < x.size(); i++) sum += double(x[i]) * x[i];
+    return sqrt(sum / double(x.size() > skip ? x.size() - skip : 1));
+  };
+  feeder.flags = SPI_DENOISE;
+  feeder.level = 0;
+  r = run(factory, &feeder, 2, 48000, 0.1f, 2.5, 48000, true, true);
+  double before = level(r.in, 48000), after = level(r.out, 48000);
+  printf("réducteur de bruit : %.4f -> %.4f\n", before, after);
+  CHECK(after < before * 0.2, "bruit à peine réduit : %.4f -> %.4f", before, after);
+  Sleep(400); // the feeder is stale: the plain microphone
+  r = run(factory, &feeder, 1, 48000, 0.25f, 0.3, 48000, false);
+  CHECK(r.passthroughErrors == 0, "réducteur actif sans l'appli : %d échantillons", r.passthroughErrors);
+  r = run(factory, &feeder, 1, 44100, 0.1f, 1.0, 48000, true, true);
+  CHECK(fabs(level(r.out, 22050) - level(r.in, 22050)) < 0.001, "44,1 kHz modifié");
+
+  // 8. The voice level is the voice's alone: loud sounds and a silent microphone read zero.
+  auto voiceLevel = [&feeder]() {
+    float v = 0;
+    uint32_t bits = feeder.ring ? __atomic_load_n(&feeder.ring->voice, __ATOMIC_RELAXED) : 0;
+    memcpy(&v, &bits, sizeof v);
+    return v;
+  };
+  feeder.flags = 0;
+  feeder.level = 0.5f;
+  run(factory, &feeder, 1, 48000, 0.f, 0.5, 48000, true);
+  CHECK(voiceLevel() < 1e-6f, "les sons comptent comme la voix : %.4f", voiceLevel());
+  run(factory, &feeder, 1, 48000, 0.25f, 0.5, 48000, true);
+  CHECK(fabs(voiceLevel() - 0.25f) < 0.01f, "niveau de la voix %.4f", voiceLevel());
 
   feeder.stop();
   printf("micro vu par l'appli :\n%s", feeder.output.c_str());

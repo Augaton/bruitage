@@ -7,7 +7,13 @@
 #include <new>
 #include <string.h>
 #include "apo_sdk.h"
+#include "gate.h"
 #include "shared.h"
+extern "C" {
+#include "rnnoise/rnnoise.h"
+}
+
+extern "C" __attribute__((used)) const char kSpiFilterMark[] = SPI_FILTER_MARK;
 
 // {827590FA-FFF1-4967-86E6-97F259A0E755}, also written by mic-filter.ps1.
 static const CLSID CLSID_SpiApo = {0x827590FA, 0xFFF1, 0x4967, {0x86, 0xE6, 0x97, 0xF2, 0x59, 0xA0, 0xE7, 0x55}};
@@ -21,6 +27,20 @@ static const int64_t kMaxExcessFrames = SPI_RATE * 200 / 1000;  // beyond target
 static const uint64_t kStaleMs = 250;                           // feeder silent this long: pass through
 static const double kFillSmoothing = 0.02;                      // per buffer (~10 ms)
 static const double kMaxSkew = 0.005;                           // playback speed correction, at most 0.5%
+
+static const UINT32 kDenoiseFrame = 480;                        // RNNoise: 10 ms at 48 kHz
+
+static INIT_ONCE g_rnnoise = INIT_ONCE_STATIC_INIT;
+
+// RNNoise builds its tables on the first frame: done once, before any real-time thread needs them.
+static BOOL CALLBACK warmRnnoise(PINIT_ONCE, PVOID, PVOID*) {
+  float silence[kDenoiseFrame] = {0};
+  DenoiseState* st = rnnoise_create(nullptr);
+  if (!st) return FALSE;
+  rnnoise_process_frame(st, silence, silence);
+  rnnoise_destroy(st);
+  return TRUE;
+}
 
 static LONG g_objects = 0;
 static LONG g_locks = 0;
@@ -84,6 +104,7 @@ class Apo final : public IAudioProcessingObject,
     InterlockedIncrement(&g_objects);
   }
   ~Apo() {
+    closeDenoise();
     spiCloseRing(ring_, mapping_);
     InterlockedDecrement(&g_objects);
   }
@@ -96,6 +117,7 @@ class Apo final : public IAudioProcessingObject,
 
   STDMETHODIMP Reset() override {
     primed_ = false;
+    clearDenoise();
     return S_OK;
   }
   STDMETHODIMP GetLatency(HNSTIME* time) override {
@@ -140,12 +162,18 @@ class Apo final : public IAudioProcessingObject,
     maxFrames_ = in[0]->u32MaxFrameCount < out[0]->u32MaxFrameCount ? in[0]->u32MaxFrameCount : out[0]->u32MaxFrameCount;
     if (!ring_) ring_ = spiOpenRing(&mapping_, true); // null: the microphone just passes through
     primed_ = false;
+    // Only at RNNoise's own rate: elsewhere the voice is left as it is, and the app says so.
+    closeDenoise();
+    if (ring_ && rate_ == 48000.f && InitOnceExecuteOnce(&g_rnnoise, warmRnnoise, nullptr, nullptr))
+      denoise_ = rnnoise_create(nullptr);
+    clearDenoise();
     locked_ = true;
     return S_OK;
   }
   STDMETHODIMP UnlockForProcess() override {
     if (!locked_) return APOERR_ALREADY_UNLOCKED;
     locked_ = false;
+    closeDenoise();
     return S_OK;
   }
 
@@ -163,14 +191,63 @@ class Apo final : public IAudioProcessingObject,
     bool silent = src->u32BufferFlags == BUFFER_SILENT;
     if (silent) memset(d, 0, bytes);
     else if (d != s) memcpy(d, s, bytes);
+    bool cleaned = ring_ && voice(d, frames);
     bool mixed = ring_ && mix(d, frames);
     dst->u32ValidFrameCount = frames;
-    dst->u32BufferFlags = silent && !mixed ? BUFFER_SILENT : BUFFER_VALID;
+    dst->u32BufferFlags = silent && !mixed && !cleaned ? BUFFER_SILENT : BUFFER_VALID;
   }
   STDMETHODIMP_(UINT32) CalcInputFrames(UINT32 frames) override { return frames; }
   STDMETHODIMP_(UINT32) CalcOutputFrames(UINT32 frames) override { return frames; }
 
  private:
+  void clearDenoise() {
+    memset(noisy_, 0, sizeof noisy_);
+    memset(clean_, 0, sizeof clean_);
+    fill_ = 0;
+    gate_ = VoiceGate();
+    denoising_ = false;
+  }
+  void closeDenoise() {
+    if (denoise_) rnnoise_destroy(denoise_);
+    denoise_ = nullptr;
+  }
+
+  // The voice, before the sounds join it: noise reduced when the app asks (10 ms later than it
+  // came in, 30 in all: gate.h), and its level reported, so the app can lower the sounds while you speak. Without a
+  // live app, the microphone is not touched. True when `d` was rewritten.
+  bool voice(float* d, UINT32 frames) {
+    SpiRing* r = ring_;
+    if (!spiReady(r)) return false;
+    bool live = GetTickCount64() - __atomic_load_n(&r->writerTick, __ATOMIC_RELAXED) <= kStaleMs;
+    bool on = live && denoise_ && (__atomic_load_n(&r->flags, __ATOMIC_RELAXED) & SPI_DENOISE);
+    if (!on && denoising_) clearDenoise();
+    denoising_ = on;
+    double sum = 0;
+    for (UINT32 i = 0; i < frames; i++) {
+      float* f = d + size_t(i) * channels_;
+      float mono = 0;
+      for (UINT32 c = 0; c < channels_; c++) mono += f[c];
+      mono /= float(channels_);
+      if (!isfinite(mono)) mono = 0; // one bad sample would stay in RNNoise's memory
+      if (on) {
+        float out = clampSample(clean_[fill_] / 32768.f);
+        noisy_[fill_] = mono * 32768.f; // RNNoise takes 16-bit-scaled samples
+        if (++fill_ == kDenoiseFrame) {
+          gate_.run(clean_, rnnoise_process_frame(denoise_, clean_, noisy_));
+          fill_ = 0;
+        }
+        for (UINT32 c = 0; c < channels_; c++) f[c] = out;
+        mono = out;
+      }
+      sum += double(mono) * mono;
+    }
+    float rms = frames ? float(sqrt(sum / frames)) : 0.f;
+    uint32_t bits;
+    memcpy(&bits, &rms, sizeof bits);
+    __atomic_store_n(&r->voice, bits, __ATOMIC_RELAXED);
+    return on;
+  }
+
   // Adds the ring's sounds to `d`. The ring runs at SPI_RATE on the app's clock, the microphone
   // at rate_ on its own: a linear resampler reads it, a little faster when the ring fills up and
   // slower when it drains, so the two clocks never drift apart.
@@ -235,6 +312,12 @@ class Apo final : public IAudioProcessingObject,
   int64_t dryAt_ = 0; // writePos when the ring last ran dry
   double pos_ = 0;
   double avgFill_ = 0;
+  DenoiseState* denoise_ = nullptr;
+  VoiceGate gate_;
+  bool denoising_ = false;
+  UINT32 fill_ = 0; // samples of the current RNNoise frame
+  float noisy_[kDenoiseFrame] = {0};
+  float clean_[kDenoiseFrame] = {0};
 };
 
 class Factory final : public IClassFactory {

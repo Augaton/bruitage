@@ -35,6 +35,22 @@ const DLL: Option<&[u8]> = Some(include_bytes!(env!("SPI_APO_DLL")));
 #[cfg(not(apo_dll))]
 const DLL: Option<&[u8]> = None; // not built: the script answers "not-built"
 
+/// native/shared.h's SPI_FILTER_MARK: a filter without it is older than this app.
+const FILTER_MARK: &[u8] = b"bruitage-filtre-2";
+
+fn has_mark(dll: &[u8]) -> bool {
+    dll.windows(FILTER_MARK.len()).any(|w| w == FILTER_MARK)
+}
+
+/// Whether the DLL Windows runs is an older one than the DLL this app carries.
+fn outdated() -> bool {
+    let Some(dir) = std::env::var_os("ProgramFiles") else {
+        return false;
+    };
+    let installed = PathBuf::from(dir).join(r"Soundpad Improved\SoundpadImprovedApo.dll");
+    DLL.is_some_and(has_mark) && fs::read(installed).is_ok_and(|dll| !has_mark(&dll))
+}
+
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const TAMPERED: u32 = 3; // the launcher's exit code when the script on disk is not ours
 /// mic-filter.ps1's exit codes for its known errors.
@@ -154,6 +170,7 @@ fn parse(text: &str) -> FilterStatus {
         installed: list("installed"),
         soundpad: list("soundpad"),
         eligible: list("eligible"),
+        outdated: false, // set by status_from
     }
 }
 
@@ -176,7 +193,11 @@ fn as_user(staged: &Staged, args: &str) -> Command {
 fn status_from(staged: &Staged) -> FilterStatus {
     match as_user(staged, "-Action status").output() {
         Ok(o) if o.status.code() == Some(TAMPERED as i32) => failed("tampered"),
-        Ok(o) => parse(&String::from_utf8_lossy(&o.stdout)),
+        Ok(o) => {
+            let mut status = parse(&String::from_utf8_lossy(&o.stdout));
+            status.outdated = !status.installed.is_empty() && outdated();
+            status
+        }
         Err(e) => failed(&e.to_string()),
     }
 }
@@ -253,6 +274,12 @@ fn run_elevated(params: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_built_filter_carries_its_mark() {
+        assert!(DLL.is_none_or(has_mark));
+        assert!(has_mark(b"...bruitage-filtre-2\0") && !has_mark(b"bruitage-filtre-1"));
+    }
 
     #[test]
     fn parses_the_script_answer() {

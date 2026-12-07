@@ -474,6 +474,8 @@ impl Core {
         self.engine.set_bus_volume(CABLE, s.cable_volume as f32);
         self.engine.set_mic_volume(s.mic_volume as f32);
         self.engine.set_app_volume(s.app_volume as f32);
+        self.engine
+            .set_voice_options(s.mic_noise_suppression, s.ducking);
         self.engine.configure(AudioConfig {
             monitor: s.monitor_device,
             cable: s.cable_device,
@@ -533,6 +535,12 @@ impl Core {
     /// Asks mic-filter.ps1 which microphones have the filter (about a second).
     pub fn refresh_filter(&self) {
         let status = filter::status();
+        if status.outdated && self.read(|l| l.settings.cable_device == Cable::Filter) {
+            self.toast(
+                "Nouvelle version du filtre micro : Réglages, « Mettre à jour le filtre »",
+                false,
+            );
+        }
         lock(&self.filter).status = Some(status);
         self.repaint();
     }

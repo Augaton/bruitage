@@ -352,6 +352,11 @@ impl Engine {
         self.mixer().mic_volume = volume;
     }
 
+    pub fn set_voice_options(&self, denoise: bool, ducking: bool) {
+        let mut m = self.mixer();
+        (m.denoise, m.ducking) = (denoise, ducking);
+    }
+
     pub fn set_app_volume(&self, volume: f32) {
         self.mixer().app_volume = volume;
     }
@@ -749,6 +754,7 @@ struct BusDsp {
     levels: Arc<[AtomicU32; BUSES]>,
     mic: Option<Feed>,
     app: Option<Feed>,
+    ducker: Ducker,
     master: f32,
     env: f32,
     mix: Vec<f32>,
@@ -770,19 +776,67 @@ impl Feed {
         }
     }
 
-    /// Adds the pipe to the stereo `mix`, if something feeds it.
-    fn add(&mut self, mix: &mut [f32], volume: f32, rate: u32) {
+    /// Takes the next `frames` from the pipe, nothing if nothing feeds it. Returns their level.
+    fn pull(&mut self, frames: usize, rate: u32) -> f32 {
+        self.buf.clear();
         if !self.pipe.active.load(Ordering::Relaxed) {
-            return;
+            return 0.0;
         }
-        self.buf.resize(mix.len() / 2, 0.0);
+        self.buf.resize(frames, 0.0);
         self.pipe.pull(&mut self.buf, rate);
+        let sum: f32 = self.buf.iter().map(|s| s * s).sum();
+        (sum / frames.max(1) as f32).sqrt()
+    }
+
+    /// Adds what was pulled to the stereo `mix`.
+    fn add(&mut self, mix: &mut [f32], volume: f32, rate: u32) {
         let smooth = 1.0 - (-1.0 / (0.02 * rate as f32)).exp();
         for (f, &s) in mix.as_chunks_mut::<2>().0.iter_mut().zip(&self.buf) {
             self.gain += (volume - self.gain) * smooth;
             f[0] += s * self.gain;
             f[1] += s * self.gain;
         }
+    }
+}
+
+// While you speak, what the others hear besides your voice is lowered.
+const DUCK_GAIN: f32 = 0.25; // -12 dB
+const VOICE_THRESHOLD: f32 = 0.02; // RMS, about -34 dB
+const DUCK_HOLD_S: f32 = 0.4; // between two words
+const DUCK_ATTACK_S: f32 = 0.03;
+const DUCK_RELEASE_S: f32 = 0.35;
+
+struct Ducker {
+    gain: f32,
+    hold: u32, // frames left before coming back up
+}
+
+impl Default for Ducker {
+    fn default() -> Ducker {
+        Ducker { gain: 1.0, hold: 0 }
+    }
+}
+
+impl Ducker {
+    fn run(&mut self, mix: &mut [f32], voice: f32, enabled: bool, rate: u32) {
+        let frames = mix.len() / 2;
+        if !enabled {
+            self.hold = 0;
+        } else if voice > VOICE_THRESHOLD {
+            self.hold = (DUCK_HOLD_S * rate as f32) as u32;
+        }
+        let (target, time) = if self.hold > 0 {
+            (DUCK_GAIN, DUCK_ATTACK_S)
+        } else {
+            (1.0, DUCK_RELEASE_S)
+        };
+        let smooth = 1.0 - (-1.0 / (time * rate as f32)).exp();
+        for f in mix.as_chunks_mut::<2>().0 {
+            self.gain += (target - self.gain) * smooth;
+            f[0] *= self.gain;
+            f[1] *= self.gain;
+        }
+        self.hold = self.hold.saturating_sub(frames as u32);
     }
 }
 
@@ -796,6 +850,7 @@ impl BusDsp {
             levels: sh.levels.clone(),
             mic: mic.map(Feed::new),
             app: (bus == CABLE).then(|| Feed::new(sh.app.clone())),
+            ducker: Ducker::default(),
             master,
             env: 0.0,
             mix: Vec::new(),
@@ -807,10 +862,16 @@ impl BusDsp {
         let frames = out.len() / channels;
         self.mix.clear();
         self.mix.resize(frames * 2, 0.0);
-        let (master, mic_volume, app_volume) = {
+        let (master, mic_volume, app_volume, ducking, filter_voice) = {
             let mut m = lock(&self.mixer);
             m.render(self.bus, &mut self.mix, self.rate);
-            (m.master[self.bus], m.mic_volume, m.app_volume)
+            (
+                m.master[self.bus],
+                m.mic_volume,
+                m.app_volume,
+                m.ducking,
+                m.voice,
+            )
         };
         let rate = self.rate as f32;
         let smooth = 1.0 - (-1.0 / (0.02 * rate)).exp();
@@ -821,11 +882,21 @@ impl BusDsp {
             f[0] *= self.master;
             f[1] *= self.master;
         }
+        if let Some(feed) = &mut self.app {
+            feed.pull(frames, self.rate);
+            feed.add(&mut self.mix, app_volume, self.rate);
+        }
+        // Your voice: from the cable's microphone, or as the filter hears it. Added after the
+        // lowering, which it never undergoes.
+        let voice = match &mut self.mic {
+            Some(feed) => feed.pull(frames, self.rate),
+            None => filter_voice,
+        };
+        if self.bus == CABLE {
+            self.ducker.run(&mut self.mix, voice, ducking, self.rate);
+        }
         if let Some(feed) = &mut self.mic {
             feed.add(&mut self.mix, mic_volume, self.rate);
-        }
-        if let Some(feed) = &mut self.app {
-            feed.add(&mut self.mix, app_volume, self.rate);
         }
         let mut peak_out = 0f32;
         for (i, f) in out.chunks_exact_mut(channels).enumerate() {
@@ -937,6 +1008,52 @@ impl MicPipe {
     }
 }
 
+/// Closes the microphone when RNNoise hears no voice: what is left of keyboard clicks, doors and
+/// hiss goes with it. native/gate.h does the same in the microphone filter: keep in step.
+struct VoiceGate {
+    gain: f32,      // closed until a voice comes
+    hold: u32,      // frames of 10 ms it stays open after the last voiced one
+    row: u32,       // voiced frames in a row
+    late: Vec<f32>, // the frame before: the gate opens ahead of the word
+}
+
+impl Default for VoiceGate {
+    fn default() -> VoiceGate {
+        VoiceGate {
+            gain: 0.0,
+            hold: 0,
+            row: 0,
+            late: vec![0.0; DenoiseState::FRAME_SIZE],
+        }
+    }
+}
+
+impl VoiceGate {
+    /// `probability` is what RNNoise returned for `frame`. A click can pass for a voice during
+    /// one frame, not three; once open, a lesser doubt keeps it open. Leaves in `frame` the
+    /// previous one, gated.
+    fn run(&mut self, frame: &mut [f32], probability: f32) {
+        self.row = if probability >= 0.9 { self.row + 1 } else { 0 };
+        if self.row >= 3 || (self.hold > 0 && probability >= 0.6) {
+            self.hold = 30; // 300 ms: between two words
+        } else {
+            self.hold = self.hold.saturating_sub(1);
+        }
+        let target = if self.hold > 0 { 1.0 } else { 0.0 };
+        // Opens in 2 ms, closes in 50 ms.
+        let step = if target > self.gain {
+            1.0 / 96.0
+        } else {
+            1.0 / 2400.0
+        };
+        for (x, late) in frame.iter_mut().zip(&mut self.late) {
+            self.gain += (target - self.gain) * step;
+            std::mem::swap(x, late);
+            *x *= self.gain;
+        }
+    }
+}
+
 /// The microphone callback's side: mono, 48 kHz, optional noise reduction (RNNoise).
 struct MicInput {
     channels: usize,
@@ -946,6 +1063,7 @@ struct MicInput {
     mono: Vec<f32>,
     out: Vec<f32>,
     denoise: Option<(Box<DenoiseState<'static>>, Vec<f32>, Vec<f32>)>, // state, pending input, frame out
+    gate: VoiceGate,
     pipe: Arc<MicPipe>,
 }
 
@@ -965,6 +1083,7 @@ impl MicInput {
                     vec![0.0; DenoiseState::FRAME_SIZE],
                 )
             }),
+            gate: VoiceGate::default(),
             pipe,
         }
     }
@@ -1002,7 +1121,9 @@ impl MicInput {
                 // RNNoise works on 10 ms frames of 16-bit-scaled samples.
                 pending.extend(self.out.iter().map(|s| s * 32768.0));
                 while pending.len() >= DenoiseState::FRAME_SIZE {
-                    state.process_frame(frame, &pending[..DenoiseState::FRAME_SIZE]);
+                    let probability =
+                        state.process_frame(frame, &pending[..DenoiseState::FRAME_SIZE]);
+                    self.gate.run(frame, probability);
                     pending.drain(..DenoiseState::FRAME_SIZE);
                     for s in frame.iter_mut() {
                         *s /= 32768.0;
@@ -1027,6 +1148,7 @@ impl FilterFeed {
         let stop = Arc::new(AtomicBool::new(false));
         let mut dsp = BusDsp::new(CABLE, RATE, sh, None);
         let (live, events, quit) = (sh.filter_live.clone(), sh.events.clone(), stop.clone());
+        let mixer = sh.mixer.clone();
         let thread = thread::Builder::new()
             .name("filtre micro".into())
             .spawn(move || {
@@ -1047,6 +1169,11 @@ impl FilterFeed {
                     let due = (start.elapsed().as_secs_f64() * f64::from(RATE)) as u64;
                     if due > done + u64::from(RATE) {
                         done = due; // the PC slept: skip rather than catch up
+                    }
+                    if let Some(r) = ring.as_ref().filter(|r| r.ready()) {
+                        let mut m = lock(&mixer);
+                        r.set_denoise(m.denoise);
+                        m.voice = r.voice();
                     }
                     while done + FILTER_BLOCK as u64 <= due {
                         dsp.render(&mut block, 2);
@@ -1095,6 +1222,52 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_gate_opens_for_a_voice_only() {
+        let mut g = VoiceGate::default();
+        let mut frame = |probability: f32, value: f32| {
+            let mut f = [value; 480];
+            g.run(&mut f, probability);
+            f[479]
+        };
+        for _ in 0..10 {
+            assert_eq!(frame(0.2, 0.5), 0.0, "noise");
+            assert_eq!(frame(0.95, 0.5), 0.0, "one frame is a click");
+        }
+        frame(0.2, 0.5);
+        frame(0.95, 0.7); // the word starts
+        frame(0.95, 0.5);
+        assert!(frame(0.95, 0.5) > 0.4, "open");
+        assert!(frame(0.7, 0.5) > 0.4, "kept open by a lesser doubt");
+        for _ in 0..28 {
+            frame(0.0, 0.5);
+        }
+        assert!(frame(0.0, 0.5) > 0.4, "held 300 ms");
+        for _ in 0..100 {
+            frame(0.0, 0.5);
+        }
+        assert!(frame(0.0, 0.5) < 1e-3, "then closed");
+    }
+
+    #[test]
+    fn the_sounds_are_lowered_while_you_speak() {
+        let mut d = Ducker::default();
+        let mut block = |voice: f32, enabled: bool, blocks: usize| {
+            let mut last = 0.0;
+            for _ in 0..blocks {
+                let mut mix = [1.0f32; 960];
+                d.run(&mut mix, voice, enabled, RATE);
+                last = mix[958];
+            }
+            last
+        };
+        assert_eq!(block(0.001, true, 10), 1.0, "breathing is not speaking");
+        assert!((block(0.2, true, 30) - DUCK_GAIN).abs() < 0.01);
+        assert!(block(0.0, true, 20) < 0.3, "held between two words");
+        assert!(block(0.0, true, 300) > 0.98, "then back up");
+        assert!(block(0.2, false, 30) > 0.98, "off: untouched");
+    }
+
+    #[test]
     fn the_mic_pipe_primes_then_follows_the_writer() {
         let pipe = MicPipe::default();
         let mut out = vec![1f32; 480];
@@ -1132,12 +1305,14 @@ mod tests {
         let pipe = Arc::new(MicPipe::default());
         let mut feed = Feed::new(pipe.clone());
         let mut mix = vec![0.1f32; 960];
+        feed.pull(480, RATE);
         feed.add(&mut mix, 1.0, RATE);
         assert!(mix.iter().all(|&s| s == 0.1), "nothing captured: untouched");
         pipe.reset(true);
         pipe.push(&[0.5; 9600]);
         for _ in 0..8 {
             mix.fill(0.1);
+            feed.pull(480, RATE);
             feed.add(&mut mix, 0.5, RATE);
             pipe.push(&[0.5; 480]);
         }

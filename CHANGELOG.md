@@ -3,6 +3,17 @@
 Chaque version mineure est publiée en plusieurs Releases, une par push sur `main` : 0.3.8 est la
 huitième exécution de la CI pour la 0.3.
 
+## 0.6 — 7 décembre 2026
+
+- **Réduction de bruit avec le filtre micro** : seule ta voix passe (ventilateur, clavier et
+  souffle sont coupés), et les sons restent intacts. Plus besoin de celle de Discord. Il faut mettre le filtre à jour une
+  fois (Réglages, « Mettre à jour le filtre »).
+- **Baisse automatique** : les sons et l'appli rejouée s'effacent pendant que tu parles.
+- **Découpe des sons** : début et fin réglables dans « Modifier le son », sans toucher au fichier.
+- **Raccourci pour couper ou reprendre l'appli rejouée**.
+- **« Tout ajouter »** dans la bibliothèque en ligne.
+- Serveur : README corrigé (port 8090, accès réservé au proxy).
+
 ## 0.5 — 7 décembre 2026
 
 - **Nouvelle disposition** : volumes, niveau envoyé et « Tout arrêter » dans une barre en bas.

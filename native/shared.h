@@ -13,7 +13,11 @@ enum : uint32_t {
   SPI_RATE = 48000,
   SPI_CHANNELS = 2,
   SPI_CAPACITY = 32768, // frames, a power of two (~680 ms)
+  SPI_DENOISE = 1,      // flags: reduce the noise of the voice
 };
+
+// Written in the DLL, so that the app can tell an older filter is installed (src/filter.rs).
+#define SPI_FILTER_MARK "bruitage-filtre-2"
 
 struct SpiRing {
   uint32_t magic, version, rate, channels, capacity, reserved[3];
@@ -21,7 +25,9 @@ struct SpiRing {
   uint64_t writerTick; // GetTickCount64() of the last write
   uint64_t readerTick; // GetTickCount64() of the last microphone buffer processed
   uint32_t readerRate; // frame rate of that microphone
-  uint32_t reserved2[9];
+  uint32_t flags;      // from the app: SPI_DENOISE
+  uint32_t voice;      // from the APO: level of the voice before the sounds, RMS as a float's bits
+  uint32_t reserved2[7];
   float data[SPI_CAPACITY * SPI_CHANNELS]; // interleaved stereo
 };
 

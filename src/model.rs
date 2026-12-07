@@ -192,6 +192,7 @@ pub struct Settings {
     pub mic_device: Device,
     pub mic_enabled: bool,
     pub mic_noise_suppression: bool,
+    pub ducking: bool, // lower what the others hear while you speak
     pub mic_volume: f64,
     pub monitor_volume: f64,
     pub cable_volume: f64,
@@ -219,6 +220,7 @@ impl Default for Settings {
             mic_device: Device::default(),
             mic_enabled: true,
             mic_noise_suppression: false,
+            ducking: false,
             mic_volume: 1.0,
             monitor_volume: 0.8,
             cable_volume: 1.0,
@@ -444,6 +446,7 @@ pub fn normalize_library(raw: &Value) -> Library {
         mic_device: device(s.get("micDevice")).unwrap_or(d.mic_device),
         mic_enabled: boolean(s.get("micEnabled")).unwrap_or(d.mic_enabled),
         mic_noise_suppression: boolean(s.get("micNoiseSuppression")) == Some(true),
+        ducking: boolean(s.get("ducking")) == Some(true),
         mic_volume: num(s.get("micVolume"), 0.0, 2.0).unwrap_or(d.mic_volume),
         monitor_volume: num(s.get("monitorVolume"), 0.0, 2.0).unwrap_or(d.monitor_volume),
         cable_volume: num(s.get("cableVolume"), 0.0, 2.0).unwrap_or(d.cable_volume),
@@ -736,6 +739,7 @@ pub struct FilterStatus {
     pub installed: Vec<String>,
     pub soundpad: Vec<String>,
     pub eligible: Vec<String>,
+    pub outdated: bool, // the installed filter is older than this app's
 }
 
 /// What the app sees of the filter's ring (native/shared.h).

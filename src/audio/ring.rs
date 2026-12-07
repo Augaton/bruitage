@@ -18,6 +18,7 @@ pub const RATE: u32 = 48000;
 const CHANNELS: u32 = 2;
 const CAPACITY: u32 = 32768; // frames, a power of two
 const READER_STALE_MS: u64 = 1000;
+const DENOISE: u32 = 1;
 
 #[repr(C)]
 pub struct Header {
@@ -31,7 +32,9 @@ pub struct Header {
     writer_tick: AtomicU64, // GetTickCount64() of the last write
     reader_tick: AtomicU64, // GetTickCount64() of the last microphone buffer processed
     reader_rate: AtomicU32, // frame rate of that microphone
-    reserved2: [u32; 9],
+    flags: AtomicU32,       // to the filter: DENOISE
+    voice: AtomicU32,       // from it: the level of your voice, RMS as a float's bits
+    reserved2: [u32; 7],
 }
 
 pub const SIZE: usize = size_of::<Header>() + (CAPACITY * CHANNELS) as usize * 4;
@@ -113,6 +116,25 @@ impl Ring {
             .store(unsafe { GetTickCount64() }, Ordering::Relaxed);
     }
 
+    /// Asks the filter to reduce the noise of your voice.
+    pub fn set_denoise(&self, on: bool) {
+        let flags = if on { DENOISE } else { 0 };
+        self.header().flags.store(flags, Ordering::Relaxed);
+    }
+
+    /// The level of your voice on the microphone, 0 when nothing records it.
+    pub fn voice(&self) -> f32 {
+        if !matches!(self.state(), FilterLive::Live(_)) {
+            return 0.0;
+        }
+        let v = f32::from_bits(self.header().voice.load(Ordering::Relaxed));
+        if v.is_finite() {
+            v.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
     pub fn state(&self) -> FilterLive {
         if !self.ready() {
             return FilterLive::NoMap;
@@ -147,6 +169,8 @@ mod tests {
         assert_eq!(size_of::<Header>(), 96);
         assert_eq!(std::mem::offset_of!(Header, write_pos), 32);
         assert_eq!(std::mem::offset_of!(Header, reader_rate), 56);
+        assert_eq!(std::mem::offset_of!(Header, flags), 60);
+        assert_eq!(std::mem::offset_of!(Header, voice), 64);
         assert_eq!(SIZE, 96 + 32768 * 2 * 4);
     }
 

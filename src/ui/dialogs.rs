@@ -15,8 +15,8 @@ use crate::filter::FilterAction;
 use crate::images;
 use crate::keys::format_accelerator;
 use crate::model::{
-    Action, Cable, Device, GlobalAction, Library, Mode, Sound, filter_message, is_virtual_cable,
-    resolve_device,
+    Action, Cable, Device, FilterLive, GlobalAction, Library, Mode, Sound, filter_message,
+    is_virtual_cable, resolve_device,
 };
 use crate::state::{Snapshot, lock};
 
@@ -619,7 +619,7 @@ impl App {
                 hint(
                     ui,
                     if filter {
-                        "Windows ajoute les sons à ton vrai micro : dans Discord, garde ton micro habituel. Coupe la suppression de bruit de Discord (Krisp), sinon elle efface la musique."
+                        "Windows ajoute les sons à ton vrai micro : dans Discord, garde ton micro habituel. Coupe la suppression de bruit de Discord (Krisp), sinon elle efface la musique : celle de Bruitage, plus bas, ne touche qu’à ta voix."
                     } else if cable_found {
                         "Dans Discord : Paramètres, Voix et vidéo, Périphérique d’entrée : « CABLE Output (VB-Audio Virtual Cable) ». Coupe aussi la suppression de bruit de Discord, sinon elle efface la musique."
                     } else {
@@ -638,6 +638,9 @@ impl App {
                             ui.add_space(4.0);
                             ui.add_enabled_ui(!busy, |ui| {
                                 ui.horizontal(|ui| {
+                                    if st.outdated && !can_install && primary(ui, "Mettre à jour le filtre").clicked() {
+                                        filter_action = Some(FilterAction::Install);
+                                    }
                                     if can_install && primary(ui, "Installer le filtre").clicked() {
                                         filter_action = Some(FilterAction::Install);
                                     }
@@ -651,15 +654,22 @@ impl App {
                 }
 
                 section(ui, "Ta voix");
-                if filter {
-                    hint(ui, "Avec le filtre, ta voix passe déjà par ton vrai micro : l’appli n’y touche pas.");
-                }
-                ui.add_enabled_ui(!filter, |ui| {
+                if !filter {
                     ui.checkbox(&mut s.mic_enabled, "Mélanger ma voix dans le micro virtuel");
                     field_label(ui, "Micro");
                     device_combo(ui, "mic", &mut s.mic_device, &status.inputs, "Micro par défaut de Windows");
-                    ui.checkbox(&mut s.mic_noise_suppression, "Réduction de bruit sur ma voix");
-                });
+                }
+                ui.checkbox(&mut s.mic_noise_suppression, "Réduction de bruit sur ma voix");
+                if filter && s.mic_noise_suppression {
+                    if filter_status.as_ref().is_some_and(|st| st.outdated) {
+                        hint(ui, "Mets d’abord le filtre à jour, avec le bouton ci-dessus.");
+                    } else if matches!(live, FilterLive::Live(rate) if rate != 48000) {
+                        hint(ui, "Ton micro n’est pas en 48 000 Hz : la réduction ne s’applique pas. Change son format dans Windows : Son, ton micro, Propriétés, Avancé.");
+                    } else {
+                        hint(ui, "Ne laisse passer que ta voix : ventilateur, clavier et souffle sont coupés. Active tant que Bruitage est ouvert, avec 30 ms de retard.");
+                    }
+                }
+                ui.checkbox(&mut s.ducking, "Baisser les sons et l’appli rejouée quand je parle");
 
                 section(ui, "Lecture");
                 field_label(ui, "Quand on relance un son qui joue déjà");
@@ -728,7 +738,8 @@ impl App {
                 || s.cable_device != before.cable_device
                 || s.mic_device != before.mic_device
                 || s.mic_enabled != before.mic_enabled
-                || s.mic_noise_suppression != before.mic_noise_suppression;
+                || s.mic_noise_suppression != before.mic_noise_suppression
+                || s.ducking != before.ducking;
             let hotkeys = s.hotkeys != before.hotkeys;
             let to_filter = s.cable_device == Cable::Filter && before.cable_device != Cable::Filter;
             self.core.engine.set_normalize(s.normalize);

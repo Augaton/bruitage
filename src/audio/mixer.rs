@@ -72,6 +72,9 @@ pub struct Mixer {
     pub master: [f32; BUSES],
     pub mic_volume: f32,
     pub app_volume: f32,
+    pub denoise: bool, // asked of the microphone filter
+    pub ducking: bool, // lower what the others hear while you speak
+    pub voice: f32,    // your voice's level, as the filter reports it
 }
 
 impl Default for Mixer {
@@ -87,6 +90,9 @@ impl Default for Mixer {
             master: [0.8, 1.0],
             mic_volume: 1.0,
             app_volume: 1.0,
+            denoise: false,
+            ducking: false,
+            voice: 0.0,
         }
     }
 }

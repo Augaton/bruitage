@@ -61,13 +61,14 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 - **Comportement par son** quand on le relance : le superposer, le redémarrer, ou l'arrêter
   (bascule). L'option « un seul son à la fois » reproduit le fonctionnement de Soundpad.
 - **Volumes égalisés** : les sons trop forts sont baissés, les faibles remontés.
+- **Découpe** : début et fin de chaque son, sans toucher au fichier.
 - **Départ immédiat** : le silence au début des fichiers est coupé, et les sons à raccourci sont
   décodés d'avance.
 
 **Au clavier, même en jeu**
 
 - **Un raccourci global par son**, plus « tout arrêter », « pause / reprise de tout », « monter » et
-  « baisser le volume des sons en cours ». Toutes les touches marchent, Pause et F13 à F24 comprises.
+  « baisser le volume des sons en cours », et « couper / reprendre l'appli rejouée ». Toutes les touches marchent, Pause et F13 à F24 comprises.
 - **Un raccourci par catégorie** qui joue un de ses sons au hasard, jamais deux fois le même de suite.
 
 **Envoyer aux autres**
@@ -76,8 +77,11 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
   micro (Windows 10 2004 ou plus récent). Un navigateur est capté en entier, tous onglets compris.
 - **Les sons dans ton vrai micro** : un filtre Windows les ajoute au micro, et toutes les applis les
   entendent (Discord, jeux, OBS…) sans réglage de leur côté.
-- **Ou le câble virtuel VB-Cable**, avec ta voix mélangée par l'appli et une réduction de bruit
-  (RNNoise) en option.
+- **Ou le câble virtuel VB-Cable**, avec ta voix mélangée par l'appli.
+- **Réduction de bruit sur ta voix** (RNNoise), avec le filtre comme avec le câble : le micro se
+  ferme quand tu ne parles pas (ventilateur, clavier, souffle), et les sons ne sont pas touchés,
+  contrairement à la suppression de bruit de Discord.
+- **Baisse automatique** des sons et de l'appli rejouée pendant que tu parles.
 - **Un vumètre** montre ce que les autres entendent.
 
 **Organiser**
@@ -131,7 +135,7 @@ dépôt, filtre micro compris.
    filtre »**, puis « Installer le filtre ». Windows demande l'autorisation administrateur, et le son
    du PC se coupe une seconde. Dans Discord, garde ton micro habituel.
 3. **Coupe la suppression de bruit de Discord** (Krisp) : elle prend la musique pour du bruit et
-   l'efface.
+   l'efface. À la place, coche dans Bruitage « Réduction de bruit sur ma voix ».
 4. **Donne des raccourcis à tes sons** : clic droit sur un son, « Raccourci clavier global ».
    Préfère le pavé numérique, Pause, F13 à F24 ou une combinaison avec Ctrl ou Alt : la touche
    choisie n'arrive plus aux autres applis tant que Bruitage est ouvert.
@@ -161,7 +165,9 @@ les applis reçoivent ce micro modifié.
   Soundpad. Il prend alors la place de celui de Soundpad, qui n'envoie plus de son tant qu'il est là.
 - Les micros qui ont déjà un effet du fabricant ne sont pas touchés.
 - « Retirer le filtre » rend à chaque micro l'effet qu'il avait avant, celui de Soundpad compris.
-- Sans Bruitage ouvert, le filtre laisse passer le micro tel quel.
+- Sans Bruitage ouvert, le filtre laisse passer le micro tel quel, bruit compris.
+- La réduction de bruit demande un micro réglé sur 48 000 Hz dans Windows, et ajoute 30 ms. Elle
+  reconnaît la parole, pas la tienne en particulier : une autre voix près du micro passe aussi.
 
 **Le câble virtuel VB-Cable.** Sans filtre, Bruitage joue dans ton casque et dans un câble audio
 virtuel gratuit, que Discord écoute comme un micro.
@@ -294,7 +300,7 @@ Bruitage est écrit en Rust : [egui](https://github.com/emilk/egui) pour l'inter
 | `src/images.rs`, `src/online.rs`, `server/` | Les images des sons, la bibliothèque entre amis et son serveur |
 | `src/autostart.rs` | Le lancement avec Windows (clé `Run` de l'utilisateur) |
 | `src/model.rs`, `src/keys.rs`, `src/soundpad.rs`, `src/store.rs` | La bibliothèque, les noms de touches, l'import Soundpad, les fichiers |
-| `native/apo.cpp` | Le filtre : un APO d'effet de point de terminaison chargé par `audiodg.exe`. Il ajoute au micro le son lu dans la mémoire partagée, avec un rééchantillonnage qui suit la dérive entre l'horloge de l'appli et celle du micro |
+| `native/apo.cpp` | Le filtre : un APO d'effet de point de terminaison chargé par `audiodg.exe`. Il réduit le bruit de la voix si l'appli le demande (`native/rnnoise/`), puis ajoute au micro le son lu dans la mémoire partagée, avec un rééchantillonnage qui suit la dérive entre l'horloge de l'appli et celle du micro |
 | `native/mic-filter.ps1` | État, installation et retrait du filtre (registre du micro, sauvegarde de l'effet d'origine) |
 
 **Sécurité du filtre.** PowerShell est pris dans System32 par son chemin complet. Il n'exécute le
@@ -313,4 +319,5 @@ changements de chaque version sont dans le [CHANGELOG](CHANGELOG.md).
 
 [MIT](LICENSE). Bruitage s'appuie sur des bibliothèques libres sous leurs propres licences, dont
 egui (MIT ou Apache 2.0), cpal (Apache 2.0), symphonia (MPL 2.0), libopus (BSD), RNNoise par
-nnnoiseless (BSD) et rubato (MIT ou Apache 2.0).
+nnnoiseless (BSD) et rubato (MIT ou Apache 2.0). Le filtre micro embarque
+[RNNoise](native/rnnoise/) de Xiph.Org (BSD).
