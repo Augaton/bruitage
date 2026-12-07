@@ -1,7 +1,9 @@
-// The window: search and actions on top, categories on the left, the sounds in the middle,
-// what is playing and the volumes on the right.
+// The window: search and actions on top, categories on the left, the sounds (or the friends'
+// shared library) in the middle, the captured application and what is playing on the right, the
+// volumes and "stop all" at the bottom.
 mod capture;
 mod dialogs;
+mod online;
 mod theme;
 mod tray;
 mod widgets;
@@ -15,11 +17,13 @@ use std::time::Duration;
 use eframe::egui::{
     self, Align, Align2, CentralPanel, Context, CursorIcon, Frame, Id, Key, KeyboardShortcut,
     Label, Layout, Margin, Modifiers, Panel, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind,
-    TextEdit, Ui, ViewportCommand, pos2, vec2,
+    TextEdit, TextureHandle, Ui, ViewportCommand, pos2, vec2,
 };
 
 use crate::audio::engine::Status;
+use crate::audio::loopback::{self, AppSource};
 use crate::audio::mixer::{CABLE, MONITOR, VoiceInfo};
+use crate::images;
 use crate::keys;
 use crate::model::{Cable, Category, Library, Sound, reorder, search_key};
 use crate::state::{Core, Snapshot, Toast, lock};
@@ -43,6 +47,7 @@ enum View {
     All,
     Favorites,
     Category(String),
+    Online,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -85,6 +90,10 @@ pub struct App {
     capture: Option<Capture>,
     toasts: Vec<Toast>,
     meter: f32,
+    apps: Vec<AppSource>, // the applications with sound, read when their list is opened
+    app_choice: Option<String>,
+    covers: HashMap<PathBuf, Option<TextureHandle>>, // pictures loaded for drawing
+    invitation: String,                              // to the shared library, being typed
     seeking: HashMap<u64, f32>, // voice id -> position (0..1) while its bar is dragged
     warm: HashSet<String>,      // sounds already decoded ahead on hover
     hover: Option<(String, f64)>, // the sound under the pointer, since when (egui time)
@@ -124,7 +133,7 @@ impl App {
                     ctx.request_repaint();
                 }
                 tray::Command::StopAll => {
-                    core.engine.stop_all();
+                    core.stop_all();
                     ctx.request_repaint(); // paused voices keep no repaint loop going
                 }
                 tray::Command::Quit => {
@@ -150,6 +159,10 @@ impl App {
             capture: None,
             toasts: Vec::new(),
             meter: 0.0,
+            apps: Vec::new(),
+            app_choice: None,
+            covers: HashMap::new(),
+            invitation: String::new(),
             seeking: HashMap::new(),
             warm: HashSet::new(),
             hover: None,
@@ -202,6 +215,7 @@ impl App {
         let mut list: Vec<usize> = match &self.view {
             View::All => (0..sounds.len()).collect(),
             View::Favorites => (0..sounds.len()).filter(|&i| sounds[i].favorite).collect(),
+            View::Online => Vec::new(), // not these sounds: see online.rs
             View::Category(id) => {
                 let index: HashMap<&str, usize> = sounds
                     .iter()
@@ -240,9 +254,34 @@ impl App {
         }
     }
 
+    /// The picture of a file, loaded once; None while there is none to read.
+    fn picture(&mut self, ctx: &Context, file: PathBuf) -> Option<TextureHandle> {
+        if let Some(known) = self.covers.get(&file) {
+            return known.clone();
+        }
+        if !file.exists() {
+            return None; // not fetched yet: looked for again
+        }
+        let texture = images::load(&file).map(|(size, rgba)| {
+            ctx.load_texture(
+                "cover",
+                egui::ColorImage::from_rgba_unmultiplied(size, &rgba),
+                egui::TextureOptions::LINEAR,
+            )
+        });
+        self.covers.insert(file, texture.clone());
+        texture
+    }
+
+    /// The picture of one of your sounds.
+    fn sound_picture(&mut self, ctx: &Context, sound: &Sound) -> Option<TextureHandle> {
+        let file = images::path(&sound.id).filter(|_| sound.image)?;
+        self.picture(ctx, file)
+    }
+
     // ---------- Top bar ----------
 
-    fn top_bar(&mut self, ui: &mut Ui, playing: bool) {
+    fn top_bar(&mut self, ui: &mut Ui) {
         Panel::top("top")
             .exact_size(56.0)
             .show_separator_line(false)
@@ -264,7 +303,7 @@ impl App {
                                         .hint_text("Rechercher un son")
                                         .frame(Frame::NONE)
                                         .align(Align2::LEFT_CENTER)
-                                        .desired_width(280.0),
+                                        .desired_width(300.0),
                                 );
                                 if self.query.is_empty() && !edit.has_focus() {
                                     let y = edit.rect.center().y;
@@ -299,18 +338,6 @@ impl App {
                         .response
                         .on_hover_text("« Mon ordre » : glisse un son pour le déplacer");
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        // In red only when there is something to stop.
-                        let stop = if playing {
-                            danger(ui, "Tout arrêter")
-                        } else {
-                            ui.button("Tout arrêter")
-                        };
-                        if stop
-                            .on_hover_text(self.global_hint(crate::model::GlobalAction::StopAll))
-                            .clicked()
-                        {
-                            self.core.engine.stop_all();
-                        }
                         if icon_button(ui, I_SETTINGS, "Réglages", self.settings).clicked() {
                             self.open_settings();
                         }
@@ -450,6 +477,8 @@ impl App {
             false,
         );
         self.category_row(ui, View::Favorites, "Favoris", favorites, None, false);
+        let shared = lock(&self.core.online).items.len();
+        self.category_row(ui, View::Online, "En ligne", shared, None, false);
         ui.add_space(10.0);
         ui.label(RichText::new("Catégories").color(TEXT_3).size(12.0));
         ui.add_space(2.0);
@@ -538,7 +567,9 @@ impl App {
         }
         // From the right: the count (or the remove button), the hotkey, the name.
         let show_remove = hovered && remove.is_some();
-        let mut right = if !show_remove {
+        let mut right = if !show_remove && view == View::Online && count == 0 {
+            rect.right() // not read yet: no number rather than a wrong one
+        } else if !show_remove {
             p.text(
                 pos2(rect.right() - 10.0, rect.center().y),
                 Align2::RIGHT_CENTER,
@@ -591,6 +622,9 @@ impl App {
                 name: c.name.clone(),
             });
         } else if resp.clicked() {
+            if view == View::Online {
+                self.core.online_refresh();
+            }
             self.set_view(view);
         }
     }
@@ -629,6 +663,10 @@ impl App {
     fn grid(&mut self, ui: &mut Ui, snap: &Snapshot, voices: &[VoiceInfo]) {
         let lib = &snap.lib;
         self.refresh_visible(lib);
+        if self.view == View::Online {
+            self.online(ui);
+            return;
+        }
         if !self.selected.is_empty() {
             self.selection_bar(ui, lib);
         }
@@ -655,7 +693,7 @@ impl App {
         }
 
         let width = ui.available_width() - 14.0; // room for the floating scroll bar
-        let cols = (((width + GAP) / (176.0 + GAP)).floor() as usize).max(1);
+        let cols = (((width + GAP) / (PAD_MIN_WIDTH + GAP)).floor() as usize).max(1);
         let pad_w = (width - GAP * (cols - 1) as f32) / cols as f32;
         let rows = list.len().div_ceil(cols);
         // Sounds move by dragging only where the grid shows their own order, all of them.
@@ -687,8 +725,10 @@ impl App {
                             vec2(pad_w, PAD_HEIGHT),
                         );
                         let playing = counts.get(sound.id.as_str()).copied().unwrap_or(0);
+                        let picture = self.sound_picture(ui.ctx(), sound);
                         let view = Pad {
                             title: &sound.title,
+                            picture: picture.as_ref(),
                             duration: sound.duration.filter(|d| *d > 0.0),
                             hotkey: sound.hotkey.as_deref().map(keys::format_accelerator),
                             hotkey_failed: sound
@@ -836,7 +876,7 @@ impl App {
                     }
                 }
             }
-            View::All | View::Favorites => {
+            View::All | View::Favorites | View::Online => {
                 let at = |x: &str| lib.sounds.iter().position(|s| s.id == x);
                 if let (Some(from), Some(to)) = (at(&id), at(&target)) {
                     reorder(&mut lib.sounds, from, to, after);
@@ -989,23 +1029,11 @@ impl App {
 
     // ---------- Now playing and volumes ----------
 
-    fn playing(&mut self, ui: &mut Ui, lib: &Library, voices: &[VoiceInfo]) {
-        Panel::bottom("mixer")
-            .show_separator_line(false)
-            .frame(Frame::new().inner_margin(Margin {
-                left: 0,
-                right: 0,
-                top: 12,
-                bottom: 14,
-            }))
-            .show(ui, |ui| {
-                ui.painter().hline(
-                    ui.max_rect().x_range(),
-                    ui.max_rect().top(),
-                    Stroke::new(1.0, LINE),
-                );
-                self.mixer(ui, lib);
-            });
+    fn playing(&mut self, ui: &mut Ui, lib: &Library, status: &Status, voices: &[VoiceInfo]) {
+        ui.add_space(14.0);
+        self.app_share(ui, lib, status);
+        ui.add_space(12.0);
+        ui.separator();
         ui.add_space(14.0);
         ui.horizontal(|ui| {
             ui.label(RichText::new("En cours").heading());
@@ -1169,33 +1197,175 @@ impl App {
         );
     }
 
-    fn mixer(&mut self, ui: &mut Ui, lib: &Library) {
+    /// Another application's sound, sent into the microphone while the switch is on.
+    fn app_share(&mut self, ui: &mut Ui, lib: &Library, status: &Status) {
+        let shared = self.core.app_source();
+        let chosen = shared.clone().or_else(|| self.app_choice.clone());
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Rejouer une appli")
+                    .family(strong())
+                    .color(TEXT),
+            );
+            if let Some(exe) = &shared {
+                let (text, color) = if status.app {
+                    ("En direct".to_string(), ACCENT)
+                } else {
+                    (format!("En attente de {}", loopback::label(exe)), TEXT_3)
+                };
+                ui.label(RichText::new(text).color(color).size(12.0));
+            }
+        });
+        let mut picked = None;
+        let list = combo("app")
+            .selected_text(
+                chosen
+                    .as_deref()
+                    .map_or_else(|| "Choisir une appli".into(), loopback::label),
+            )
+            .width(ui.available_width())
+            .show_ui(ui, |ui| {
+                if self.apps.is_empty() {
+                    hint(
+                        ui,
+                        "Aucune appli n’a de son : lance la lecture, puis rouvre.",
+                    );
+                }
+                for a in &self.apps {
+                    let on = chosen.as_deref() == Some(a.exe.as_str());
+                    if ui.selectable_label(on, a.label()).clicked() {
+                        picked = Some(a.exe.clone());
+                    }
+                }
+            });
+        if list.response.clicked() {
+            self.apps = loopback::list();
+        }
+        list.response
+            .on_hover_text("Évite ton logiciel d’appel : les autres s’entendraient eux-mêmes");
+        if let Some(exe) = picked {
+            if shared.is_some() {
+                self.core.set_app_source(Some(exe.clone()));
+            }
+            self.app_choice = Some(exe);
+        }
+        let can_send = status.running[CABLE];
+        ui.add_enabled_ui(shared.is_some() || (chosen.is_some() && can_send), |ui| {
+            let clicked = if shared.is_some() {
+                primary(ui, "Couper la diffusion").clicked()
+            } else {
+                ui.button("Diffuser dans mon micro")
+                    .on_disabled_hover_text(if can_send {
+                        "Choisis d’abord une appli"
+                    } else {
+                        "L’envoi aux autres est désactivé : voir les réglages"
+                    })
+                    .clicked()
+            };
+            if clicked {
+                let next = if shared.is_some() { None } else { chosen };
+                self.core.set_app_source(next);
+            }
+        });
+        ui.horizontal(|ui| {
+            fixed_label(ui, 128.0, RichText::new("Volume de l’appli").color(TEXT_2));
+            let mut v = lib.settings.app_volume as f32;
+            if slider(
+                ui,
+                &mut v,
+                0.0..=2.0,
+                ui.available_width() - 44.0 - GAP,
+                "Volume de l’appli",
+            )
+            .changed()
+            {
+                let v = (v * 100.0).round() / 100.0;
+                self.core.edit(|lib| lib.settings.app_volume = f64::from(v));
+                self.core.engine.set_app_volume(v);
+                self.core.save();
+            }
+            ui.label(RichText::new(pct(v)).color(TEXT_2).size(12.0));
+        });
+    }
+
+    /// The bottom bar: the volumes, what the others hear, and the button that silences it all.
+    fn deck(&mut self, ui: &mut Ui, lib: &Library, busy: bool) {
+        Panel::bottom("deck")
+            .exact_size(68.0)
+            .show_separator_line(false)
+            .frame(
+                Frame::new()
+                    .fill(theme::SURFACE)
+                    .stroke(Stroke::new(1.0, LINE))
+                    .inner_margin(Margin::symmetric(16, 0)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 20.0;
+                    self.volumes(ui, lib);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        // In red only when there is something to stop.
+                        let (fill, text, line) = if busy {
+                            (DANGER, ACCENT_TEXT, DANGER)
+                        } else {
+                            (theme::SURFACE, TEXT_2, LINE_STRONG)
+                        };
+                        let stop = ui.add(
+                            egui::Button::new(
+                                RichText::new("Tout arrêter").family(strong()).color(text),
+                            )
+                            .fill(fill)
+                            .stroke(Stroke::new(1.0, line))
+                            .min_size(vec2(130.0, 44.0)),
+                        );
+                        if stop
+                            .on_hover_text(self.global_hint(crate::model::GlobalAction::StopAll))
+                            .clicked()
+                        {
+                            self.core.stop_all();
+                        }
+                        let level = self.core.engine.take_level(CABLE);
+                        self.meter = level.max(self.meter * 0.82);
+                        if self.meter < 1e-3 {
+                            // -60 dBFS, the meter's floor: below, nothing to draw again.
+                            self.meter = 0.0;
+                        }
+                        ui.vertical(|ui| {
+                            ui.add_space(16.0);
+                            ui.label(
+                                RichText::new("Ce que les autres entendent")
+                                    .color(TEXT_3)
+                                    .size(12.0),
+                            );
+                            meter(ui, self.meter, "Niveau envoyé aux autres");
+                        });
+                    });
+                });
+            });
+    }
+
+    fn volumes(&mut self, ui: &mut Ui, lib: &Library) {
         let s = &lib.settings;
         let filter = s.cable_device == Cable::Filter;
-        let label_w = 128.0;
-        let value_w = 44.0;
-        let row = |ui: &mut Ui, label: &str, value: f64, hint: &str| -> Option<f32> {
+        let column = |ui: &mut Ui, label: &str, value: f64, hint: &str| -> Option<f32> {
             let mut changed = None;
-            ui.horizontal(|ui| {
-                fixed_label(ui, label_w, RichText::new(label).color(TEXT_2)).on_hover_text(hint);
+            ui.allocate_ui_with_layout(vec2(150.0, 44.0), Layout::top_down(Align::Min), |ui| {
+                ui.add_space(3.0);
                 let mut v = value as f32;
-                if slider(
-                    ui,
-                    &mut v,
-                    0.0..=2.0,
-                    ui.available_width() - value_w - GAP,
-                    label,
+                ui.label(
+                    RichText::new(format!("{label} : {}", pct(v)))
+                        .color(TEXT_2)
+                        .size(12.0),
                 )
-                .changed()
-                {
+                .on_hover_text(hint);
+                if slider(ui, &mut v, 0.0..=2.0, 150.0, label).changed() {
                     changed = Some((v * 100.0).round() / 100.0);
                 }
-                ui.label(RichText::new(pct(v)).color(TEXT_2).size(12.0));
             });
             changed
         };
-        let monitor = row(ui, "Casque", s.monitor_volume, "Ce que tu entends");
-        let cable = row(
+        let monitor = column(ui, "Casque", s.monitor_volume, "Ce que tu entends");
+        let cable = column(
             ui,
             "Sons dans le micro",
             s.cable_volume,
@@ -1205,7 +1375,7 @@ impl App {
         let voice = if filter {
             None
         } else {
-            row(
+            column(
                 ui,
                 "Ta voix",
                 s.mic_volume,
@@ -1230,19 +1400,6 @@ impl App {
             }
             self.core.save();
         }
-        ui.add_space(8.0);
-        ui.label(
-            RichText::new("Ce que les autres entendent")
-                .color(TEXT_3)
-                .size(12.0),
-        );
-        let level = self.core.engine.take_level(CABLE);
-        self.meter = level.max(self.meter * 0.82);
-        if self.meter < 1e-3 {
-            // -60 dBFS, the meter's floor: below, it draws nothing and need not be redrawn.
-            self.meter = 0.0;
-        }
-        meter(ui, self.meter, "Niveau des sons envoyés aux autres");
     }
 
     // ---------- Overlays ----------
@@ -1296,7 +1453,7 @@ impl App {
         }
         let mut dismiss = None;
         egui::Area::new(Id::unique("toasts"))
-            .anchor(Align2::RIGHT_BOTTOM, vec2(-16.0, -16.0))
+            .anchor(Align2::RIGHT_BOTTOM, vec2(-16.0, -84.0)) // above the bottom bar
             .order(egui::Order::Tooltip)
             .show(ctx, |ui| {
                 ui.set_max_width(380.0);
@@ -1409,6 +1566,9 @@ impl eframe::App for App {
             self.finish_capture(result);
         }
         self.toasts.extend(self.core.take_toasts());
+        for id in self.core.take_new_pictures() {
+            images::path(&id).map(|p| self.covers.remove(&p));
+        }
         if self.capture.is_none()
             && ctx
                 .input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::CTRL, Key::F)))
@@ -1443,8 +1603,10 @@ impl eframe::App for App {
         self.seeking
             .retain(|id, _| voices.iter().any(|v| v.id == *id));
 
-        self.top_bar(ui, !voices.is_empty());
+        let sharing = self.core.app_source().is_some();
+        self.top_bar(ui);
         self.banner(ui, lib, &status);
+        self.deck(ui, lib, !voices.is_empty() || sharing);
         Panel::left("categories")
             .resizable(false)
             .exact_size(212.0)
@@ -1466,7 +1628,7 @@ impl eframe::App for App {
                     .inner_margin(Margin::symmetric(14, 0))
                     .stroke(Stroke::new(1.0, LINE)),
             )
-            .show(ui, |ui| self.playing(ui, lib, &voices));
+            .show(ui, |ui| self.playing(ui, lib, &status, &voices));
         CentralPanel::default()
             // 2 + the 14 kept for the scroll bar: as far from the right column as from the left.
             .frame(Frame::new().fill(BG).inner_margin(Margin {
@@ -1484,6 +1646,9 @@ impl eframe::App for App {
         let moving = voices.iter().any(|v| !v.paused);
         if moving || self.meter > 0.0 || self.capture.is_some() {
             ctx.request_repaint_after(Duration::from_millis(33));
+        } else if status.app {
+            // A captured application may start making sound at any time: look now and then.
+            ctx.request_repaint_after(Duration::from_millis(200));
         }
     }
 

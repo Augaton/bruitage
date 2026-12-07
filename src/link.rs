@@ -5,14 +5,16 @@
 use std::ffi::c_void;
 use std::fs;
 use std::io::Write;
+use std::panic::catch_unwind;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use windows::Win32::Networking::WinHttp::{
-    WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_CONTENT_LENGTH,
-    WINHTTP_QUERY_CONTENT_TYPE, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
-    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders,
-    WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts,
+    WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_OPTION_REDIRECT_POLICY,
+    WINHTTP_OPTION_REDIRECT_POLICY_NEVER, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_CONTENT_TYPE,
+    WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle, WinHttpConnect,
+    WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
+    WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts,
 };
 use windows::core::{PCWSTR, w};
 
@@ -20,13 +22,14 @@ use crate::soundpad::decode_entities;
 use crate::store::AUDIO_EXT;
 
 const MAX_PAGE_BYTES: usize = 4 * 1024 * 1024;
-const MAX_SOUND_BYTES: usize = 50 * 1024 * 1024;
+pub const MAX_SOUND_BYTES: usize = 50 * 1024 * 1024;
 const TIMEOUT_MS: i32 = 15_000;
 
 pub struct Downloaded {
     pub path: PathBuf,
     pub title: String,
     pub duration: f64,
+    pub image: Option<Vec<u8>>, // as the site serves it
 }
 
 /// Downloads the sound behind `link` into `dir`. `known(title)` refuses a sound already there.
@@ -37,8 +40,8 @@ pub fn download(
 ) -> Result<Downloaded, String> {
     let link = link.trim();
     let first = get(link, MAX_SOUND_BYTES)?;
-    let (title, audio_url, audio) = if is_audio(&first.content_type, link) {
-        (title_from_url(link), link.to_string(), first)
+    let (title, audio_url, audio, image) = if is_audio(&first.content_type, link) {
+        (title_from_url(link), link.to_string(), first, None)
     } else {
         if first.body.len() > MAX_PAGE_BYTES {
             return Err("page trop grosse".into());
@@ -57,21 +60,37 @@ pub fn download(
         if !is_audio(&audio.content_type, &found.audio) {
             return Err("le lien du son ne mène pas à un fichier audio".into());
         }
-        (title, found.audio, audio)
+        (title, found.audio, audio, found.image)
     };
     if known(&title) {
         return Err(format!("« {title} » est déjà dans ta bibliothèque"));
     }
-    let ext = extension(&audio_url, &audio.content_type).ok_or("format audio non reconnu")?;
+    let (path, duration) = keep(dir, &title, &audio_url, &audio)?;
+    // A picture that cannot be fetched does not cost the sound.
+    let image = image.and_then(|url| get(&url, crate::images::MAX_BYTES).ok());
+    Ok(Downloaded {
+        path,
+        title,
+        duration,
+        image: image.map(|r| r.body),
+    })
+}
+
+/// Saves a downloaded sound in `dir`, only if it really is one the app can play. Returns its
+/// file and duration.
+pub fn keep(
+    dir: &Path,
+    title: &str,
+    url: &str,
+    audio: &Response,
+) -> Result<(PathBuf, f64), String> {
+    let ext = extension(url, &audio.content_type).ok_or("format audio non reconnu")?;
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let path = save_new(dir, &file_stem(&title), ext, &audio.body)?;
-    // Kept only if it really is a sound the app can play.
-    match crate::audio::decode::decode(&path.to_string_lossy()) {
-        Ok(pcm) => Ok(Downloaded {
-            path,
-            title,
-            duration: pcm.duration(),
-        }),
+    let path = save_new(dir, &file_stem(title), ext, &audio.body)?;
+    let decoded = catch_unwind(|| crate::audio::decode::decode(&path.to_string_lossy()))
+        .unwrap_or_else(|_| Err("fichier illisible".into()));
+    match decoded {
+        Ok(pcm) => Ok((path, pcm.duration())),
         Err(e) => {
             let _ = fs::remove_file(&path);
             Err(format!("fichier téléchargé illisible : {e}"))
@@ -85,22 +104,40 @@ pub fn download(
 pub struct Found {
     pub title: String,
     pub audio: String, // absolute https URL
+    // The sound's own picture. Not og:image: on these sites that is the site's banner.
+    pub image: Option<String>,
 }
 
 /// The sound a page describes: schema.org AudioObject (Voicemod Tuna), else Open Graph
 /// og:audio (MyInstants and many others).
 pub fn find_sound(page_url: &str, html: &str) -> Option<Found> {
     let same = |u: &str| u.trim_end_matches('/') == page_url.trim_end_matches('/');
+    let blocks: Vec<Value> = scripts(html, "application/ld+json")
+        .into_iter()
+        .filter_map(|block| serde_json::from_str(block).ok())
+        .collect();
     let mut objects = Vec::new();
-    for block in scripts(html, "application/ld+json") {
-        if let Ok(v) = serde_json::from_str::<Value>(block) {
-            audio_objects(&v, &mut objects);
-        }
-    }
-    if let Some((name, content, _)) = objects.iter().find(|o| same(&o.2)).or(objects.first()) {
+    blocks.iter().for_each(|v| audio_objects(v, &mut objects));
+    let url_of = |o: &Value| {
+        o.get("url")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    if let Some(o) = objects
+        .iter()
+        .find(|o| same(&url_of(o)))
+        .or(objects.first())
+    {
+        let text = |k: &str| o.get(k).and_then(Value::as_str);
+        let image = o
+            .get("image")
+            .and_then(|i| image_url(i, &blocks))
+            .or_else(|| text("thumbnailUrl").map(str::to_string));
         return Some(Found {
-            title: name.trim().to_string(),
-            audio: absolute(page_url, content)?,
+            title: text("name").unwrap_or_default().trim().to_string(),
+            audio: absolute(page_url, text("contentUrl")?)?,
+            image: image.and_then(|u| absolute(page_url, &u)),
         });
     }
     let audio = ["og:audio:secure_url", "og:audio", "og:audio:url"]
@@ -112,11 +149,12 @@ pub fn find_sound(page_url: &str, html: &str) -> Option<Found> {
     Some(Found {
         title,
         audio: absolute(page_url, &audio)?,
+        image: None,
     })
 }
 
-/// (name, contentUrl, url) of every schema.org AudioObject in a JSON-LD value.
-fn audio_objects(v: &Value, out: &mut Vec<(String, String, String)>) {
+/// Every schema.org AudioObject with its file, in a JSON-LD value.
+fn audio_objects<'a>(v: &'a Value, out: &mut Vec<&'a Value>) {
     match v {
         Value::Object(o) => {
             let is_audio = match o.get("@type") {
@@ -124,20 +162,38 @@ fn audio_objects(v: &Value, out: &mut Vec<(String, String, String)>) {
                 Some(Value::Array(a)) => a.iter().any(|t| t == "AudioObject"),
                 _ => false,
             };
-            if is_audio && let Some(content) = o.get("contentUrl").and_then(Value::as_str) {
-                let s = |k: &str| {
-                    o.get(k)
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string()
-                };
-                out.push((s("name"), content.to_string(), s("url")));
+            if is_audio && o.get("contentUrl").is_some_and(Value::is_string) {
+                out.push(v);
             }
             o.values().for_each(|x| audio_objects(x, out));
         }
         Value::Array(a) => a.iter().for_each(|x| audio_objects(x, out)),
         _ => {}
     }
+}
+
+/// The address behind an "image": written there, or in the ImageObject it names by "@id"
+/// (Voicemod Tuna).
+fn image_url(image: &Value, document: &[Value]) -> Option<String> {
+    let direct = |v: &Value| {
+        v.as_str().map(str::to_string).or_else(|| {
+            ["contentUrl", "url"]
+                .iter()
+                .find_map(|k| v.get(k)?.as_str().map(str::to_string))
+        })
+    };
+    direct(image).or_else(|| {
+        let id = image.get("@id")?;
+        fn find<'a>(v: &'a Value, id: &Value) -> Option<&'a Value> {
+            match v {
+                Value::Object(o) if o.get("@id") == Some(id) && o.len() > 1 => Some(v),
+                Value::Object(o) => o.values().find_map(|x| find(x, id)),
+                Value::Array(a) => a.iter().find_map(|x| find(x, id)),
+                _ => None,
+            }
+        }
+        document.iter().find_map(|v| find(v, id)).and_then(direct)
+    })
 }
 
 /// The text of the <script> elements of a given type.
@@ -411,7 +467,7 @@ fn parse_https(url: &str) -> Result<HttpsUrl, String> {
 }
 
 pub struct Response {
-    content_type: String,
+    pub content_type: String,
     pub body: Vec<u8>,
 }
 
@@ -439,6 +495,18 @@ fn opened(h: *mut c_void) -> Result<Handle, String> {
 
 /// GET over HTTPS (redirects followed, never down to http). Fails past `max` bytes.
 pub fn get(url: &str, max: usize) -> Result<Response, String> {
+    send("GET", url, None, &[], max)
+}
+
+/// A request over HTTPS. With a `code` (the shared library's), no redirect is followed, so it
+/// reaches nobody else.
+pub fn send(
+    method: &str,
+    url: &str,
+    code: Option<&str>,
+    body: &[u8],
+    max: usize,
+) -> Result<Response, String> {
     let u = parse_https(url)?;
     let (host, path) = (wide(&u.host), wide(&u.path));
     let err = |e: windows::core::Error| e.message();
@@ -453,16 +521,40 @@ pub fn get(url: &str, max: usize) -> Result<Response, String> {
         WinHttpSetTimeouts(session.0, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS)
             .map_err(err)?;
         let connection = opened(WinHttpConnect(session.0, PCWSTR(host.as_ptr()), u.port, 0))?;
+        let method = wide(method);
         let request = opened(WinHttpOpenRequest(
             connection.0,
-            w!("GET"),
+            PCWSTR(method.as_ptr()),
             PCWSTR(path.as_ptr()),
             PCWSTR::null(),
             PCWSTR::null(),
             std::ptr::null(),
             WINHTTP_FLAG_SECURE,
         ))?;
-        WinHttpSendRequest(request.0, None, None, 0, 0, 0).map_err(err)?;
+        let headers: Option<Vec<u16>> = code.map(|c| {
+            format!("Authorization: Bearer {c}")
+                .encode_utf16()
+                .collect()
+        });
+        if code.is_some() {
+            let never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_ne_bytes();
+            WinHttpSetOption(
+                Some(request.0),
+                WINHTTP_OPTION_REDIRECT_POLICY,
+                Some(&never),
+            )
+            .map_err(err)?;
+        }
+        let length = u32::try_from(body.len()).map_err(|_| "fichier trop gros")?;
+        WinHttpSendRequest(
+            request.0,
+            headers.as_deref(),
+            (!body.is_empty()).then(|| body.as_ptr().cast()),
+            length,
+            length,
+            0,
+        )
+        .map_err(err)?;
         WinHttpReceiveResponse(request.0, std::ptr::null_mut()).map_err(err)?;
 
         let number = |level: u32| {
@@ -480,6 +572,15 @@ pub fn get(url: &str, max: usize) -> Result<Response, String> {
         };
         let status = number(WINHTTP_QUERY_STATUS_CODE).unwrap_or(0);
         if !(200..300).contains(&status) {
+            // The shared library says why, in a few words.
+            if code.is_some() && (400..500).contains(&status) {
+                let mut why = [0u8; 200];
+                let mut n = 0u32;
+                if WinHttpReadData(request.0, why.as_mut_ptr().cast(), 200, &mut n).is_ok() && n > 0
+                {
+                    return Err(String::from_utf8_lossy(&why[..n as usize]).into_owned());
+                }
+            }
             return Err(format!("le site a répondu {status}"));
         }
         if number(WINHTTP_QUERY_CONTENT_LENGTH).is_some_and(|n| n as usize > max) {
@@ -521,9 +622,9 @@ pub fn get(url: &str, max: usize) -> Result<Response, String> {
 mod tests {
     use super::*;
 
-    const TUNA: &str = r#"<html><head><meta property="og:title" content="vineboom Meme Sound Effect Button for Soundboard by X | Voicemod Tuna">
-<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"AudioObject","name":"ai ai ai jake tatoo","url":"https://tuna.voicemod.net/sound/5d4e","contentUrl":"https://us-tuna-sounds-files.voicemod.net/5d4e-1758.mp3"}]}</script>
-<script>var x = "<b>";</script></head></html>"#;
+    const TUNA: &str = r##"<html><head><meta property="og:title" content="vineboom Meme Sound Effect Button for Soundboard by X | Voicemod Tuna">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@id":"#sound-image","@type":"ImageObject","url":"https://content-storage.voicemod.net/cover"},{"@type":"AudioObject","image":{"@id":"#sound-image"},"name":"ai ai ai jake tatoo","url":"https://tuna.voicemod.net/sound/5d4e","contentUrl":"https://us-tuna-sounds-files.voicemod.net/5d4e-1758.mp3"}]}</script>
+<script>var x = "<b>";</script></head></html>"##;
 
     const MYINSTANTS: &str = r#"<meta property="og:title" content="BRUH sound effect! - Sound Button" />
 <meta property=og:type content=website>
@@ -535,7 +636,8 @@ mod tests {
             find_sound("https://tuna.voicemod.net/sound/5d4e", TUNA),
             Some(Found {
                 title: "ai ai ai jake tatoo".into(),
-                audio: "https://us-tuna-sounds-files.voicemod.net/5d4e-1758.mp3".into()
+                audio: "https://us-tuna-sounds-files.voicemod.net/5d4e-1758.mp3".into(),
+                image: Some("https://content-storage.voicemod.net/cover".into()),
             })
         );
     }
@@ -547,7 +649,8 @@ mod tests {
             Some(Found {
                 title: "BRUH sound effect!".into(),
                 audio: "https://www.myinstants.com/media/sounds/bruh-sound-effect_WstdzdM.mp3"
-                    .into()
+                    .into(),
+                image: None,
             })
         );
         assert_eq!(
@@ -646,6 +749,11 @@ mod tests {
             let d = download(link, &dir, |_| false).unwrap_or_else(|e| panic!("{link} : {e}"));
             println!("{} -> {} ({:.1} s)", link, d.path.display(), d.duration);
             assert!(d.duration > 0.0 && !d.title.is_empty());
+            // Voicemod gives each sound a picture, MyInstants none.
+            assert_eq!(d.image.is_some(), link.contains("voicemod"));
+            if let Some(bytes) = d.image {
+                crate::images::thumbnail(&bytes).unwrap();
+            }
         }
         assert!(
             download(

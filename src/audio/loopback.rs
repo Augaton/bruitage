@@ -1,0 +1,395 @@
+// Another application's sound, taken as Windows plays it ("process loopback", Windows 10 2004
+// and later): only that application and its child processes, whatever output it uses.
+use std::collections::HashMap;
+use std::mem::ManuallyDrop;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use windows::Win32::Foundation::{CloseHandle, HANDLE, S_OK};
+use windows::Win32::Media::Audio::{
+    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK, AUDIOCLIENT_ACTIVATION_PARAMS,
+    AUDIOCLIENT_ACTIVATION_PARAMS_0, AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
+    AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS, ActivateAudioInterfaceAsync, AudioSessionStateExpired,
+    DEVICE_STATE_ACTIVE, IActivateAudioInterfaceAsyncOperation,
+    IActivateAudioInterfaceCompletionHandler, IActivateAudioInterfaceCompletionHandler_Impl,
+    IAudioCaptureClient, IAudioClient, IAudioSessionControl2, IAudioSessionManager2,
+    IMMDeviceEnumerator, MMDeviceEnumerator, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
+    VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, WAVEFORMATEX, eRender,
+};
+use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+use windows::Win32::System::Com::{
+    BLOB, CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+};
+use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
+use windows::Win32::System::Variant::VT_BLOB;
+use windows::core::{HRESULT, IUnknown, Interface, PCWSTR, Ref, implement};
+
+use super::decode::RATE;
+
+/// An application that has sound, running now.
+#[derive(Clone, PartialEq, Debug)]
+pub struct AppSource {
+    pub exe: String, // "chrome.exe"
+    pub pid: u32,    // the root of its process tree
+}
+
+impl AppSource {
+    pub fn label(&self) -> String {
+        label(&self.exe)
+    }
+}
+
+/// "chrome.exe" -> "Chrome".
+pub fn label(exe: &str) -> String {
+    let stem = match exe.len().checked_sub(4).and_then(|i| exe.get(i..)) {
+        Some(ext) if ext.eq_ignore_ascii_case(".exe") => &exe[..exe.len() - 4],
+        _ => exe,
+    };
+    let mut chars = stem.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
+
+type Processes = HashMap<u32, (u32, String)>; // pid -> (parent pid, exe)
+
+/// Browsers play from a child process: climbs to the oldest ancestor with the same exe, whose
+/// tree holds every one of them.
+fn tree_root(processes: &Processes, mut pid: u32) -> u32 {
+    // Bounded: Windows reuses process ids, so parents can form a loop.
+    for _ in 0..64 {
+        let Some((parent, exe)) = processes.get(&pid) else {
+            break;
+        };
+        match processes.get(parent) {
+            Some((_, p)) if p.eq_ignore_ascii_case(exe) => pid = *parent,
+            _ => break,
+        }
+    }
+    pid
+}
+
+/// The process and those that started it: capturing one of their trees would take this app's
+/// own sounds with it.
+fn lineage(processes: &Processes, mut pid: u32) -> Vec<u32> {
+    let mut line = vec![pid];
+    while let Some((parent, _)) = processes.get(&pid) {
+        if *parent == 0 || line.contains(parent) {
+            break;
+        }
+        pid = *parent;
+        line.push(pid);
+    }
+    line
+}
+
+fn processes() -> Processes {
+    let mut map = Processes::new();
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return map;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut found = Process32FirstW(snapshot, &mut entry);
+        while found.is_ok() {
+            let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(0);
+            let exe = String::from_utf16_lossy(&entry.szExeFile[..len]);
+            map.insert(entry.th32ProcessID, (entry.th32ParentProcessID, exe));
+            found = Process32NextW(snapshot, &mut entry);
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    map
+}
+
+/// The processes holding an audio session on any output.
+fn session_pids() -> windows::core::Result<Vec<u32>> {
+    let mut pids = Vec::new();
+    unsafe {
+        // Already initialized (the window's thread) is fine.
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let enumerator: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        let devices = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+        for d in 0..devices.GetCount()? {
+            let manager: IAudioSessionManager2 = devices.Item(d)?.Activate(CLSCTX_ALL, None)?;
+            let sessions = manager.GetSessionEnumerator()?;
+            for s in 0..sessions.GetCount()? {
+                let Ok(session) = sessions
+                    .GetSession(s)
+                    .and_then(|x| x.cast::<IAudioSessionControl2>())
+                else {
+                    continue;
+                };
+                if session.IsSystemSoundsSession() == S_OK
+                    || session
+                        .GetState()
+                        .is_ok_and(|x| x == AudioSessionStateExpired)
+                {
+                    continue;
+                }
+                if let Ok(pid) = session.GetProcessId() {
+                    pids.push(pid);
+                }
+            }
+        }
+    }
+    Ok(pids)
+}
+
+/// Whether the process is still there: a paused application may drop its audio session.
+pub fn is_running(app: &AppSource) -> bool {
+    processes()
+        .get(&app.pid)
+        .is_some_and(|(_, exe)| exe.eq_ignore_ascii_case(&app.exe))
+}
+
+/// The applications with sound, by name; this one and whatever launched it left out (they
+/// would loop its own sounds).
+pub fn list() -> Vec<AppSource> {
+    let pids = session_pids().unwrap_or_default();
+    let processes = processes();
+    let own = lineage(&processes, std::process::id());
+    let mut apps: Vec<AppSource> = pids
+        .into_iter()
+        .filter(|&pid| pid != 0)
+        .filter_map(|pid| {
+            let pid = tree_root(&processes, pid);
+            let exe = processes.get(&pid)?.1.clone();
+            (!own.contains(&pid)).then_some(AppSource { exe, pid })
+        })
+        .collect();
+    apps.sort_by_key(|a| (a.exe.to_lowercase(), a.pid));
+    apps.dedup_by(|a, b| a.exe.eq_ignore_ascii_case(&b.exe));
+    apps
+}
+
+// ---------- Capture ----------
+
+/// Runs until dropped.
+pub struct Capture {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+/// Hands `push` what the process tree of `pid` plays, as 48 kHz stereo. Returns once the capture
+/// runs or has failed to start; `failed` is raised if it breaks later.
+pub fn start(
+    pid: u32,
+    mut push: impl FnMut(&[f32]) + Send + 'static,
+    failed: Arc<AtomicBool>,
+) -> Result<Capture, String> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let quit = stop.clone();
+    let (ready, started) = mpsc::channel();
+    let thread = thread::Builder::new()
+        .name("capture appli".into())
+        .spawn(move || {
+            let mut ready = Some(ready); // taken once the capture runs
+            if let Err(e) = unsafe { run(pid, &mut push, &quit, &mut ready) } {
+                // A failure to start is told to `start` alone: raising `failed` too would
+                // have the audio thread try again, and fail again, every two seconds.
+                match ready {
+                    Some(r) => drop(r.send(Err(e.message()))),
+                    None => failed.store(true, Ordering::Relaxed),
+                }
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    match started.recv_timeout(Duration::from_secs(5)) {
+        Ok(Ok(())) => Ok(Capture {
+            stop,
+            thread: Some(thread),
+        }),
+        Ok(Err(e)) => Err(e),
+        Err(_) => {
+            stop.store(true, Ordering::Relaxed);
+            Err("Windows ne répond pas".into())
+        }
+    }
+}
+
+#[implement(IActivateAudioInterfaceCompletionHandler)]
+struct Activated(HANDLE);
+
+impl IActivateAudioInterfaceCompletionHandler_Impl for Activated_Impl {
+    fn ActivateCompleted(
+        &self,
+        _: Ref<IActivateAudioInterfaceAsyncOperation>,
+    ) -> windows::core::Result<()> {
+        unsafe { SetEvent(self.0) }
+    }
+}
+
+struct Event(HANDLE);
+
+impl Event {
+    fn new() -> windows::core::Result<Event> {
+        unsafe { CreateEventW(None, false, false, PCWSTR::null()).map(Event) }
+    }
+}
+
+impl Drop for Event {
+    fn drop(&mut self) {
+        let _ = unsafe { CloseHandle(self.0) };
+    }
+}
+
+unsafe fn activate(pid: u32) -> windows::core::Result<IAudioClient> {
+    unsafe {
+        let mut params = AUDIOCLIENT_ACTIVATION_PARAMS {
+            ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
+            Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
+                ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
+                    TargetProcessId: pid,
+                    ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
+                },
+            },
+        };
+        // Never dropped: dropping a PROPVARIANT frees its blob, which here is on the stack.
+        let mut variant = ManuallyDrop::new(PROPVARIANT::default());
+        {
+            let inner = &mut *variant.Anonymous.Anonymous;
+            inner.vt = VT_BLOB;
+            inner.Anonymous.blob = BLOB {
+                cbSize: size_of::<AUDIOCLIENT_ACTIVATION_PARAMS>() as u32,
+                pBlobData: (&raw mut params).cast(),
+            };
+        }
+        // Left open if Windows never answers: the handler may still signal it.
+        let done = Event::new()?;
+        let handler: IActivateAudioInterfaceCompletionHandler = Activated(done.0).into();
+        let operation = ActivateAudioInterfaceAsync(
+            VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
+            &IAudioClient::IID,
+            Some(&raw const *variant),
+            &handler,
+        )?;
+        if WaitForSingleObject(done.0, 3000).0 != 0 {
+            std::mem::forget(done);
+            return Err(windows::core::Error::from_hresult(HRESULT(
+                0x8000_4004_u32 as i32,
+            )));
+        }
+        let mut result = HRESULT(0);
+        let mut client: Option<IUnknown> = None;
+        operation.GetActivateResult(&mut result, &mut client)?;
+        result.ok()?;
+        client
+            .ok_or_else(windows::core::Error::empty)?
+            .cast::<IAudioClient>()
+    }
+}
+
+unsafe fn run(
+    pid: u32,
+    push: &mut impl FnMut(&[f32]),
+    quit: &AtomicBool,
+    ready: &mut Option<Sender<Result<(), String>>>,
+) -> windows::core::Result<()> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let client = activate(pid)?;
+        let format = WAVEFORMATEX {
+            wFormatTag: 3, // IEEE float
+            nChannels: 2,
+            nSamplesPerSec: RATE,
+            nAvgBytesPerSec: RATE * 8,
+            nBlockAlign: 8,
+            wBitsPerSample: 32,
+            cbSize: 0,
+        };
+        client.Initialize(
+            AUDCLNT_SHAREMODE_SHARED,
+            AUDCLNT_STREAMFLAGS_LOOPBACK
+                | AUDCLNT_STREAMFLAGS_EVENTCALLBACK
+                | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+            200_000, // 20 ms, in 100 ns units
+            0,
+            &format,
+            None,
+        )?;
+        let event = Event::new()?;
+        client.SetEventHandle(event.0)?;
+        let capture: IAudioCaptureClient = client.GetService()?;
+        client.Start()?;
+        if let Some(r) = ready.take() {
+            let _ = r.send(Ok(()));
+        }
+        let silence = [0f32; 960]; // pushed as many times as it takes
+        while !quit.load(Ordering::Relaxed) {
+            // A silent application sends nothing: the timeout only serves to see `quit`.
+            WaitForSingleObject(event.0, 100);
+            while capture.GetNextPacketSize()? > 0 {
+                let (mut data, mut frames, mut flags) = (std::ptr::null_mut(), 0u32, 0u32);
+                capture.GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
+                let samples = frames as usize * 2;
+                if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
+                    let mut left = samples;
+                    while left > 0 {
+                        let n = left.min(silence.len());
+                        push(&silence[..n]);
+                        left -= n;
+                    }
+                } else {
+                    push(std::slice::from_raw_parts(data.cast::<f32>(), samples));
+                }
+                capture.ReleaseBuffer(frames)?;
+            }
+        }
+        let _ = client.Stop();
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_browser_is_captured_from_its_root_process() {
+        let p: Processes = [
+            (1, (0, "explorer.exe")),
+            (2, (1, "chrome.exe")),
+            (3, (2, "Chrome.exe")),
+            (4, (3, "chrome.exe")),
+            (7, (8, "loop.exe")),
+            (8, (7, "loop.exe")),
+        ]
+        .into_iter()
+        .map(|(pid, (parent, exe))| (pid, (parent, exe.to_string())))
+        .collect();
+        assert_eq!(tree_root(&p, 4), 2);
+        assert_eq!(tree_root(&p, 2), 2);
+        assert_eq!(tree_root(&p, 99), 99);
+        assert!([7, 8].contains(&tree_root(&p, 7)), "a loop ends");
+        assert_eq!(lineage(&p, 4), [4, 3, 2, 1]);
+        assert_eq!(lineage(&p, 7), [7, 8]);
+    }
+
+    #[test]
+    fn labels_drop_the_extension() {
+        assert_eq!(label("chrome.exe"), "Chrome");
+        assert_eq!(label("VLC.EXE"), "VLC");
+        assert_eq!(label("é"), "é".to_uppercase());
+    }
+}

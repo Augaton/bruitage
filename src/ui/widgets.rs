@@ -3,7 +3,7 @@ use std::ops::RangeInclusive;
 
 use eframe::egui::{
     self, Align2, Button, Color32, ComboBox, CornerRadius, FontId, Id, Rect, Response, RichText,
-    Role, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2,
+    Role, Sense, Stroke, StrokeKind, TextureHandle, Ui, Vec2, WidgetInfo, pos2,
     text::{LayoutJob, TextFormat, TextWrapping},
     vec2,
 };
@@ -205,8 +205,35 @@ pub fn key_chip(ui: &Ui, right: f32, center_y: f32, text: &str, failed: bool) ->
     rect
 }
 
+/// A sound's picture, or its initial on a colour of its own, so it is still told apart.
+pub fn cover(ui: &Ui, rect: Rect, title: &str, picture: Option<&TextureHandle>) {
+    if let Some(texture) = picture {
+        egui::Image::new(texture)
+            .corner_radius(RADIUS)
+            .paint_at(ui, rect);
+        return;
+    }
+    let hash = title
+        .bytes()
+        .fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
+    let (fill, ink) = COVERS[hash as usize % COVERS.len()];
+    ui.painter().rect_filled(rect, RADIUS, fill);
+    let initial: String = title
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .map_or_else(|| "♪".into(), |c| c.to_uppercase().collect());
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        initial,
+        FontId::new(rect.height() * 0.42, strong()),
+        ink,
+    );
+}
+
 pub struct Pad<'a> {
     pub title: &'a str,
+    pub picture: Option<&'a TextureHandle>,
     pub duration: Option<f64>,
     pub hotkey: Option<String>, // display form
     pub hotkey_failed: bool,
@@ -223,7 +250,9 @@ pub enum PadAction {
     Edit,
 }
 
-pub const PAD_HEIGHT: f32 = 80.0;
+pub const PAD_HEIGHT: f32 = 84.0;
+pub const PAD_MIN_WIDTH: f32 = 224.0;
+const COVER: f32 = 64.0;
 
 /// One sound of the grid: click plays, right click or ••• edits. A `draggable` one can also be
 /// dragged (the grid moves it).
@@ -274,8 +303,16 @@ pub fn pad(ui: &mut Ui, rect: Rect, id: Id, p: &Pad, draggable: bool) -> (PadAct
         );
     }
 
+    let picture_rect = Rect::from_min_size(
+        pos2(body.left() + 10.0, body.center().y - COVER / 2.0),
+        Vec2::splat(COVER),
+    );
+    cover(ui, picture_rect, p.title, p.picture);
+    let painter = ui.painter();
+
     // Title: two lines at most.
-    let inner = body.shrink2(vec2(12.0, 10.0));
+    let mut inner = body.shrink2(vec2(10.0, 11.0));
+    inner.min.x = picture_rect.right() + 10.0;
     let mut job = LayoutJob::single_section(
         p.title.to_string(),
         TextFormat {
@@ -381,21 +418,29 @@ pub fn pad(ui: &mut Ui, rect: Rect, id: Id, p: &Pad, draggable: bool) -> (PadAct
     (action, resp)
 }
 
-/// Peak meter, -60..0 dBFS; red near full scale.
+/// Peak meter, -60..0 dBFS, in segments; red near full scale.
 pub fn meter(ui: &mut Ui, level: f32, label: &str) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 12.0), Sense::hover());
     let db = 20.0 * level.max(1e-6).log10();
     let fill = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
     resp.widget_info(|| WidgetInfo::slider(false, f64::from(fill * 100.0), label));
     let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(3), SURFACE_3);
-    if fill > 0.0 {
-        let bar = Rect::from_min_size(rect.min, vec2(rect.width() * fill, rect.height()));
-        p.rect_filled(
-            bar,
-            CornerRadius::same(3),
-            if db > -1.0 { DANGER } else { ACCENT },
+    let count = ((rect.width() / 9.0) as usize).clamp(8, 60);
+    let step = rect.width() / count as f32;
+    for i in 0..count {
+        let at = i as f32 / count as f32;
+        let color = if at >= fill {
+            SURFACE_3
+        } else if at > 0.95 {
+            DANGER
+        } else {
+            ACCENT
+        };
+        let segment = Rect::from_min_size(
+            pos2(rect.left() + i as f32 * step, rect.top()),
+            vec2(step - 3.0, rect.height()),
         );
+        p.rect_filled(segment, CornerRadius::same(2), color);
     }
     resp
 }

@@ -68,6 +68,7 @@ pub struct Mixer {
     pub running: [bool; BUSES],
     pub master: [f32; BUSES],
     pub mic_volume: f32,
+    pub app_volume: f32,
 }
 
 impl Default for Mixer {
@@ -82,6 +83,7 @@ impl Default for Mixer {
             running: [false; BUSES],
             master: [0.8, 1.0],
             mic_volume: 1.0,
+            app_volume: 1.0,
         }
     }
 }
@@ -163,6 +165,14 @@ impl Mixer {
             cursors,
         });
         Ok(Some(id))
+    }
+
+    /// Takes a voice that just started off what the others hear.
+    pub fn make_local(&mut self, id: u64) {
+        if let Some(v) = self.find(id) {
+            v.cursors[CABLE].live = false;
+        }
+        self.sweep();
     }
 
     /// The sounds of the voices that ended, for the caller to drop once the mixer is unlocked:
@@ -332,6 +342,21 @@ mod tests {
             running: [true, false],
             ..Mixer::default()
         }
+    }
+
+    #[test]
+    fn an_audition_never_reaches_the_others() {
+        let mut m = Mixer {
+            running: [true, true],
+            ..Default::default()
+        };
+        let id = m.start("s", "t", pcm(4800, 0.5), 1.0, 1.0, 0).unwrap();
+        m.make_local(id.unwrap());
+        let (mut mine, mut theirs) = ([0f32; 960], [0f32; 960]);
+        m.render(MONITOR, &mut mine, RATE);
+        m.render(CABLE, &mut theirs, RATE);
+        assert!(mine.iter().any(|&s| s != 0.0));
+        assert!(theirs.iter().all(|&s| s == 0.0));
     }
 
     #[test]

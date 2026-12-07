@@ -1,4 +1,5 @@
-// The audio engine: decoding cache, the two outputs, the microphone, and the filter feed.
+// The audio engine: decoding cache, the two outputs, the microphone, another application's sound,
+// and the filter feed.
 // cpal streams cannot leave the thread that made them, so one "audio" thread owns them all;
 // the rest of the app talks to it through a channel and to the voices through the mixer.
 use std::collections::{HashMap, VecDeque};
@@ -14,6 +15,7 @@ use cpal::{BufferSize, SampleFormat, StreamConfig};
 use nnnoiseless::DenoiseState;
 
 use super::decode::{self, Pcm, RATE};
+use super::loopback;
 use super::mixer::{BUSES, CABLE, MONITOR, Mixer, VoiceInfo};
 use super::ring::{self, Ring};
 use crate::model::{Cable, Device, FilterLive, is_cable_capture, resolve_device};
@@ -38,6 +40,7 @@ pub struct AudioConfig {
     pub mic: Device,
     pub mic_enabled: bool,
     pub noise_suppression: bool,
+    pub app: Option<String>, // the application sent to the others, by its exe
 }
 
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -46,6 +49,7 @@ pub struct Status {
     pub inputs: Vec<String>, // virtual cables' capture side left out: it would loop the sounds back
     pub running: [bool; BUSES],
     pub mic: bool,
+    pub app: bool, // an application's sound is being captured
 }
 
 pub struct PlayRequest {
@@ -54,6 +58,7 @@ pub struct PlayRequest {
     pub title: String,
     pub volume: f32,
     pub rate: f32,
+    pub local: bool, // for your ears only: an audition
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -119,8 +124,9 @@ struct Shared {
     levels: Arc<[AtomicU32; BUSES]>, // peak since last read, as f32 bits
     filter_live: Arc<AtomicU32>,     // 0 not loaded, 1 idle, else the microphone's rate
     status: Arc<Mutex<Status>>,
-    failed: [Arc<AtomicBool>; 3], // monitor, cable, microphone stream errors
+    failed: [Arc<AtomicBool>; 4], // monitor, cable, microphone, application stream errors
     mic: Arc<MicPipe>,
+    app: Arc<MicPipe>, // the captured application, mixed down like your voice
     events: Events,
 }
 
@@ -151,6 +157,7 @@ impl Engine {
             status: Arc::default(),
             failed: Default::default(),
             mic: Arc::default(),
+            app: Arc::new(MicPipe::new(APP_TARGET)),
             events,
         };
         let (commands, rx) = mpsc::channel();
@@ -250,6 +257,11 @@ impl Engine {
                     req.rate,
                     generation,
                 );
+                if req.local
+                    && let Ok(Some(id)) = id
+                {
+                    m.make_local(id);
+                }
                 (id, m.take_retired())
             };
             drop(retired); // unlocked: see Mixer::take_retired
@@ -337,6 +349,10 @@ impl Engine {
         self.mixer().mic_volume = volume;
     }
 
+    pub fn set_app_volume(&self, volume: f32) {
+        self.mixer().app_volume = volume;
+    }
+
     /// Peak level (0..1) that left the output since the last call.
     pub fn take_level(&self, bus: usize) -> f32 {
         f32::from_bits(self.shared.levels[bus].swap(0, Ordering::Relaxed))
@@ -414,6 +430,32 @@ struct Outputs {
     cable_out: Option<CableOut>,
     mic: Option<(String, bool)>, // device, noise suppression
     mic_stream: Option<cpal::Stream>,
+    app: Option<(String, u32)>, // exe, process id (0: not running), captured or not
+    app_capture: Option<loopback::Capture>,
+}
+
+/// The running process of the application asked for, 0 if there is none. The one already held
+/// is kept as long as it runs.
+fn app_process(
+    config: Option<&AudioConfig>,
+    held: Option<&(String, u32)>,
+) -> Option<(String, u32)> {
+    let exe = config?.app.as_ref()?;
+    if let Some((e, pid)) = held
+        && e == exe
+        && *pid != 0
+        && loopback::is_running(&loopback::AppSource {
+            exe: exe.clone(),
+            pid: *pid,
+        })
+    {
+        return Some((exe.clone(), *pid));
+    }
+    let pid = loopback::list()
+        .iter()
+        .find(|a| a.exe.eq_ignore_ascii_case(exe))
+        .map_or(0, |a| a.pid);
+    Some((exe.clone(), pid))
 }
 
 fn run(rx: Receiver<Command>, sh: Shared) {
@@ -449,7 +491,14 @@ fn run(rx: Receiver<Command>, sh: Shared) {
                 if failed[2] {
                     out.mic = None;
                 }
-                if lists == known && !failed.contains(&true) {
+                if failed[3] {
+                    out.app = None;
+                }
+                // The application closed, or was started again.
+                let app_moved = config.as_ref().is_some_and(|c| c.app.is_some())
+                    && out.cable_out.is_some()
+                    && app_process(config.as_ref(), out.app.as_ref()) != out.app;
+                if lists == known && !failed.contains(&true) && !app_moved {
                     continue;
                 }
             }
@@ -463,6 +512,7 @@ fn run(rx: Receiver<Command>, sh: Shared) {
             inputs: known.inputs.clone(),
             running: [false; BUSES],
             mic: out.mic_stream.is_some(),
+            app: out.app_capture.is_some(),
         };
         *lock(&sh.status) = status;
         (sh.events)(Event::Changed);
@@ -541,6 +591,29 @@ fn apply(host: &cpal::Host, c: &AudioConfig, l: &Lists, out: &mut Outputs, sh: &
             }
         }
         out.mic = mic;
+    }
+
+    // Only while it has somewhere to go.
+    let app = app_process(Some(c), out.app.as_ref()).filter(|_| out.cable_out.is_some());
+    if out.app != app {
+        out.app_capture = None;
+        sh.app.reset(false);
+        if let Some((exe, pid)) = app.as_ref().filter(|(_, pid)| *pid != 0) {
+            // Already 48 kHz stereo: only the mixing down of MicInput is used.
+            let mut input = MicInput::new(RATE, 2, false, sh.app.clone());
+            let push = move |data: &[f32]| input.push(data);
+            match loopback::start(*pid, push, sh.failed[3].clone()) {
+                Ok(capture) => {
+                    out.app_capture = Some(capture);
+                    sh.app.reset(true);
+                }
+                Err(e) => sh.error(format!(
+                    "Impossible de capter le son de {} : {e}",
+                    loopback::label(exe)
+                )),
+            }
+        }
+        out.app = app;
     }
 }
 
@@ -663,20 +736,51 @@ fn open_mic(
 
 // ---------- Output processing ----------
 
-/// One output's chain: the voices, the volume of the sounds, your voice (cable only, after
-/// that volume so it never changes your voice), then a limiter so stacked sounds squash
+/// One output's chain: the voices, the volume of the sounds, then your voice and the captured
+/// application (cable only, after that volume so it never changes them), then a limiter so stacked sounds squash
 /// instead of clipping.
 struct BusDsp {
     bus: usize,
     rate: u32,
     mixer: Arc<Mutex<Mixer>>,
     levels: Arc<[AtomicU32; BUSES]>,
-    mic: Option<Arc<MicPipe>>,
+    mic: Option<Feed>,
+    app: Option<Feed>,
     master: f32,
-    mic_gain: f32,
     env: f32,
     mix: Vec<f32>,
-    mic_buf: Vec<f32>,
+}
+
+/// A pipe mixed into an output, with its own smoothed volume.
+struct Feed {
+    pipe: Arc<MicPipe>,
+    gain: f32,
+    buf: Vec<f32>,
+}
+
+impl Feed {
+    fn new(pipe: Arc<MicPipe>) -> Feed {
+        Feed {
+            pipe,
+            gain: 0.0,
+            buf: Vec::new(),
+        }
+    }
+
+    /// Adds the pipe to the stereo `mix`, if something feeds it.
+    fn add(&mut self, mix: &mut [f32], volume: f32, rate: u32) {
+        if !self.pipe.active.load(Ordering::Relaxed) {
+            return;
+        }
+        self.buf.resize(mix.len() / 2, 0.0);
+        self.pipe.pull(&mut self.buf, rate);
+        let smooth = 1.0 - (-1.0 / (0.02 * rate as f32)).exp();
+        for (f, &s) in mix.as_chunks_mut::<2>().0.iter_mut().zip(&self.buf) {
+            self.gain += (volume - self.gain) * smooth;
+            f[0] += s * self.gain;
+            f[1] += s * self.gain;
+        }
+    }
 }
 
 impl BusDsp {
@@ -687,12 +791,11 @@ impl BusDsp {
             rate,
             mixer: sh.mixer.clone(),
             levels: sh.levels.clone(),
-            mic,
+            mic: mic.map(Feed::new),
+            app: (bus == CABLE).then(|| Feed::new(sh.app.clone())),
             master,
-            mic_gain: 0.0,
             env: 0.0,
             mix: Vec::new(),
-            mic_buf: Vec::new(),
         }
     }
 
@@ -701,35 +804,29 @@ impl BusDsp {
         let frames = out.len() / channels;
         self.mix.clear();
         self.mix.resize(frames * 2, 0.0);
-        let (master, mic_volume) = {
+        let (master, mic_volume, app_volume) = {
             let mut m = lock(&self.mixer);
             m.render(self.bus, &mut self.mix, self.rate);
-            (m.master[self.bus], m.mic_volume)
+            (m.master[self.bus], m.mic_volume, m.app_volume)
         };
-        let mic = self
-            .mic
-            .as_ref()
-            .filter(|p| p.active.load(Ordering::Relaxed));
-        if let Some(p) = mic {
-            self.mic_buf.resize(frames, 0.0);
-            p.pull(&mut self.mic_buf, self.rate);
-        }
         let rate = self.rate as f32;
         let smooth = 1.0 - (-1.0 / (0.02 * rate)).exp();
         let release = (-1.0 / (0.15 * rate)).exp();
+        // The volume of the sounds first: it must not change what is added after.
+        for f in self.mix.as_chunks_mut::<2>().0 {
+            self.master += (master - self.master) * smooth;
+            f[0] *= self.master;
+            f[1] *= self.master;
+        }
+        if let Some(feed) = &mut self.mic {
+            feed.add(&mut self.mix, mic_volume, self.rate);
+        }
+        if let Some(feed) = &mut self.app {
+            feed.add(&mut self.mix, app_volume, self.rate);
+        }
         let mut peak_out = 0f32;
         for (i, f) in out.chunks_exact_mut(channels).enumerate() {
-            self.master += (master - self.master) * smooth;
-            let (mut l, mut r) = (
-                self.mix[2 * i] * self.master,
-                self.mix[2 * i + 1] * self.master,
-            );
-            if mic.is_some() {
-                self.mic_gain += (mic_volume - self.mic_gain) * smooth;
-                let v = self.mic_buf[i] * self.mic_gain;
-                l += v;
-                r += v;
-            }
+            let (mut l, mut r) = (self.mix[2 * i], self.mix[2 * i + 1]);
             let peak = l.abs().max(r.abs());
             self.env = if peak > self.env {
                 peak
@@ -760,12 +857,14 @@ impl BusDsp {
 // ---------- Microphone (virtual cable mode) ----------
 
 const MIC_TARGET: f64 = 0.03 * RATE as f64; // buffered frames the reader aims for
+const APP_TARGET: f64 = 0.06 * RATE as f64; // more margin: music shows every gap
 const MIC_MAX: usize = (0.2 * RATE as f64) as usize;
 
-/// Your voice, mono at 48 kHz, from the microphone's callback to the cable's.
-#[derive(Default)]
+/// Your voice or the captured application, mono at 48 kHz, from the capturing thread to the
+/// cable's.
 struct MicPipe {
     active: AtomicBool,
+    target: f64, // buffered frames the reader aims for
     buf: Mutex<MicBuf>,
 }
 
@@ -776,7 +875,21 @@ struct MicBuf {
     primed: bool, // enough buffered to start reading
 }
 
+impl Default for MicPipe {
+    fn default() -> MicPipe {
+        MicPipe::new(MIC_TARGET)
+    }
+}
+
 impl MicPipe {
+    fn new(target: f64) -> MicPipe {
+        MicPipe {
+            active: AtomicBool::new(false),
+            target,
+            buf: Mutex::default(),
+        }
+    }
+
     fn reset(&self, active: bool) {
         *lock(&self.buf) = MicBuf::default();
         self.active.store(active, Ordering::Relaxed);
@@ -786,7 +899,7 @@ impl MicPipe {
         let mut b = lock(&self.buf);
         b.data.extend(samples);
         if b.data.len() > MIC_MAX {
-            let excess = b.data.len() - MIC_TARGET as usize;
+            let excess = b.data.len() - self.target as usize;
             b.data.drain(..excess);
             b.pos = 0.0;
         }
@@ -797,12 +910,12 @@ impl MicPipe {
     fn pull(&self, out: &mut [f32], out_rate: u32) {
         let mut b = lock(&self.buf);
         let fill = b.data.len() as f64 - b.pos;
-        if !b.primed && fill < MIC_TARGET {
+        if !b.primed && fill < self.target {
             out.fill(0.0);
             return;
         }
         b.primed = true;
-        let adjust = (1.0 + (fill - MIC_TARGET) / MIC_TARGET * 0.005).clamp(0.99, 1.01);
+        let adjust = (1.0 + (fill - self.target) / self.target * 0.005).clamp(0.99, 1.01);
         let step = f64::from(RATE) / f64::from(out_rate) * adjust;
         for o in out.iter_mut() {
             let i0 = b.pos as usize;
@@ -1012,6 +1125,23 @@ mod tests {
     }
 
     #[test]
+    fn a_captured_application_is_added_at_its_own_volume() {
+        let pipe = Arc::new(MicPipe::default());
+        let mut feed = Feed::new(pipe.clone());
+        let mut mix = vec![0.1f32; 960];
+        feed.add(&mut mix, 1.0, RATE);
+        assert!(mix.iter().all(|&s| s == 0.1), "nothing captured: untouched");
+        pipe.reset(true);
+        pipe.push(&[0.5; 9600]);
+        for _ in 0..8 {
+            mix.fill(0.1);
+            feed.add(&mut mix, 0.5, RATE);
+            pipe.push(&[0.5; 480]);
+        }
+        assert!((mix[959] - 0.35).abs() < 1e-2, "{}", mix[959]);
+    }
+
+    #[test]
     fn the_limiter_keeps_stacked_sounds_below_full_scale() {
         let sh = Shared {
             mixer: Arc::default(),
@@ -1020,6 +1150,7 @@ mod tests {
             status: Arc::default(),
             failed: Default::default(),
             mic: Arc::default(),
+            app: Arc::default(),
             events: Arc::new(|_| {}),
         };
         {

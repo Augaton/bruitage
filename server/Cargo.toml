@@ -1,0 +1,18 @@
+[package]
+name = "bruitage-server"
+version = "0.1.0"
+edition = "2024"
+description = "Bibliothèque de sons partagée entre amis, pour Bruitage."
+publish = false
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query", "json"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "fs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+getrandom = "0.3"
+
+[profile.release]
+lto = "thin"
+strip = true

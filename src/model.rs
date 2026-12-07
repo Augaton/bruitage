@@ -48,6 +48,7 @@ pub struct Sound {
     pub favorite: bool,
     pub plays: u64,
     pub duration: Option<f64>,
+    pub image: bool, // it has a picture (images.rs)
 }
 
 impl Sound {
@@ -63,6 +64,7 @@ impl Sound {
             favorite: false,
             plays: 0,
             duration: None,
+            image: false,
         }
     }
 }
@@ -183,6 +185,7 @@ pub struct Settings {
     pub mic_volume: f64,
     pub monitor_volume: f64,
     pub cable_volume: f64,
+    pub app_volume: f64, // the captured application, for the others
     pub normalize: bool,
     pub default_mode: Mode,
     pub exclusive: bool,
@@ -190,6 +193,8 @@ pub struct Settings {
     pub hotkeys: GlobalHotkeys,
     pub close_to_tray: bool,
     pub tray_tip_shown: bool, // the notice "still running here" was shown once
+    pub library_url: String,  // the friends' shared library, "" = none
+    pub library_code: String, // the invitation code for it
 }
 
 fn is_unset(c: &Cable) -> bool {
@@ -207,6 +212,7 @@ impl Default for Settings {
             mic_volume: 1.0,
             monitor_volume: 0.8,
             cable_volume: 1.0,
+            app_volume: 1.0,
             normalize: true,
             default_mode: Mode::Overlap,
             exclusive: false,
@@ -214,6 +220,8 @@ impl Default for Settings {
             hotkeys: GlobalHotkeys::default(),
             close_to_tray: true,
             tray_tip_shown: false,
+            library_url: String::new(),
+            library_code: String::new(),
         }
     }
 }
@@ -368,6 +376,7 @@ pub fn normalize_library(raw: &Value) -> Library {
                 favorite: boolean(s.get("favorite")) == Some(true),
                 plays: num(s.get("plays"), 0.0, 9.007_199_254_740_991e15).unwrap_or(0.0) as u64,
                 duration: num(s.get("duration"), 0.0, 86400.0),
+                image: boolean(s.get("image")) == Some(true),
             })
         })
         .collect();
@@ -426,6 +435,7 @@ pub fn normalize_library(raw: &Value) -> Library {
         mic_volume: num(s.get("micVolume"), 0.0, 2.0).unwrap_or(d.mic_volume),
         monitor_volume: num(s.get("monitorVolume"), 0.0, 2.0).unwrap_or(d.monitor_volume),
         cable_volume: num(s.get("cableVolume"), 0.0, 2.0).unwrap_or(d.cable_volume),
+        app_volume: num(s.get("appVolume"), 0.0, 2.0).unwrap_or(d.app_volume),
         normalize: boolean(s.get("normalize")).unwrap_or(d.normalize),
         default_mode: mode.unwrap_or(d.default_mode),
         exclusive: boolean(s.get("exclusive")) == Some(true),
@@ -438,6 +448,8 @@ pub fn normalize_library(raw: &Value) -> Library {
         },
         close_to_tray: boolean(s.get("closeToTray")).unwrap_or(d.close_to_tray),
         tray_tip_shown: boolean(s.get("trayTipShown")) == Some(true),
+        library_url: string(s.get("libraryUrl")).unwrap_or_default(),
+        library_code: string(s.get("libraryCode")).unwrap_or_default(),
     };
     Library {
         version: 1,

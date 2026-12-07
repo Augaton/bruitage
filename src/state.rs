@@ -13,12 +13,14 @@ use crate::audio::engine::{AudioConfig, Engine, Event, PlayRequest};
 use crate::audio::mixer::{CABLE, MONITOR};
 use crate::filter::{self, FilterAction};
 use crate::hotkeys::Hotkeys;
+use crate::images;
 use crate::keys;
 use crate::link;
 use crate::model::{
     Action, Cable, Device, FilterStatus, GlobalAction, Library, Mode, Sound, effective_mode,
     is_newer, is_virtual_cable, pick_random, plan_play, relink,
 };
+use crate::online::{Remote, Server};
 use crate::soundpad;
 use crate::store;
 
@@ -41,6 +43,22 @@ pub struct FilterState {
     pub busy: bool, // waiting for the UAC prompt or the script
 }
 
+/// The friends' shared library, as last read.
+#[derive(Default)]
+pub struct Online {
+    pub items: Vec<Remote>,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub busy: HashSet<String>, // ids being fetched or removed
+}
+
+/// A picture of the shared library, kept here once fetched.
+pub fn remote_image(id: &str) -> std::path::PathBuf {
+    store::data_dir()
+        .join("cache-en-ligne")
+        .join(format!("{id}.png"))
+}
+
 /// What the window draws. Rebuilt only when the revision moved, not at every frame.
 pub struct Snapshot {
     pub lib: Library,
@@ -55,11 +73,15 @@ pub struct Core {
     revision: AtomicU64, // moves with every change the window shows
     writable: bool,      // false when library.json exists but could not be read: never overwrite it
     pub engine: Arc<Engine>,
+    // The application sent to the others, by its exe. Never saved: it only starts by hand.
+    app_source: Mutex<Option<String>>,
     pub filter: Mutex<FilterState>,
+    pub online: Mutex<Online>,
     pub soundpad_count: Mutex<usize>, // sounds in Soundpad's list, shown while the library is empty
     pub update: Mutex<Option<String>>, // a newer version published on GitHub
     next_random: Mutex<HashMap<String, String>>, // category id -> its hotkey's next sound, decoded ahead
     toasts: Mutex<Vec<Toast>>,
+    new_pictures: Mutex<Vec<String>>, // sound ids whose picture the window must read again
     hotkeys: OnceLock<Hotkeys<Action>>,
     saves: Mutex<Option<Sender<()>>>,
     write_lock: Mutex<()>,
@@ -87,11 +109,14 @@ impl Core {
                 revision: AtomicU64::new(0),
                 writable: loaded.writable,
                 engine,
+                app_source: Mutex::default(),
                 filter: Mutex::default(),
+                online: Mutex::default(),
                 soundpad_count: Mutex::new(0),
                 update: Mutex::default(),
                 next_random: Mutex::default(),
                 toasts: Mutex::default(),
+                new_pictures: Mutex::default(),
                 hotkeys: OnceLock::new(),
                 saves: Mutex::new(None),
                 write_lock: Mutex::new(()),
@@ -145,6 +170,9 @@ impl Core {
         self.apply_hotkeys();
         let core = self.clone();
         thread::spawn(move || {
+            // The auditions of the last run.
+            let _ =
+                std::fs::remove_dir_all(store::data_dir().join("cache-en-ligne").join("ecoute"));
             core.check_missing();
             core.preload_hotkey_sounds();
             if core.read(|l| l.sounds.is_empty())
@@ -201,11 +229,29 @@ impl Core {
         match action {
             Action::Play(id) => self.trigger(id),
             Action::Random(category) => self.play_random(category),
-            Action::Global(GlobalAction::StopAll) => self.engine.stop_all(),
+            Action::Global(GlobalAction::StopAll) => self.stop_all(),
             Action::Global(GlobalAction::PauseAll) => self.engine.toggle_pause_all(),
             Action::Global(GlobalAction::VolUp) => self.engine.nudge_volumes(VOLUME_STEP),
             Action::Global(GlobalAction::VolDown) => self.engine.nudge_volumes(-VOLUME_STEP),
         }
+        self.repaint();
+    }
+
+    /// Silences everything sent to the others: the sounds, and the captured application.
+    pub fn stop_all(&self) {
+        self.engine.stop_all();
+        if self.app_source().is_some() {
+            self.set_app_source(None);
+        }
+    }
+
+    pub fn app_source(&self) -> Option<String> {
+        lock(&self.app_source).clone()
+    }
+
+    pub fn set_app_source(&self, exe: Option<String>) {
+        *lock(&self.app_source) = exe;
+        self.configure_audio();
         self.repaint();
     }
 
@@ -304,6 +350,7 @@ impl Core {
                 title: sound.title.clone(),
                 volume: sound.volume as f32,
                 rate: sound.rate as f32,
+                local: false,
             });
         }
     }
@@ -406,12 +453,14 @@ impl Core {
         self.engine.set_bus_volume(MONITOR, s.monitor_volume as f32);
         self.engine.set_bus_volume(CABLE, s.cable_volume as f32);
         self.engine.set_mic_volume(s.mic_volume as f32);
+        self.engine.set_app_volume(s.app_volume as f32);
         self.engine.configure(AudioConfig {
             monitor: s.monitor_device,
             cable: s.cable_device,
             mic: s.mic_device,
             mic_enabled: s.mic_enabled,
             noise_suppression: s.mic_noise_suppression,
+            app: self.app_source(),
         });
     }
 
@@ -598,7 +647,10 @@ impl Core {
                 })
             };
             let result = link::download(&url, &dir, known).map(|d| {
-                core.add_sound(&d.path, &d.title, d.duration, category.as_deref());
+                let id = core.add_sound(&d.path, &d.title, d.duration, category.as_deref());
+                if let Some(bytes) = d.image {
+                    core.set_image(&id, &bytes);
+                }
                 d.title
             });
             match tx.send(result) {
@@ -611,19 +663,228 @@ impl Core {
         rx
     }
 
-    fn add_sound(&self, path: &Path, title: &str, duration: f64, category: Option<&str>) {
-        let path = path.to_string_lossy().into_owned();
+    pub fn take_new_pictures(&self) -> Vec<String> {
+        std::mem::take(&mut lock(&self.new_pictures))
+    }
+
+    /// A picked picture file, read and shrunk off the window's thread.
+    pub fn set_image_file(self: &Arc<Core>, id: String, file: std::path::PathBuf) {
+        let core = self.clone();
+        thread::spawn(move || {
+            let small = std::fs::metadata(&file).is_ok_and(|m| m.len() <= images::MAX_BYTES as u64);
+            match std::fs::read(&file) {
+                Ok(bytes) if small => core.set_image(&id, &bytes),
+                _ => core.toast("Image : fichier illisible ou trop gros", true),
+            }
+        });
+    }
+
+    /// Gives a sound its picture, or says why not.
+    pub fn set_image(&self, id: &str, bytes: &[u8]) {
+        if let Err(e) = images::save(id, bytes) {
+            return self.toast(format!("Image : {e}"), true);
+        }
         self.edit(|lib| {
+            if let Some(s) = lib.sound_mut(id) {
+                s.image = true;
+            }
+        });
+        lock(&self.new_pictures).push(id.to_string());
+        self.save();
+    }
+
+    pub fn remove_image(&self, id: &str) {
+        images::remove(id);
+        self.edit(|lib| {
+            if let Some(s) = lib.sound_mut(id) {
+                s.image = false;
+            }
+        });
+        lock(&self.new_pictures).push(id.to_string());
+        self.save();
+    }
+
+    /// Returns the new sound's id.
+    fn add_sound(&self, path: &Path, title: &str, duration: f64, category: Option<&str>) -> String {
+        let path = path.to_string_lossy().into_owned();
+        let id = self.edit(|lib| {
             let mut s = Sound::new(&path);
             s.title = title.to_string();
             s.duration = Some(duration);
             if let Some(c) = category.and_then(|c| lib.categories.iter_mut().find(|x| x.id == c)) {
                 c.sound_ids.push(s.id.clone());
             }
+            let id = s.id.clone();
             lib.sounds.push(s);
+            id
         });
         self.save_now();
         self.engine.preload(&path);
+        id
+    }
+
+    // ---------- Shared library ----------
+
+    pub fn server(&self) -> Result<Server, String> {
+        let (url, code) = self.read(|l| {
+            (
+                l.settings.library_url.clone(),
+                l.settings.library_code.clone(),
+            )
+        });
+        Server::new(&url, &code)
+    }
+
+    /// Runs `job` against the server on its own thread; its failure is told.
+    fn with_server(
+        self: &Arc<Core>,
+        job: impl FnOnce(&Arc<Core>, Server) -> Result<(), String> + Send + 'static,
+    ) {
+        let core = self.clone();
+        thread::spawn(move || {
+            if let Err(e) = core.server().and_then(|server| job(&core, server)) {
+                core.toast(format!("Bibliothèque en ligne : {e}"), true);
+            }
+            core.repaint();
+        });
+    }
+
+    /// Reads the list, then the pictures not fetched yet.
+    pub fn online_refresh(self: &Arc<Core>) {
+        {
+            let mut o = lock(&self.online);
+            if o.loading {
+                return;
+            }
+            o.loading = true;
+            o.error = None;
+        }
+        let core = self.clone();
+        thread::spawn(move || {
+            let result = core.server().and_then(|s| s.list().map(|items| (s, items)));
+            let mut o = lock(&core.online);
+            o.loading = false;
+            match result {
+                Ok((server, items)) => {
+                    o.items = items.clone();
+                    drop(o);
+                    core.repaint();
+                    for item in items.iter().filter(|x| x.image) {
+                        let file = remote_image(&item.id);
+                        if !file.exists()
+                            && let Ok(bytes) = server.image(&item.id)
+                            && images::write(&file, &bytes).is_ok()
+                        {
+                            core.repaint();
+                        }
+                    }
+                }
+                Err(e) => {
+                    o.items.clear();
+                    o.error = Some(e);
+                    drop(o);
+                    core.repaint();
+                }
+            }
+        });
+    }
+
+    /// Fetches one sound of the list, once at a time, into `dir`.
+    fn online_fetch(
+        self: &Arc<Core>,
+        item: Remote,
+        dir: std::path::PathBuf,
+        then: impl FnOnce(&Arc<Core>, &Remote, std::path::PathBuf, f64) + Send + 'static,
+    ) {
+        if !lock(&self.online).busy.insert(item.id.clone()) {
+            return;
+        }
+        self.with_server(move |core, server| {
+            let result = server.audio(&item.id).and_then(|audio| {
+                let (path, duration) = link::keep(&dir, &item.title, "", &audio)?;
+                then(core, &item, path, duration);
+                Ok(())
+            });
+            lock(&core.online).busy.remove(&item.id);
+            result
+        });
+    }
+
+    pub fn online_add(self: &Arc<Core>, item: Remote) {
+        let dir = store::sounds_dir();
+        if self.read(|l| {
+            l.sounds.iter().any(|s| {
+                s.title.eq_ignore_ascii_case(&item.title) && Path::new(&s.path).starts_with(&dir)
+            })
+        }) {
+            return self.toast(
+                format!("« {} » est déjà dans ta bibliothèque", item.title),
+                false,
+            );
+        }
+        self.online_fetch(item, store::sounds_dir(), |core, item, path, duration| {
+            let id = core.add_sound(&path, &item.title, duration, None);
+            if let Ok(bytes) = std::fs::read(remote_image(&item.id)) {
+                core.set_image(&id, &bytes);
+            }
+            core.toast(format!("« {} » ajouté", item.title), false);
+        });
+    }
+
+    /// Plays a sound of the list in your headphones only.
+    pub fn online_listen(self: &Arc<Core>, item: Remote) {
+        // One folder per sound: the decoding cache goes by path, two sounds must never share one.
+        let dir = store::data_dir()
+            .join("cache-en-ligne")
+            .join("ecoute")
+            .join(&item.id);
+        self.online_fetch(item, dir, |core, item, path, _| {
+            core.engine.play(PlayRequest {
+                sound_id: format!("online:{}", item.id),
+                path: path.to_string_lossy().into_owned(),
+                title: item.title.clone(),
+                volume: 1.0,
+                rate: 1.0,
+                local: true,
+            });
+        });
+    }
+
+    pub fn online_delete(self: &Arc<Core>, id: String) {
+        self.with_server(move |core, server| {
+            server.delete(&id)?;
+            lock(&core.online).items.retain(|x| x.id != id);
+            Ok(())
+        });
+    }
+
+    /// Sends one of your sounds, and its picture, to the friends.
+    pub fn share(self: &Arc<Core>, sound_id: &str) {
+        let Some(sound) = self.read(|l| l.sound(sound_id).cloned()) else {
+            return;
+        };
+        self.toast(format!("Envoi de « {} »…", sound.title), false);
+        self.with_server(move |core, server| {
+            // Only what the app would open as a sound is ever sent.
+            if !store::is_audio_path(Path::new(&sound.path)) {
+                return Err("ce fichier ne peut pas être partagé".into());
+            }
+            let size = std::fs::metadata(&sound.path)
+                .map_err(|e| e.to_string())?
+                .len();
+            if size > link::MAX_SOUND_BYTES as u64 {
+                return Err("fichier trop gros".into());
+            }
+            let audio = std::fs::read(&sound.path).map_err(|e| e.to_string())?;
+            let id = server.upload(&sound.title, &audio)?;
+            if sound.image
+                && let Some(png) = images::path(&sound.id).and_then(|p| std::fs::read(p).ok())
+            {
+                server.set_image(&id, &png)?;
+            }
+            core.toast(format!("« {} » partagé", sound.title), false);
+            Ok(())
+        });
     }
 
     pub fn import_soundpad(self: &Arc<Core>, file: &Path) {
@@ -679,6 +940,7 @@ impl Core {
         }
         for s in &removed {
             self.engine.forget(&s.path);
+            images::remove(&s.id);
         }
         self.save_now();
         if removed.iter().any(|s| s.hotkey.is_some()) {

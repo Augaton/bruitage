@@ -3,7 +3,19 @@
 Chaque version mineure est publiée en plusieurs Releases, une par push sur `main` : 0.3.8 est la
 huitième exécution de la CI pour la 0.3.
 
-## 0.4
+## 0.5 — 7 décembre 2026
+
+- **Nouvelle disposition** : volumes, niveau envoyé et « Tout arrêter » dans une barre en bas.
+- **Images des sons** : celle de Voicemod Tuna est reprise à l'import, ou choisis la tienne. Sans
+  image, un carré de couleur avec l'initiale.
+- **Bibliothèque entre amis** : un serveur à héberger ([server/](server/README.md), egg Pelican
+  fourni), sur invitation. Écouter au casque, ajouter, partager.
+- **Rejouer une appli dans le micro** (YouTube, un lecteur, un jeu…) : choisis-la dans la colonne
+  de droite, avec son propre volume. « Tout arrêter » la coupe aussi. Windows 10 2004 ou plus récent.
+- Durcissement : images et sons reçus décodés avec des limites, place du serveur comptée images
+  comprises.
+
+## 0.4 — 30 octobre 2026
 
 - **Nouveau nom : Bruitage.** Au premier lancement, la bibliothèque passe de
   `%APPDATA%\soundpad-improved` à `%APPDATA%\bruitage`, avec les sons téléchargés, et le lancement

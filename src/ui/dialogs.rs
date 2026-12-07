@@ -12,6 +12,7 @@ use super::widgets::*;
 use super::{App, View};
 use crate::audio::engine::Status;
 use crate::filter::FilterAction;
+use crate::images;
 use crate::keys::format_accelerator;
 use crate::model::{
     Action, Cable, Device, GlobalAction, Library, Mode, Sound, filter_message, is_virtual_cable,
@@ -331,6 +332,9 @@ impl App {
             return;
         };
         let missing = snap.missing.contains(&id);
+        let picture = self.sound_picture(ctx, sound);
+        let shareable = !missing && self.core.server().is_ok();
+        let (mut choose, mut forget, mut share) = (false, false, false);
         let Some(ed) = self.editor.as_mut() else {
             return;
         };
@@ -347,6 +351,18 @@ impl App {
                         .char_limit(200)
                         .desired_width(f32::INFINITY),
                 );
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(vec2(56.0, 56.0), egui::Sense::hover());
+                    cover(ui, rect, &ed.title, picture.as_ref());
+                    choose = ui.button("Choisir une image…").clicked();
+                    forget = sound.image && ui.button("Retirer l’image").clicked();
+                    share = shareable
+                        && ui
+                            .button("Partager")
+                            .on_hover_text("L’envoie dans la bibliothèque de tes amis")
+                            .clicked();
+                });
                 ui.add_space(10.0);
                 ui.columns(2, |cols| {
                     field_label(
@@ -456,6 +472,20 @@ impl App {
                     });
                 });
             });
+        if choose
+            && let Some(file) = rfd::FileDialog::new()
+                .set_title("Image du son")
+                .add_filter("Image", &images::EXTENSIONS)
+                .pick_file()
+        {
+            self.core.set_image_file(id.clone(), file);
+        }
+        if forget {
+            self.core.remove_image(&id);
+        }
+        if share {
+            self.core.share(&id);
+        }
         if capture {
             self.start_capture(Target::Sound);
         }

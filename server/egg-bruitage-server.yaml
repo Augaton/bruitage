@@ -1,0 +1,83 @@
+_comment: 'Egg Pelican pour la bibliothèque partagée de Bruitage'
+meta:
+  version: PLCN_v3
+  update_url: null
+exported_at: '2026-12-07T00:00:00+00:00'
+name: Bruitage Server
+author: noreply@users.noreply.github.com
+uuid: 7c1b1f0e-3f57-4d0e-9a0c-6b2f4a8d51c3
+description: 'Bibliothèque de sons partagée entre amis, sur invitation.'
+tags: {}
+features: {}
+docker_images:
+  Debian: 'ghcr.io/pelican-eggs/yolks:debian'
+file_denylist: {}
+startup_commands:
+  Default: 'chmod +x bruitage-server && ./bruitage-server'
+config:
+  files: {}
+  startup:
+    done:
+      - 'Bruitage prêt sur'
+  logs: {}
+  stop: stop
+scripts:
+  installation:
+    container: 'ghcr.io/pelican-eggs/installers:debian'
+    entrypoint: bash
+    script: |-
+      #!/bin/bash
+      mkdir -p /mnt/server
+      cd /mnt/server
+      if curl -fSL -o bruitage-server.new "${DOWNLOAD_URL}"; then
+        mv bruitage-server.new bruitage-server
+        chmod +x bruitage-server
+      else
+        rm -f bruitage-server.new
+        echo "Téléchargement impossible : envoie le fichier bruitage-server avec le gestionnaire de fichiers."
+      fi
+      exit 0
+variables:
+  - sort: 0
+    name: 'Adresse publique'
+    description: 'L''adresse HTTPS que tes amis utiliseront (https://sons.exemple.fr). La console affiche alors une invitation prête à envoyer.'
+    env_variable: PUBLIC_URL
+    default_value: ''
+    user_viewable: true
+    user_editable: true
+    rules:
+      - nullable
+      - string
+      - 'starts_with:https://'
+  - sort: 1
+    name: 'Taille maximale d''un son (Mo)'
+    description: 'Au-delà, l''envoi est refusé.'
+    env_variable: MAX_UPLOAD_MB
+    default_value: '10'
+    user_viewable: true
+    user_editable: true
+    rules:
+      - required
+      - integer
+      - 'between:1,50'
+  - sort: 2
+    name: 'Espace total pour les sons (Mo)'
+    description: 'Le serveur refuse les envois une fois plein.'
+    env_variable: MAX_STORAGE_MB
+    default_value: '2048'
+    user_viewable: true
+    user_editable: true
+    rules:
+      - required
+      - integer
+      - 'min:10'
+  - sort: 3
+    name: 'Adresse du programme'
+    description: 'Téléchargé à l''installation et à la réinstallation.'
+    env_variable: DOWNLOAD_URL
+    default_value: 'https://github.com/Augaton/bruitage/releases/latest/download/bruitage-server-linux-x86_64'
+    user_viewable: true
+    user_editable: false
+    rules:
+      - required
+      - string

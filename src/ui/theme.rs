@@ -31,7 +31,17 @@ pub const ACCENT_TEXT: Color32 = hex(0x1c1407);
 pub const ACCENT_SOFT: Color32 = hex(0x3a3123); // the accent at 14 % over SURFACE_2
 pub const DANGER: Color32 = hex(0xe2766a);
 
-pub const RADIUS: u8 = 6;
+// Covers of the sounds without a picture: dark fill, light initial.
+pub const COVERS: [(Color32, Color32); 6] = [
+    (hex(0x3a3123), hex(0xf0c27e)),
+    (hex(0x1f3338), hex(0x8fd0de)),
+    (hex(0x2d2a40), hex(0xbdb3f0)),
+    (hex(0x24352a), hex(0x9fd8ae)),
+    (hex(0x3a272b), hex(0xf0a9b4)),
+    (hex(0x283042), hex(0xa6bdf0)),
+];
+
+pub const RADIUS: u8 = 8;
 pub const GAP: f32 = 8.0;
 
 // Segoe Fluent Icons (Windows 11), same code points in Segoe MDL2 Assets (Windows 10).

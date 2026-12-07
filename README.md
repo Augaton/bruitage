@@ -72,6 +72,8 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 
 **Envoyer aux autres**
 
+- **Rejouer une appli en direct** : le son d'un navigateur, d'un lecteur ou d'un jeu passe dans ton
+  micro (Windows 10 2004 ou plus récent). Un navigateur est capté en entier, tous onglets compris.
 - **Les sons dans ton vrai micro** : un filtre Windows les ajoute au micro, et toutes les applis les
   entendent (Discord, jeux, OBS…) sans réglage de leur côté.
 - **Ou le câble virtuel VB-Cable**, avec ta voix mélangée par l'appli et une réduction de bruit
@@ -80,6 +82,9 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 
 **Organiser**
 
+- **Une image par son**, prise sur Voicemod Tuna à l'import ou choisie par toi.
+- **Une bibliothèque entre amis**, sur ton propre serveur et sur invitation : écouter (au casque
+  seulement), ajouter, partager. Voir [server/](server/README.md).
 - **Import de Soundpad en un clic** : sons, catégories et raccourcis. Le fichier de Soundpad est
   seulement lu, jamais modifié.
 - **Sons en ligne** : colle le lien d'un son Voicemod Tuna ou MyInstants, ou d'un fichier audio, et
@@ -97,20 +102,15 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 
 ## La fenêtre
 
-<p align="center">
-  <img src="docs/fenetre.svg" width="100%" alt="Schéma de la fenêtre : recherche et boutons en haut, catégories à gauche, grille des sons au centre, sons en cours et volumes à droite.">
-</p>
-
-1. **Recherche et tri.** Ctrl+F pour chercher, le tri « Mon ordre » permet de glisser les sons.
-2. **Catégories.** Clic droit sur une catégorie : son raccourci, qui joue un de ses sons au hasard.
-3. **Les sons.** Un clic joue ; la barre orange suit la lecture et « ×2 » compte les instances.
-   Clic droit ou `•••` pour modifier. Ctrl ou Maj + clic pour sélectionner.
-4. **En cours.** Chaque instance a son volume, sa vitesse, sa position, sa boucle et sa pause.
-   Le bouton « Garder » enregistre son volume et sa vitesse comme réglages du son.
-5. **Volumes.** Ton casque, les sons dans le micro, ta voix (en mode VB-Cable), et le niveau envoyé
-   aux autres.
-
-*Schéma de l'interface, pas une capture d'écran.*
+- **En haut** : la recherche (Ctrl+F), le tri (« Mon ordre » permet de glisser les sons), l'ajout et
+  les réglages.
+- **À gauche** : tous les sons, les favoris, la bibliothèque en ligne et les catégories. Clic droit
+  sur une catégorie : son raccourci, qui joue un de ses sons au hasard.
+- **Au centre** : les sons, avec leur image. Un clic joue ; la barre orange suit la lecture et « ×2 »
+  compte les instances. Clic droit ou `•••` pour modifier. Ctrl ou Maj + clic pour sélectionner.
+- **À droite** : l'appli à rejouer dans le micro, puis les sons en cours, chacun avec son volume, sa
+  vitesse, sa position, sa boucle et sa pause.
+- **En bas** : les volumes, le niveau envoyé aux autres et « Tout arrêter ».
 
 ## Installation
 
@@ -186,7 +186,8 @@ virtuel gratuit, que Discord écoute comme un micro.
 flac, m4a et aac, aiff.
 
 **Réseau** : Bruitage ne se connecte qu'à GitHub, au démarrage, pour savoir si une version plus
-récente existe, et aux liens que tu lui donnes. Toujours en HTTPS, par le système de Windows (proxy
+récente existe, aux liens que tu lui donnes, et à la bibliothèque en ligne si tu en configures une
+(le code d'invitation est gardé en clair dans `library.json`). Toujours en HTTPS, par le système de Windows (proxy
 et certificats compris). Aucune télémétrie.
 
 ## Questions fréquentes
@@ -285,10 +286,12 @@ Bruitage est écrit en Rust : [egui](https://github.com/emilk/egui) pour l'inter
 | `src/audio/decode.rs` | Fichier vers PCM stéréo 48 kHz, silence de début coupé, gain d'égalisation |
 | `src/audio/mixer.rs` | Les voix, rendues par chaque sortie avec son propre curseur |
 | `src/audio/engine.rs` | Cache de décodage, sorties, ta voix et sa réduction de bruit (RNNoise), limiteur, envoi au filtre micro au rythme de 48 kHz |
+| `src/audio/loopback.rs` | La capture du son d'une autre appli (WASAPI « process loopback ») |
 | `src/audio/ring.rs` | L'écriture dans la mémoire partagée du filtre (`native/shared.h`) |
 | `src/hotkeys.rs` | Raccourcis globaux via l'API Windows `RegisterHotKey`, toutes touches comprises |
 | `src/filter.rs` | État, installation et retrait du filtre, par `native/mic-filter.ps1` (embarqué avec la DLL) |
 | `src/link.rs` | Un son depuis un lien : trouvé dans la page (schema.org, puis Open Graph), téléchargé en HTTPS seulement par WinHTTP, plafonné, gardé seulement s'il se décode |
+| `src/images.rs`, `src/online.rs`, `server/` | Les images des sons, la bibliothèque entre amis et son serveur |
 | `src/autostart.rs` | Le lancement avec Windows (clé `Run` de l'utilisateur) |
 | `src/model.rs`, `src/keys.rs`, `src/soundpad.rs`, `src/store.rs` | La bibliothèque, les noms de touches, l'import Soundpad, les fichiers |
 | `native/apo.cpp` | Le filtre : un APO d'effet de point de terminaison chargé par `audiodg.exe`. Il ajoute au micro le son lu dans la mémoire partagée, avec un rééchantillonnage qui suit la dérive entre l'horloge de l'appli et celle du micro |

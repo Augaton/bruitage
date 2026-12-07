@@ -57,9 +57,32 @@ jobs:
           name: exe
           path: target/release/bruitage.exe
 
+  # The shared library server: a static binary, which the Pelican egg downloads from the Release.
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: rustup target add x86_64-unknown-linux-musl
+
+      - name: Vérifications et programme
+        working-directory: server
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+          cargo build --release --target x86_64-unknown-linux-musl
+          cp target/x86_64-unknown-linux-musl/release/bruitage-server bruitage-server-linux-x86_64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server
+          path: server/bruitage-server-linux-x86_64
+
   # Every green push on main publishes the exe as a GitHub Release, under the build's version.
   release:
-    needs: build
+    needs: [build, server]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: windows-latest
     permissions:
@@ -71,10 +94,14 @@ jobs:
         with:
           name: exe
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: server
+
       - name: Release GitHub
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $v = "${{ needs.build.outputs.version }}"
           Move-Item bruitage.exe "Bruitage-$v.exe"
-          gh release create "v$v" "Bruitage-$v.exe" --target "${{ github.sha }}" --title "Bruitage $v" --generate-notes
+          gh release create "v$v" "Bruitage-$v.exe" bruitage-server-linux-x86_64 --target "${{ github.sha }}" --title "Bruitage $v" --generate-notes
