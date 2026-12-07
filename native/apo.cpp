@@ -29,6 +29,8 @@ static const double kFillSmoothing = 0.02;                      // per buffer (~
 static const double kMaxSkew = 0.005;                           // playback speed correction, at most 0.5%
 
 static const UINT32 kDenoiseFrame = 480;                        // RNNoise: 10 ms at 48 kHz
+static const UINT32 kQueue = 2048;                              // cleaned 48 kHz samples kept (a power of two)
+static const UINT32 kQueueLag = kDenoiseFrame + 4;              // read behind the last full frame, never past it
 
 static INIT_ONCE g_rnnoise = INIT_ONCE_STATIC_INIT;
 
@@ -162,10 +164,8 @@ class Apo final : public IAudioProcessingObject,
     maxFrames_ = in[0]->u32MaxFrameCount < out[0]->u32MaxFrameCount ? in[0]->u32MaxFrameCount : out[0]->u32MaxFrameCount;
     if (!ring_) ring_ = spiOpenRing(&mapping_, true); // null: the microphone just passes through
     primed_ = false;
-    // Only at RNNoise's own rate: elsewhere the voice is left as it is, and the app says so.
     closeDenoise();
-    if (ring_ && rate_ == 48000.f && InitOnceExecuteOnce(&g_rnnoise, warmRnnoise, nullptr, nullptr))
-      denoise_ = rnnoise_create(nullptr);
+    if (ring_ && InitOnceExecuteOnce(&g_rnnoise, warmRnnoise, nullptr, nullptr)) denoise_ = rnnoise_create(nullptr);
     clearDenoise();
     locked_ = true;
     return S_OK;
@@ -203,7 +203,12 @@ class Apo final : public IAudioProcessingObject,
   void clearDenoise() {
     memset(noisy_, 0, sizeof noisy_);
     memset(clean_, 0, sizeof clean_);
+    memset(queue_, 0, sizeof queue_);
     fill_ = 0;
+    queued_ = kQueueLag; // silence to read while the first frame fills
+    readAt_ = 0;
+    prevIn_ = 0;
+    inAt_ = 1;
     gate_ = VoiceGate();
     denoising_ = false;
   }
@@ -212,9 +217,47 @@ class Apo final : public IAudioProcessingObject,
     denoise_ = nullptr;
   }
 
+  // A frame of noisy_ is full: RNNoise cleans it into clean_, then the gate (not in the softest force).
+  void cleanFrame() {
+    float probability = rnnoise_process_frame(denoise_, clean_, noisy_);
+    if (softer_ < 2) gate_.run(clean_, probability, softer_ == 0);
+    fill_ = 0;
+  }
+
+  // One sample of a 48 kHz microphone: the cleaned one from a frame ago comes out as this one goes in.
+  float denoise48(float x) {
+    float out = clampSample(clean_[fill_] / 32768.f);
+    noisy_[fill_] = x * 32768.f; // RNNoise takes 16-bit-scaled samples
+    if (++fill_ == kDenoiseFrame) cleanFrame();
+    return out;
+  }
+
+  // One sample of a microphone at another rate. RNNoise only knows 48 kHz: the sample is
+  // interpolated up to it (zero or several 48 kHz samples per call), each full frame is cleaned
+  // and queued, and the queue is read back at the microphone's rate. Both sides move by the same
+  // ratio, so the queue's fill stays within a few samples: read kQueueLag behind, it never runs dry.
+  float denoiseOther(float x) {
+    for (; inAt_ <= 1.0; inAt_ += rate_ / 48000.0) {
+      noisy_[fill_] = (prevIn_ + (x - prevIn_) * float(inAt_)) * 32768.f;
+      if (++fill_ == kDenoiseFrame) {
+        cleanFrame();
+        for (UINT32 i = 0; i < kDenoiseFrame; i++) queue_[(queued_ + i) & (kQueue - 1)] = clean_[i];
+        queued_ += kDenoiseFrame;
+      }
+    }
+    inAt_ -= 1.0;
+    prevIn_ = x;
+    uint64_t k = uint64_t(readAt_);
+    float a = queue_[k & (kQueue - 1)];
+    float b = k + 1 < queued_ ? queue_[(k + 1) & (kQueue - 1)] : a;
+    float out = clampSample((a + (b - a) * float(readAt_ - double(k))) / 32768.f);
+    readAt_ += 48000.0 / rate_;
+    return out;
+  }
+
   // The voice, before the sounds join it: noise reduced when the app asks (10 ms later than it
-  // came in, 60 with the gate of gate.h), and its level reported, so the app can lower the sounds while you speak. Without a
-  // live app, the microphone is not touched. True when `d` was rewritten.
+  // came in, 60 with the gate of gate.h), and its level reported, so the app can lower the sounds while you speak.
+  // Without a live app, the microphone is not touched. True when `d` was rewritten.
   bool voice(float* d, UINT32 frames) {
     SpiRing* r = ring_;
     if (!spiReady(r)) return false;
@@ -236,13 +279,7 @@ class Apo final : public IAudioProcessingObject,
       mono /= float(channels_);
       if (!isfinite(mono)) mono = 0; // one bad sample would stay in RNNoise's memory
       if (on) {
-        float out = clampSample(clean_[fill_] / 32768.f);
-        noisy_[fill_] = mono * 32768.f; // RNNoise takes 16-bit-scaled samples
-        if (++fill_ == kDenoiseFrame) {
-          float probability = rnnoise_process_frame(denoise_, clean_, noisy_);
-          if (softer < 2) gate_.run(clean_, probability, softer == 0);
-          fill_ = 0;
-        }
+        float out = rate_ == 48000.f ? denoise48(mono) : denoiseOther(mono);
         for (UINT32 c = 0; c < channels_; c++) f[c] = out;
         mono = out;
       }
@@ -327,6 +364,12 @@ class Apo final : public IAudioProcessingObject,
   UINT32 fill_ = 0; // samples of the current RNNoise frame
   float noisy_[kDenoiseFrame] = {0};
   float clean_[kDenoiseFrame] = {0};
+  // Microphone at another rate than 48 kHz, see denoiseOther.
+  float queue_[kQueue] = {0}; // cleaned 48 kHz samples, indexed by their count since the start
+  uint64_t queued_ = 0;       // how many were queued, with the silence it starts with
+  double readAt_ = 0;         // where the next one is read, between two of them
+  double inAt_ = 1;           // the next 48 kHz sample, in microphone samples after prevIn_ (1: the current one)
+  float prevIn_ = 0;          // the microphone sample before the current one
 };
 
 class Factory final : public IClassFactory {

@@ -175,7 +175,7 @@ les applis reçoivent ce micro modifié.
 - Les micros qui ont déjà un effet du fabricant ne sont pas touchés.
 - « Retirer le filtre » rend à chaque micro l'effet qu'il avait avant, celui de Soundpad compris.
 - Sans Bruitage ouvert, le filtre laisse passer le micro tel quel, bruit compris.
-- La réduction de bruit demande un micro réglé sur 48 000 Hz dans Windows. Sa force se règle :
+- La réduction de bruit marche quel que soit le format du micro dans Windows. Sa force se règle :
   douce (bruit atténué, 20 ms de retard), moyenne ou forte (micro fermé hors parole, 60 ms). Elle
   reconnaît la parole, pas la tienne en particulier : une autre voix près du micro passe aussi.
 

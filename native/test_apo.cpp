@@ -310,7 +310,7 @@ int main(int argc, char** argv) {
   r = run(factory, &feeder, 1, 48000, 0.25f, 0.3, 48000, false);
   CHECK(r.passthroughErrors == 0, "micro modifié après l'arrêt : %d échantillons", r.passthroughErrors);
 
-  // 7. Noise reduction asked: a steady noise is strongly lowered; at another rate it is left alone.
+  // 7. Noise reduction asked: a steady noise is strongly lowered.
   auto level = [](const std::vector<float>& x, size_t skip) {
     double sum = 0;
     for (size_t i = skip; i < x.size(); i++) sum += double(x[i]) * x[i];
@@ -331,8 +331,20 @@ int main(int argc, char** argv) {
   Sleep(400); // the feeder is stale: the plain microphone
   r = run(factory, &feeder, 1, 48000, 0.25f, 0.3, 48000, false);
   CHECK(r.passthroughErrors == 0, "réducteur actif sans l'appli : %d échantillons", r.passthroughErrors);
-  r = run(factory, &feeder, 1, 44100, 0.1f, 1.0, 48000, true, true);
-  CHECK(fabs(level(r.out, 22050) - level(r.in, 22050)) < 0.001, "44,1 kHz modifié");
+  // Another microphone rate: resampled up to 48 kHz for RNNoise and back, the noise goes just the same.
+  feeder.flags = SPI_DENOISE;
+  for (float rate : {44100.f, 16000.f, 96000.f}) {
+    r = run(factory, &feeder, 1, rate, 0.1f, 2.5, 48000, true, true);
+    double in = level(r.in, size_t(rate)), out = level(r.out, size_t(rate));
+    printf("réducteur à %.0f Hz : %.4f -> %.6f\n", rate, in, out);
+    CHECK(out < in * 0.2 && isfinite(out), "bruit à %.0f Hz : %.4f -> %.6f", rate, in, out);
+  }
+  // Sounds added to a cleaned voice at such a rate: same level and pitch, no glitch.
+  feeder.level = 0.5f;
+  r = run(factory, &feeder, 1, 44100, 0.f, 1.5, 48000, true);
+  analyse(r.extra, 44100 / 2, 44100, &rms, &freq, &jumps);
+  printf("réducteur 44,1 kHz + son : RMS %.3f  %.0f Hz  sauts %d\n", rms, freq, jumps);
+  CHECK(fabs(rms - 0.3536) < 0.03 && fabs(freq - 1000) < 15 && jumps == 0, "son avec réducteur à 44,1 kHz");
 
   // 8. The voice level is the voice's alone: loud sounds and a silent microphone read zero.
   auto voiceLevel = [&feeder]() {

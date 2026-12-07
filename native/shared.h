@@ -18,7 +18,7 @@ enum : uint32_t {
 };
 
 // Written in the DLL, so that the app can tell an older filter is installed (src/filter.rs).
-#define SPI_FILTER_MARK "bruitage-filtre-3"
+#define SPI_FILTER_MARK "bruitage-filtre-4"
 
 struct SpiRing {
   uint32_t magic, version, rate, channels, capacity, reserved[3];

@@ -16,8 +16,8 @@ use crate::filter::FilterAction;
 use crate::images;
 use crate::keys::format_accelerator;
 use crate::model::{
-    Action, Cable, Device, FilterLive, GlobalAction, Library, Mode, Sound, filter_message,
-    is_virtual_cable, resolve_device,
+    Action, Cable, Device, GlobalAction, Library, Mode, Sound, filter_message, is_virtual_cable,
+    resolve_device,
 };
 use crate::state::{Snapshot, lock};
 
@@ -794,8 +794,6 @@ impl App {
                     if filter && s.mic_noise_suppression {
                         if filter_status.as_ref().is_some_and(|st| st.outdated) {
                             hint(ui, "Mets d’abord le filtre à jour, dans l’onglet Audio.");
-                        } else if matches!(live, FilterLive::Live(rate) if rate != 48000) {
-                            hint(ui, "Ton micro n’est pas en 48 000 Hz : la réduction ne s’applique pas. Change son format dans Windows : Son, ton micro, Propriétés, Avancé.");
                         } else {
                             hint(ui, "Active tant que Bruitage est ouvert.");
                         }
