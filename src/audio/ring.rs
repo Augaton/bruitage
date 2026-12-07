@@ -48,6 +48,16 @@ pub fn ring_name() -> String {
         .unwrap_or_else(|| "Global\\SoundpadImprovedMic".into())
 }
 
+/// native/shared.h: bit 0 asks for the reduction, bits 1 and 2 say how much softer than the
+/// strongest, so that 0 there is the strongest.
+fn flags(on: bool, strength: u8) -> u32 {
+    if on {
+        DENOISE | (u32::from(2 - strength.min(2)) << 1)
+    } else {
+        0
+    }
+}
+
 pub struct Ring {
     mapping: HANDLE,
     view: MEMORY_MAPPED_VIEW_ADDRESS,
@@ -116,10 +126,11 @@ impl Ring {
             .store(unsafe { GetTickCount64() }, Ordering::Relaxed);
     }
 
-    /// Asks the filter to reduce the noise of your voice.
-    pub fn set_denoise(&self, on: bool) {
-        let flags = if on { DENOISE } else { 0 };
-        self.header().flags.store(flags, Ordering::Relaxed);
+    /// Asks the filter to reduce the noise of your voice, at a strength from 0 (soft) to 2.
+    pub fn set_denoise(&self, on: bool, strength: u8) {
+        self.header()
+            .flags
+            .store(flags(on, strength), Ordering::Relaxed);
     }
 
     /// The level of your voice on the microphone, 0 when nothing records it.
@@ -172,6 +183,12 @@ mod tests {
         assert_eq!(std::mem::offset_of!(Header, flags), 60);
         assert_eq!(std::mem::offset_of!(Header, voice), 64);
         assert_eq!(SIZE, 96 + 32768 * 2 * 4);
+    }
+
+    #[test]
+    fn flags_match_shared_h() {
+        assert_eq!(flags(false, 2), 0);
+        assert_eq!((flags(true, 2), flags(true, 1), flags(true, 0)), (1, 3, 5));
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SendError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::thread;
@@ -76,6 +76,7 @@ pub struct Core {
     // The application sent to the others, by its exe. Never saved: it only starts by hand.
     app_source: Mutex<Option<String>>,
     last_app: Mutex<Option<String>>, // what the hotkey resumes
+    listening: AtomicBool,           // you hear what the others receive; never saved
     pub filter: Mutex<FilterState>,
     pub online: Mutex<Online>,
     pub soundpad_count: Mutex<usize>, // sounds in Soundpad's list, shown while the library is empty
@@ -112,6 +113,7 @@ impl Core {
                 engine,
                 app_source: Mutex::default(),
                 last_app: Mutex::default(),
+                listening: AtomicBool::new(false),
                 filter: Mutex::default(),
                 online: Mutex::default(),
                 soundpad_count: Mutex::new(0),
@@ -235,7 +237,11 @@ impl Core {
             Action::Global(GlobalAction::PauseAll) => self.engine.toggle_pause_all(),
             Action::Global(GlobalAction::VolUp) => self.engine.nudge_volumes(VOLUME_STEP),
             Action::Global(GlobalAction::VolDown) => self.engine.nudge_volumes(-VOLUME_STEP),
-            Action::Global(GlobalAction::ToggleApp) => self.toggle_app(),
+            Action::Global(GlobalAction::ToggleApp) => {
+                self.toggle_app();
+                // In game the window is out of sight: say by ear which way it went.
+                self.engine.chime(self.app_source().is_some());
+            }
         }
         self.repaint();
     }
@@ -474,16 +480,32 @@ impl Core {
         self.engine.set_bus_volume(CABLE, s.cable_volume as f32);
         self.engine.set_mic_volume(s.mic_volume as f32);
         self.engine.set_app_volume(s.app_volume as f32);
-        self.engine
-            .set_voice_options(s.mic_noise_suppression, s.ducking);
+        let noise = s.mic_noise_suppression.then_some(s.noise_strength);
+        self.engine.set_voice_options(noise, s.ducking);
+        let filtered = lock(&self.filter)
+            .status
+            .as_ref()
+            .map_or_else(Vec::new, |st| st.installed.clone());
         self.engine.configure(AudioConfig {
             monitor: s.monitor_device,
             cable: s.cable_device,
             mic: s.mic_device,
             mic_enabled: s.mic_enabled,
-            noise_suppression: s.mic_noise_suppression,
+            noise_suppression: noise,
             app: self.app_source(),
+            listen: self.listening(),
+            filtered,
         });
+    }
+
+    pub fn listening(&self) -> bool {
+        self.listening.load(Ordering::Relaxed)
+    }
+
+    pub fn set_listening(&self, on: bool) {
+        self.listening.store(on, Ordering::Relaxed);
+        self.configure_audio();
+        self.repaint();
     }
 
     /// First start: the filter if it is installed, else a virtual cable if there is one.

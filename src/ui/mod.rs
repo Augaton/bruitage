@@ -1335,6 +1335,24 @@ impl App {
                             // -60 dBFS, the meter's floor: below, nothing to draw again.
                             self.meter = 0.0;
                         }
+                        let listening = self.core.listening();
+                        let sending = !matches!(
+                            self.core.read(|l| l.settings.cable_device.clone()),
+                            Cable::Off | Cable::Unset
+                        );
+                        let listen = ui
+                            .add_enabled(
+                                sending,
+                                egui::Button::new("M’écouter")
+                                    .selected(listening)
+                                    .min_size(vec2(0.0, 44.0)),
+                            )
+                            .on_hover_text(
+                                "Entends au casque ce que les autres reçoivent, ta voix comprise",
+                            );
+                        if listen.clicked() {
+                            self.core.set_listening(!listening);
+                        }
                         ui.vertical(|ui| {
                             ui.add_space(16.0);
                             ui.label(

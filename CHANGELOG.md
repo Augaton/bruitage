@@ -3,6 +3,14 @@
 Chaque version mineure est publiée en plusieurs Releases, une par push sur `main` : 0.3.8 est la
 huitième exécution de la CI pour la 0.3.
 
+## 0.7 — 7 décembre 2026
+
+- **« M'écouter »** (barre du bas) : entends au casque ce que les autres reçoivent, ta voix traitée
+  et les sons compris.
+- **Force de la réduction de bruit** : douce, moyenne ou forte (celle de la 0.6, par défaut).
+  Le filtre micro est à mettre à jour une fois.
+- **Un bip dans ton casque** quand le raccourci coupe ou reprend l'appli rejouée.
+
 ## 0.6 — 7 décembre 2026
 
 - **Réduction de bruit avec le filtre micro** : seule ta voix passe (ventilateur, clavier et

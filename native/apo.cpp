@@ -213,7 +213,7 @@ class Apo final : public IAudioProcessingObject,
   }
 
   // The voice, before the sounds join it: noise reduced when the app asks (10 ms later than it
-  // came in, 60 in all: gate.h), and its level reported, so the app can lower the sounds while you speak. Without a
+  // came in, 60 with the gate of gate.h), and its level reported, so the app can lower the sounds while you speak. Without a
   // live app, the microphone is not touched. True when `d` was rewritten.
   bool voice(float* d, UINT32 frames) {
     SpiRing* r = ring_;
@@ -221,9 +221,13 @@ class Apo final : public IAudioProcessingObject,
     // The app's tick first: read after the clock, a newer one would wrap the difference around.
     uint64_t tick = __atomic_load_n(&r->writerTick, __ATOMIC_RELAXED);
     bool live = GetTickCount64() - tick <= kStaleMs;
-    bool on = live && denoise_ && (__atomic_load_n(&r->flags, __ATOMIC_RELAXED) & SPI_DENOISE);
+    uint32_t flags = __atomic_load_n(&r->flags, __ATOMIC_RELAXED);
+    bool on = live && denoise_ && (flags & SPI_DENOISE);
+    uint32_t softer = (flags >> SPI_SOFTER_SHIFT) & 3;
     if (!on && denoising_) clearDenoise();
     denoising_ = on;
+    if (softer != softer_) gate_ = VoiceGate(); // what it held is from before the change
+    softer_ = softer;
     double sum = 0;
     for (UINT32 i = 0; i < frames; i++) {
       float* f = d + size_t(i) * channels_;
@@ -235,7 +239,8 @@ class Apo final : public IAudioProcessingObject,
         float out = clampSample(clean_[fill_] / 32768.f);
         noisy_[fill_] = mono * 32768.f; // RNNoise takes 16-bit-scaled samples
         if (++fill_ == kDenoiseFrame) {
-          gate_.run(clean_, rnnoise_process_frame(denoise_, clean_, noisy_));
+          float probability = rnnoise_process_frame(denoise_, clean_, noisy_);
+          if (softer < 2) gate_.run(clean_, probability, softer == 0);
           fill_ = 0;
         }
         for (UINT32 c = 0; c < channels_; c++) f[c] = out;
@@ -317,6 +322,7 @@ class Apo final : public IAudioProcessingObject,
   double avgFill_ = 0;
   DenoiseState* denoise_ = nullptr;
   VoiceGate gate_;
+  uint32_t softer_ = 0;
   bool denoising_ = false;
   UINT32 fill_ = 0; // samples of the current RNNoise frame
   float noisy_[kDenoiseFrame] = {0};

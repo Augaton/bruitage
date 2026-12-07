@@ -682,13 +682,26 @@ impl App {
                     device_combo(ui, "mic", &mut s.mic_device, &status.inputs, "Micro par défaut de Windows");
                 }
                 ui.checkbox(&mut s.mic_noise_suppression, "Réduction de bruit sur ma voix");
+                if s.mic_noise_suppression {
+                    let (name, effect) = match s.noise_strength {
+                        0 => ("douce", "Le bruit est atténué, le micro reste toujours ouvert. 20 ms de retard."),
+                        1 => ("moyenne", "Le micro se ferme quand tu ne parles pas. 60 ms de retard."),
+                        _ => ("forte", "Se ferme aussi sur le clavier et le souffle. Baisse d’un cran si ta voix est coupée. 60 ms de retard."),
+                    };
+                    field_label(ui, &format!("Force   {name}"));
+                    let mut strength = f32::from(s.noise_strength);
+                    if slider(ui, &mut strength, 0.0..=2.0, 220.0, "Force de la réduction de bruit").changed() {
+                        s.noise_strength = strength.round() as u8;
+                    }
+                    hint(ui, effect);
+                }
                 if filter && s.mic_noise_suppression {
                     if filter_status.as_ref().is_some_and(|st| st.outdated) {
                         hint(ui, "Mets d’abord le filtre à jour, avec le bouton ci-dessus.");
                     } else if matches!(live, FilterLive::Live(rate) if rate != 48000) {
                         hint(ui, "Ton micro n’est pas en 48 000 Hz : la réduction ne s’applique pas. Change son format dans Windows : Son, ton micro, Propriétés, Avancé.");
                     } else {
-                        hint(ui, "Ne laisse passer que ta voix : ventilateur, clavier et souffle sont coupés. Active tant que Bruitage est ouvert, avec 60 ms de retard.");
+                        hint(ui, "Active tant que Bruitage est ouvert.");
                     }
                 }
                 ui.checkbox(&mut s.ducking, "Baisser les sons et l’appli rejouée quand je parle");
@@ -761,6 +774,7 @@ impl App {
                 || s.mic_device != before.mic_device
                 || s.mic_enabled != before.mic_enabled
                 || s.mic_noise_suppression != before.mic_noise_suppression
+                || s.noise_strength != before.noise_strength
                 || s.ducking != before.ducking;
             let hotkeys = s.hotkeys != before.hotkeys;
             let to_filter = s.cable_device == Cable::Filter && before.cable_device != Cable::Filter;

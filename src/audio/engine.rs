@@ -39,8 +39,10 @@ pub struct AudioConfig {
     pub cable: Cable,
     pub mic: Device,
     pub mic_enabled: bool,
-    pub noise_suppression: bool,
-    pub app: Option<String>, // the application sent to the others, by its exe
+    pub noise_suppression: Option<u8>, // its strength, 0 to 2
+    pub app: Option<String>,           // the application sent to the others, by its exe
+    pub listen: bool,                  // hear what the others receive, instead of your sounds
+    pub filtered: Vec<String>,         // the microphones that have the filter
 }
 
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -128,7 +130,8 @@ struct Shared {
     status: Arc<Mutex<Status>>,
     failed: [Arc<AtomicBool>; 4], // monitor, cable, microphone, application stream errors
     mic: Arc<MicPipe>,
-    app: Arc<MicPipe>, // the captured application, mixed down like your voice
+    app: Arc<MicPipe>,    // the captured application, mixed down like your voice
+    listen: Arc<MicPipe>, // what the others receive, recorded back for your headphones
     events: Events,
 }
 
@@ -160,6 +163,7 @@ impl Engine {
             failed: Default::default(),
             mic: Arc::default(),
             app: Arc::new(MicPipe::new(APP_TARGET)),
+            listen: Arc::new(MicPipe::new(APP_TARGET)),
             events,
         };
         let (commands, rx) = mpsc::channel();
@@ -352,9 +356,15 @@ impl Engine {
         self.mixer().mic_volume = volume;
     }
 
-    pub fn set_voice_options(&self, denoise: bool, ducking: bool) {
+    pub fn set_voice_options(&self, denoise: Option<u8>, ducking: bool) {
         let mut m = self.mixer();
-        (m.denoise, m.ducking) = (denoise, ducking);
+        (m.denoise, m.strength) = (denoise.is_some(), denoise.unwrap_or(2));
+        m.ducking = ducking;
+    }
+
+    /// A short sound in your headphones only, to confirm a hotkey.
+    pub fn chime(&self, rising: bool) {
+        self.mixer().ring_chime(rising);
     }
 
     pub fn set_app_volume(&self, volume: f32) {
@@ -383,6 +393,7 @@ struct Lists {
     inputs: Vec<String>,
     default_out: String,
     default_in: String,
+    cables_in: Vec<String>, // the capture sides of virtual cables, kept out of `inputs`
 }
 
 fn device_name(d: &cpal::Device) -> Option<String> {
@@ -397,12 +408,13 @@ fn device_lists(host: &cpal::Host) -> Lists {
             .filter_map(device_name)
             .collect::<Vec<_>>()
     };
+    let (cables_in, inputs) = names(host.input_devices().ok().map(Iterator::collect))
+        .into_iter()
+        .partition(|n| is_cable_capture(n));
     Lists {
         outputs: names(host.output_devices().ok().map(Iterator::collect)),
-        inputs: names(host.input_devices().ok().map(Iterator::collect))
-            .into_iter()
-            .filter(|n| !is_cable_capture(n))
-            .collect(),
+        inputs,
+        cables_in,
         default_out: host
             .default_output_device()
             .as_ref()
@@ -436,7 +448,9 @@ struct Outputs {
     monitor_stream: Option<cpal::Stream>,
     cable: Option<CableTarget>,
     cable_out: Option<CableOut>,
-    mic: Option<(String, bool)>, // device, noise suppression
+    mic: Option<(String, Option<u8>)>, // device, noise suppression
+    listen: Option<String>,            // the device recorded back
+    listen_stream: Option<cpal::Stream>,
     mic_stream: Option<cpal::Stream>,
     app: Option<(String, u32)>, // exe, process id (0: not running), captured or not
     app_capture: Option<loopback::Capture>,
@@ -497,6 +511,7 @@ fn run(rx: Receiver<Command>, sh: Shared) {
                     out.cable = None;
                 }
                 if failed[2] {
+                    out.listen = None;
                     out.mic = None;
                 }
                 if failed[3] {
@@ -590,7 +605,7 @@ fn apply(host: &cpal::Host, c: &AudioConfig, l: &Lists, out: &mut Outputs, sh: &
         out.mic_stream = None;
         sh.mic.reset(false);
         if let Some((name, ns)) = &mic {
-            match open_mic(host, name, *ns, sh) {
+            match open_mic(host, name, *ns, &sh.mic, sh) {
                 Ok(s) => {
                     out.mic_stream = Some(s);
                     sh.mic.reset(true);
@@ -601,6 +616,34 @@ fn apply(host: &cpal::Host, c: &AudioConfig, l: &Lists, out: &mut Outputs, sh: &
         out.mic = mic;
     }
 
+    // What the others receive is what an application recording the microphone gets: with the
+    // filter that microphone, with a virtual cable its other end.
+    let listen = c
+        .listen
+        .then(|| match (&out.cable_out, &out.cable) {
+            (Some(CableOut::Filter(_)), _) => Some(filtered_mic(&c.filtered, l)),
+            (Some(CableOut::Stream(_)), Some(CableTarget::Device(name))) => {
+                Some(other_end(name, &l.cables_in))
+            }
+            _ => None,
+        })
+        .flatten()
+        .filter(|name| !name.is_empty());
+    if out.listen != listen {
+        out.listen_stream = None;
+        sh.listen.reset(false);
+        if let Some(name) = &listen {
+            match open_mic(host, name, None, &sh.listen, sh) {
+                Ok(s) => {
+                    out.listen_stream = Some(s);
+                    sh.listen.reset(true);
+                }
+                Err(e) => sh.error(format!("Impossible de t’écouter : {e}")),
+            }
+        }
+        out.listen = listen;
+    }
+
     // Only while it has somewhere to go.
     let app = app_process(Some(c), out.app.as_ref()).filter(|_| out.cable_out.is_some());
     if out.app != app {
@@ -608,7 +651,7 @@ fn apply(host: &cpal::Host, c: &AudioConfig, l: &Lists, out: &mut Outputs, sh: &
         sh.app.reset(false);
         if let Some((exe, pid)) = app.as_ref().filter(|(_, pid)| *pid != 0) {
             // Already 48 kHz stereo: only the mixing down of MicInput is used.
-            let mut input = MicInput::new(RATE, 2, false, sh.app.clone());
+            let mut input = MicInput::new(RATE, 2, None, sh.app.clone());
             let push = move |data: &[f32]| input.push(data);
             match loopback::start(*pid, push, sh.failed[3].clone()) {
                 Ok(capture) => {
@@ -623,6 +666,31 @@ fn apply(host: &cpal::Host, c: &AudioConfig, l: &Lists, out: &mut Outputs, sh: &
         }
         out.app = app;
     }
+}
+
+/// The microphone to listen back with the filter: Windows' default one if it has the filter,
+/// else the first that has it.
+fn filtered_mic(filtered: &[String], l: &Lists) -> String {
+    if filtered.contains(&l.default_in) {
+        return l.default_in.clone();
+    }
+    filtered
+        .iter()
+        .find(|n| l.inputs.contains(n))
+        .unwrap_or(&l.default_in)
+        .clone()
+}
+
+/// The capture side of the virtual cable `output`: the one of the same driver, named in the
+/// last parentheses ("CABLE Input (VB-Audio Virtual Cable)"), else any.
+fn other_end(output: &str, captures: &[String]) -> String {
+    let driver = output.rfind('(').map_or(output, |i| &output[i..]);
+    captures
+        .iter()
+        .find(|n| n.ends_with(driver))
+        .or_else(|| captures.first())
+        .cloned()
+        .unwrap_or_default()
 }
 
 fn find_device(
@@ -696,7 +764,8 @@ fn open_output(
 fn open_mic(
     host: &cpal::Host,
     name: &str,
-    noise_suppression: bool,
+    noise_suppression: Option<u8>,
+    pipe: &Arc<MicPipe>,
     sh: &Shared,
 ) -> Result<cpal::Stream, String> {
     let device = find_device(host.input_devices(), name)?;
@@ -706,7 +775,7 @@ fn open_mic(
         config.sample_rate(),
         channels,
         noise_suppression,
-        sh.mic.clone(),
+        pipe.clone(),
     );
     let failed = sh.failed[2].clone();
     let on_error = move |err| {
@@ -755,6 +824,7 @@ struct BusDsp {
     mic: Option<Feed>,
     app: Option<Feed>,
     ducker: Ducker,
+    listen: Option<Feed>, // headphones only
     master: f32,
     env: f32,
     mix: Vec<f32>,
@@ -851,6 +921,7 @@ impl BusDsp {
             mic: mic.map(Feed::new),
             app: (bus == CABLE).then(|| Feed::new(sh.app.clone())),
             ducker: Ducker::default(),
+            listen: (bus == MONITOR).then(|| Feed::new(sh.listen.clone())),
             master,
             env: 0.0,
             mix: Vec::new(),
@@ -897,6 +968,17 @@ impl BusDsp {
         }
         if let Some(feed) = &mut self.mic {
             feed.add(&mut self.mix, mic_volume, self.rate);
+        }
+        if let Some(feed) = &mut self.listen {
+            // What comes back already holds your sounds: heard once, as the others hear them.
+            if feed.pipe.active.load(Ordering::Relaxed) {
+                self.mix.fill(0.0);
+                feed.pull(frames, self.rate);
+                feed.add(&mut self.mix, self.master, self.rate);
+            }
+        }
+        if self.bus == MONITOR {
+            lock(&self.mixer).render_chime(&mut self.mix, self.rate, self.master);
         }
         let mut peak_out = 0f32;
         for (i, f) in out.chunks_exact_mut(channels).enumerate() {
@@ -1034,11 +1116,12 @@ impl Default for VoiceGate {
 
 impl VoiceGate {
     /// `probability` is what RNNoise returned for `frame`. A click can pass for a voice during
-    /// one frame, not three; once open, a lesser doubt keeps it open. Leaves in `frame` the one
-    /// given GATE_LATE calls ago, gated.
-    fn run(&mut self, frame: &mut [f32], probability: f32) {
-        self.row = if probability >= 0.9 { self.row + 1 } else { 0 };
-        if self.row >= 3 || (self.hold > 0 && probability >= 0.6) {
+    /// one frame, not three; once open, a lesser doubt keeps it open. Not `strict`, that lesser
+    /// doubt is enough to open it. Leaves in `frame` the one given GATE_LATE calls ago, gated.
+    fn run(&mut self, frame: &mut [f32], probability: f32, strict: bool) {
+        let (sure, needed) = if strict { (0.9, 3) } else { (0.6, 1) };
+        self.row = if probability >= sure { self.row + 1 } else { 0 };
+        if self.row >= needed || (self.hold > 0 && probability >= 0.6) {
             self.hold = 30; // 300 ms: between two words
         } else {
             self.hold = self.hold.saturating_sub(1);
@@ -1073,11 +1156,17 @@ struct MicInput {
     out: Vec<f32>,
     denoise: Option<(Box<DenoiseState<'static>>, Vec<f32>, Vec<f32>)>, // state, pending input, frame out
     gate: VoiceGate,
+    strength: u8,
     pipe: Arc<MicPipe>,
 }
 
 impl MicInput {
-    fn new(rate: u32, channels: usize, noise_suppression: bool, pipe: Arc<MicPipe>) -> MicInput {
+    fn new(
+        rate: u32,
+        channels: usize,
+        noise_suppression: Option<u8>,
+        pipe: Arc<MicPipe>,
+    ) -> MicInput {
         MicInput {
             channels: channels.max(1),
             step: f64::from(rate) / f64::from(RATE),
@@ -1085,7 +1174,8 @@ impl MicInput {
             prev: 0.0,
             mono: Vec::new(),
             out: Vec::new(),
-            denoise: noise_suppression.then(|| {
+            strength: noise_suppression.unwrap_or(0),
+            denoise: noise_suppression.map(|_| {
                 (
                     DenoiseState::new(),
                     Vec::new(),
@@ -1132,7 +1222,10 @@ impl MicInput {
                 while pending.len() >= DenoiseState::FRAME_SIZE {
                     let probability =
                         state.process_frame(frame, &pending[..DenoiseState::FRAME_SIZE]);
-                    self.gate.run(frame, probability);
+                    // Soft: no gate at all.
+                    if self.strength > 0 {
+                        self.gate.run(frame, probability, self.strength >= 2);
+                    }
                     pending.drain(..DenoiseState::FRAME_SIZE);
                     for s in frame.iter_mut() {
                         *s /= 32768.0;
@@ -1181,7 +1274,7 @@ impl FilterFeed {
                     }
                     if let Some(r) = ring.as_ref().filter(|r| r.ready()) {
                         let mut m = lock(&mixer);
-                        r.set_denoise(m.denoise);
+                        r.set_denoise(m.denoise, m.strength);
                         m.voice = r.voice();
                     }
                     while done + FILTER_BLOCK as u64 <= due {
@@ -1235,7 +1328,7 @@ mod tests {
         let mut g = VoiceGate::default();
         let mut frame = |probability: f32, value: f32| {
             let mut f = [value; 480];
-            g.run(&mut f, probability);
+            g.run(&mut f, probability, true);
             f[479]
         };
         for _ in 0..10 {
@@ -1261,6 +1354,28 @@ mod tests {
             frame(0.0, 0.5);
         }
         assert_eq!(frame(0.0, 0.5), 0.0, "then closed");
+        let mut medium = VoiceGate::default();
+        let mut last = 0.0;
+        for _ in 0..6 {
+            let mut f = [0.5; 480];
+            medium.run(&mut f, 0.7, false);
+            last = f[479];
+        }
+        assert!(last > 0.4, "medium opens on a lesser doubt");
+    }
+
+    #[test]
+    fn a_cable_is_listened_to_at_its_other_end() {
+        let captures = [
+            "CABLE-A Output (VB-Audio Cable A)".to_string(),
+            "CABLE Output (VB-Audio Virtual Cable)".to_string(),
+        ];
+        assert_eq!(
+            other_end("CABLE Input (VB-Audio Virtual Cable)", &captures),
+            captures[1]
+        );
+        assert_eq!(other_end("Autre chose", &captures), captures[0]);
+        assert_eq!(other_end("CABLE Input", &[]), "");
     }
 
     #[test]
@@ -1300,7 +1415,7 @@ mod tests {
     #[test]
     fn mic_input_resamples_to_48k() {
         let pipe = Arc::new(MicPipe::default());
-        let mut mic = MicInput::new(44100, 2, false, pipe.clone());
+        let mut mic = MicInput::new(44100, 2, None, pipe.clone());
         for _ in 0..10 {
             mic.push(&[0.3; 441 * 2]); // 10 ms of stereo at 44.1 kHz
         }
@@ -1344,6 +1459,7 @@ mod tests {
             failed: Default::default(),
             mic: Arc::default(),
             app: Arc::default(),
+            listen: Arc::default(),
             events: Arc::new(|_| {}),
         };
         {

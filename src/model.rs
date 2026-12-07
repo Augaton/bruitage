@@ -192,7 +192,8 @@ pub struct Settings {
     pub mic_device: Device,
     pub mic_enabled: bool,
     pub mic_noise_suppression: bool,
-    pub ducking: bool, // lower what the others hear while you speak
+    pub noise_strength: u8, // of that reduction: 0 soft, 1 medium, 2 strong
+    pub ducking: bool,      // lower what the others hear while you speak
     pub mic_volume: f64,
     pub monitor_volume: f64,
     pub cable_volume: f64,
@@ -220,6 +221,7 @@ impl Default for Settings {
             mic_device: Device::default(),
             mic_enabled: true,
             mic_noise_suppression: false,
+            noise_strength: 2,
             ducking: false,
             mic_volume: 1.0,
             monitor_volume: 0.8,
@@ -446,6 +448,8 @@ pub fn normalize_library(raw: &Value) -> Library {
         mic_device: device(s.get("micDevice")).unwrap_or(d.mic_device),
         mic_enabled: boolean(s.get("micEnabled")).unwrap_or(d.mic_enabled),
         mic_noise_suppression: boolean(s.get("micNoiseSuppression")) == Some(true),
+        noise_strength: num(s.get("noiseStrength"), 0.0, 2.0)
+            .map_or(d.noise_strength, |n| n.round() as u8),
         ducking: boolean(s.get("ducking")) == Some(true),
         mic_volume: num(s.get("micVolume"), 0.0, 2.0).unwrap_or(d.mic_volume),
         monitor_volume: num(s.get("monitorVolume"), 0.0, 2.0).unwrap_or(d.monitor_volume),

@@ -68,7 +68,8 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 **Au clavier, même en jeu**
 
 - **Un raccourci global par son**, plus « tout arrêter », « pause / reprise de tout », « monter » et
-  « baisser le volume des sons en cours », et « couper / reprendre l'appli rejouée ». Toutes les touches marchent, Pause et F13 à F24 comprises.
+  « baisser le volume des sons en cours », et « couper / reprendre l'appli rejouée » (un bip le
+  confirme au casque). Toutes les touches marchent, Pause et F13 à F24 comprises.
 - **Un raccourci par catégorie** qui joue un de ses sons au hasard, jamais deux fois le même de suite.
 
 **Envoyer aux autres**
@@ -82,7 +83,8 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
   ferme quand tu ne parles pas (ventilateur, clavier, souffle), et les sons ne sont pas touchés,
   contrairement à la suppression de bruit de Discord.
 - **Baisse automatique** des sons et de l'appli rejouée pendant que tu parles.
-- **Un vumètre** montre ce que les autres entendent.
+- **Un vumètre** montre ce que les autres entendent, et **« M'écouter »** te le fait entendre au
+  casque.
 
 **Organiser**
 
@@ -166,7 +168,8 @@ les applis reçoivent ce micro modifié.
 - Les micros qui ont déjà un effet du fabricant ne sont pas touchés.
 - « Retirer le filtre » rend à chaque micro l'effet qu'il avait avant, celui de Soundpad compris.
 - Sans Bruitage ouvert, le filtre laisse passer le micro tel quel, bruit compris.
-- La réduction de bruit demande un micro réglé sur 48 000 Hz dans Windows, et ajoute 60 ms. Elle
+- La réduction de bruit demande un micro réglé sur 48 000 Hz dans Windows. Sa force se règle :
+  douce (bruit atténué, 20 ms de retard), moyenne ou forte (micro fermé hors parole, 60 ms). Elle
   reconnaît la parole, pas la tienne en particulier : une autre voix près du micro passe aussi.
 
 **Le câble virtuel VB-Cable.** Sans filtre, Bruitage joue dans ton casque et dans un câble audio

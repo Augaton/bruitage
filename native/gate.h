@@ -12,11 +12,12 @@ struct VoiceGate {
   float late[kLate][480] = {{0}};
 
   // `probability` is what rnnoise_process_frame returned for this 480-sample frame. A click can
-  // pass for a voice during one frame, not three; once open, a lesser doubt keeps it open.
-  // Leaves in `frame` the one given kLate calls ago, gated.
-  void run(float* frame, float probability) {
-    row = probability >= 0.9f ? row + 1 : 0;
-    if (row >= 3 || (hold > 0 && probability >= 0.6f)) hold = 30; // 300 ms: between two words
+  // pass for a voice during one frame, not three; once open, a lesser doubt keeps it open. Not
+  // `strict`, that lesser doubt is enough to open it. Leaves in `frame` the one given kLate calls
+  // ago, gated.
+  void run(float* frame, float probability, bool strict) {
+    row = probability >= (strict ? 0.9f : 0.6f) ? row + 1 : 0;
+    if (row >= (strict ? 3 : 1) || (hold > 0 && probability >= 0.6f)) hold = 30; // between words
     else if (hold > 0) hold--;
     float target = hold > 0 ? 1.f : 0.f;
     float step = target > gain ? 1.f / 96.f : 1.f / 2400.f; // opens in 2 ms, closes in 50 ms

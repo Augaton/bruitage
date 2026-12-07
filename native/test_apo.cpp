@@ -322,6 +322,12 @@ int main(int argc, char** argv) {
   double before = level(r.in, 48000), after = level(r.out, 48000);
   printf("réducteur de bruit : %.4f -> %.4f\n", before, after);
   CHECK(after < before * 0.2, "bruit à peine réduit : %.4f -> %.4f", before, after);
+  // Soft: no gate, so RNNoise's own remainder comes through.
+  feeder.flags = SPI_DENOISE | (2 << SPI_SOFTER_SHIFT);
+  r = run(factory, &feeder, 1, 48000, 0.1f, 2.5, 48000, true, true);
+  double soft = level(r.out, 48000);
+  printf("réducteur doux     : %.4f -> %.6f\n", level(r.in, 48000), soft);
+  CHECK(soft > after && soft < before * 0.2, "force douce : %.6f contre %.6f", soft, after);
   Sleep(400); // the feeder is stale: the plain microphone
   r = run(factory, &feeder, 1, 48000, 0.25f, 0.3, 48000, false);
   CHECK(r.passthroughErrors == 0, "réducteur actif sans l'appli : %d échantillons", r.passthroughErrors);

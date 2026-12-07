@@ -72,9 +72,11 @@ pub struct Mixer {
     pub master: [f32; BUSES],
     pub mic_volume: f32,
     pub app_volume: f32,
-    pub denoise: bool, // asked of the microphone filter
-    pub ducking: bool, // lower what the others hear while you speak
-    pub voice: f32,    // your voice's level, as the filter reports it
+    pub denoise: bool,          // asked of the microphone filter
+    pub strength: u8,           // of that reduction: 0 soft, 1 medium, 2 strong
+    chime: Option<(bool, u32)>, // rising or falling, frames already played
+    pub ducking: bool,          // lower what the others hear while you speak
+    pub voice: f32,             // your voice's level, as the filter reports it
 }
 
 impl Default for Mixer {
@@ -91,6 +93,8 @@ impl Default for Mixer {
             mic_volume: 1.0,
             app_volume: 1.0,
             denoise: false,
+            strength: 2,
+            chime: None,
             ducking: false,
             voice: 0.0,
         }
@@ -177,6 +181,38 @@ impl Mixer {
             cursors,
         });
         Ok(Some(id))
+    }
+
+    /// Two short notes in your headphones, rising for "on", falling for "off".
+    pub fn ring_chime(&mut self, rising: bool) {
+        self.chime = Some((rising, 0));
+    }
+
+    /// Adds the chime to the stereo `out`, at `volume`.
+    pub fn render_chime(&mut self, out: &mut [f32], out_rate: u32, volume: f32) {
+        let Some((rising, mut at)) = self.chime else {
+            return;
+        };
+        let note = out_rate * 7 / 100; // 70 ms each
+        let (first, second) = if rising {
+            (660.0, 880.0)
+        } else {
+            (880.0, 660.0)
+        };
+        for f in out.as_chunks_mut::<2>().0 {
+            if at >= 2 * note {
+                break;
+            }
+            let hz = if at < note { first } else { second };
+            let t = (at % note) as f32;
+            let envelope = (std::f32::consts::PI * t / note as f32).sin();
+            let s = (std::f32::consts::TAU * hz * t / out_rate as f32).sin();
+            let s = s * envelope * 0.2 * volume;
+            f[0] += s;
+            f[1] += s;
+            at += 1;
+        }
+        self.chime = (at < 2 * note).then_some((rising, at));
     }
 
     /// Keeps only a part of a voice that just started, in seconds; `end` None is the end.
@@ -449,6 +485,21 @@ mod tests {
             .unwrap();
         m.trim(id, 5.0, None);
         assert!((m.voices()[0].duration - 0.1).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_chime_is_short_and_is_not_a_voice() {
+        let mut m = Mixer::default();
+        m.ring_chime(true);
+        let mut out = vec![0f32; 4800 * 2];
+        m.render_chime(&mut out, RATE, 1.0);
+        assert!(out.iter().any(|&s| s.abs() > 0.1) && m.voices().is_empty());
+        out.fill(0.0);
+        m.render_chime(&mut out, RATE, 1.0);
+        assert!(out[2 * 1920..].iter().all(|&s| s == 0.0), "140 ms in all");
+        out.fill(0.0);
+        m.render_chime(&mut out, RATE, 1.0);
+        assert!(out.iter().all(|&s| s == 0.0));
     }
 
     #[test]
