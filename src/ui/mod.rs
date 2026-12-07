@@ -4,6 +4,7 @@
 mod capture;
 mod dialogs;
 mod online;
+mod panel;
 mod theme;
 mod tray;
 mod widgets;
@@ -22,15 +23,16 @@ use eframe::egui::{
 
 use crate::appicon;
 use crate::audio::engine::Status;
-use crate::audio::loopback::{self, AppSource};
-use crate::audio::mixer::{CABLE, MONITOR, VoiceInfo};
+use crate::audio::loopback::AppSource;
+use crate::audio::mixer::VoiceInfo;
+use crate::filter::FilterAction;
 use crate::images;
 use crate::keys;
 use crate::model::{Cable, Category, Library, Sound, reorder, search_key};
 use crate::state::{Core, Snapshot, Toast, lock};
 use crate::store;
 use capture::Capture;
-use dialogs::{CategoryHotkey, Confirm, Editor, LinkDialog, SettingsTab};
+use dialogs::{CategoryHotkey, Confirm, Editor, LinkDialog};
 use theme::*;
 pub use tray::wake_running;
 use widgets::*;
@@ -81,10 +83,12 @@ pub struct App {
     query: String,
     sort: Sort,
     new_category: String,
+    adding_category: bool,     // the field to name a new category is open
+    open_voices: HashSet<u64>, // voices whose volume, speed and loop are shown
     editor: Option<Editor>,
     settings: bool,
+    settings_opened: u32, // times opened: a new page of settings starts at its top
     settings_error: Option<String>,
-    settings_tab: SettingsTab,
     autostart: bool, // read from the registry when the settings open
     confirm: Option<Confirm>,
     link: Option<LinkDialog>,
@@ -155,10 +159,12 @@ impl App {
             query: String::new(),
             sort: Sort::Manual,
             new_category: String::new(),
+            adding_category: false,
+            open_voices: HashSet::new(),
             editor: None,
             settings: false,
+            settings_opened: 0,
             settings_error: None,
-            settings_tab: SettingsTab::Audio,
             autostart: false,
             confirm: None,
             link: None,
@@ -310,20 +316,30 @@ impl App {
 
     // ---------- Top bar ----------
 
+    /// Above the sounds: the search, and the button that adds some.
     fn top_bar(&mut self, ui: &mut Ui) {
+        enum AddFrom {
+            Files,
+            Link,
+            Soundpad,
+        }
+        let mut add_from = None;
         Panel::top("top")
-            .exact_size(56.0)
+            .exact_size(60.0)
             .show_separator_line(false)
-            .frame(Frame::new().fill(BG).inner_margin(Margin::symmetric(16, 0)))
+            .frame(Frame::new().fill(BG).inner_margin(Margin::symmetric(20, 0)))
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
+                    // The button keeps its room on the right; the search takes the rest.
+                    let width = (ui.available_width() - 190.0).clamp(140.0, 480.0);
                     Frame::new()
                         .fill(theme::SURFACE)
                         .stroke(Stroke::new(1.0, LINE))
                         .corner_radius(RADIUS)
                         .inner_margin(Margin::symmetric(10, 0))
                         .show(ui, |ui| {
-                            ui.horizontal(|ui| {
+                            ui.set_height(34.0);
+                            ui.horizontal_centered(|ui| {
                                 ui.label(
                                     RichText::new(I_SEARCH).font(icon_font(13.0)).color(TEXT_3),
                                 );
@@ -332,12 +348,8 @@ impl App {
                                         .hint_text("Rechercher un son")
                                         .frame(Frame::NONE)
                                         .align(Align2::LEFT_CENTER)
-                                        .desired_width(300.0),
+                                        .desired_width(width - 76.0),
                                 );
-                                if self.query.is_empty() && !edit.has_focus() {
-                                    let y = edit.rect.center().y;
-                                    key_chip(ui, edit.rect.right(), y, "Ctrl + F", false);
-                                }
                                 if std::mem::take(&mut self.focus_search) {
                                     edit.request_focus();
                                 }
@@ -355,40 +367,50 @@ impl App {
                                     self.query.clear();
                                 }
                             });
-                        });
-                    combo("sort")
-                        .selected_text(format!("Tri : {}", self.sort.label()))
-                        .width(170.0)
-                        .show_ui(ui, |ui| {
-                            for s in [Sort::Manual, Sort::Title, Sort::Plays] {
-                                ui.selectable_value(&mut self.sort, s, s.label());
-                            }
                         })
                         .response
-                        .on_hover_text("« Mon ordre » : glisse un son pour le déplacer");
+                        .on_hover_text("Ctrl+F");
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if icon_button(ui, I_SETTINGS, "Réglages", self.settings).clicked() {
-                            self.open_settings();
-                        }
-                        let link_hint =
-                            "Ajouter depuis un lien (Voicemod Tuna, MyInstants…)   Ctrl+V";
-                        if icon_button(ui, I_LINK, link_hint, self.link.is_some()).clicked() {
-                            self.link = Some(LinkDialog::new(""));
-                        }
-                        if icon_text(ui, I_ADD, "Ajouter des sons").clicked() {
-                            self.pick_and_add();
-                        }
-                        let update = lock(&self.core.update).clone();
-                        if let Some(v) = update
-                            && icon_text(ui, I_UPDATE, &format!("Version {v} disponible"))
-                                .on_hover_text("Ouvre la page de téléchargement")
-                                .clicked()
-                        {
-                            crate::open_url(crate::state::RELEASES);
-                        }
+                        let add = add_button(ui, "Ajouter des sons");
+                        let soundpad = *lock(&self.core.soundpad_count);
+                        egui::Popup::menu(&add)
+                            .align(egui::RectAlign::BOTTOM_END)
+                            .show(|ui| {
+                                ui.set_min_width(250.0);
+                                if ui.button("Choisir des fichiers…").clicked() {
+                                    add_from = Some(AddFrom::Files);
+                                    ui.close();
+                                }
+                                let link =
+                                    egui::Button::new("Coller un lien…").shortcut_text("Ctrl V");
+                                if ui
+                                    .add(link)
+                                    .on_hover_text("Voicemod Tuna, MyInstants, ou un fichier audio")
+                                    .clicked()
+                                {
+                                    add_from = Some(AddFrom::Link);
+                                    ui.close();
+                                }
+                                ui.separator();
+                                let text = if soundpad > 0 {
+                                    format!("Importer depuis Soundpad ({soundpad} sons)")
+                                } else {
+                                    "Importer depuis Soundpad".to_string()
+                                };
+                                if ui.button(text).clicked() {
+                                    add_from = Some(AddFrom::Soundpad);
+                                    ui.close();
+                                }
+                            });
                     });
                 });
             });
+        match add_from {
+            Some(AddFrom::Files) => self.pick_and_add(),
+            Some(AddFrom::Link) => self.link = Some(LinkDialog::new("")),
+            Some(AddFrom::Soundpad) => self.import_soundpad(),
+            None => {}
+        }
     }
 
     fn global_hint(&self, a: crate::model::GlobalAction) -> String {
@@ -429,7 +451,7 @@ impl App {
 
     fn open_settings(&mut self) {
         self.settings = true;
-        self.settings_tab = SettingsTab::Audio; // where the warnings send you
+        self.settings_opened = self.settings_opened.wrapping_add(1);
         self.settings_error = None;
         self.autostart = crate::autostart::enabled();
         if self.core.read(|l| l.settings.cable_device == Cable::Filter) {
@@ -438,83 +460,78 @@ impl App {
         }
     }
 
-    // ---------- Banner ----------
-
-    fn banner(&mut self, ui: &mut Ui, lib: &Library, status: &Status) {
-        let cable_found = status
-            .outputs
-            .iter()
-            .any(|n| crate::model::is_virtual_cable(n));
-        let filter = lib.settings.cable_device == Cable::Filter;
-        let text = if filter {
-            let f = lock(&self.core.filter);
-            match &f.status {
-                Some(s) if s.ok && s.installed.is_empty() => {
-                    "Le filtre micro n’est pas installé : les sons ne sont entendus que par toi. Installe-le dans les réglages."
-                }
-                _ => "",
-            }
-        } else if !status.running[CABLE] && !status.outputs.is_empty() {
-            if cable_found {
-                "L’envoi aux autres est désactivé : les sons ne sont entendus que par toi."
-            } else {
-                "Les sons ne sont entendus que par toi. Dans les réglages, choisis « Mon micro, avec le filtre » (comme Soundpad), ou installe le câble virtuel VB-Cable."
-            }
-        } else {
-            ""
-        };
-        if text.is_empty() {
-            return;
-        }
-        Panel::top("banner")
-            .show_separator_line(false)
-            .frame(
-                Frame::new()
-                    .fill(theme::SURFACE)
-                    .inner_margin(Margin::symmetric(16, 8))
-                    .stroke(Stroke::new(1.0, LINE)),
-            )
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(I_WARNING).font(icon_font(14.0)).color(ACCENT));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("Réglages").clicked() {
-                            self.open_settings();
-                        }
-                        if !cable_found && !filter && ui.button("Télécharger VB-Cable").clicked()
-                        {
-                            crate::open_url("https://vb-audio.com/Cable/");
-                        }
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            ui.add(Label::new(RichText::new(text).color(TEXT_2)).wrap())
-                        });
-                    });
-                });
-            });
-    }
-
     // ---------- Categories ----------
 
+    /// The left column: where the sounds are (all, favorites, the friends' library, one
+    /// category), and at the bottom the settings and the update, when there is one.
     fn sidebar(&mut self, ui: &mut Ui, snap: &Snapshot) {
         let lib = &snap.lib;
-        let favorites = lib.sounds.iter().filter(|s| s.favorite).count();
-        self.category_row(
-            ui,
-            View::All,
-            "Tous les sons",
-            lib.sounds.len(),
-            None,
-            false,
+        ui.allocate_ui_with_layout(
+            vec2(ui.available_width(), 60.0),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.add_space(8.0);
+                let (rect, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
+                logo(ui, rect);
+                ui.add_space(2.0);
+                ui.label(
+                    RichText::new("Bruitage")
+                        .family(strong())
+                        .size(16.0)
+                        .color(TEXT),
+                );
+            },
         );
-        self.category_row(ui, View::Favorites, "Favoris", favorites, None, false);
-        let shared = lock(&self.core.online).items.len();
-        self.category_row(ui, View::Online, "En ligne", shared, None, false);
-        ui.add_space(10.0);
-        ui.label(RichText::new("Catégories").color(TEXT_3).size(12.0));
-        ui.add_space(2.0);
+        let favorites = lib.sounds.iter().filter(|s| s.favorite).count();
+        let all = (View::All, I_GRID, "Tous les sons", lib.sounds.len());
+        let fav = (View::Favorites, I_STAR_OUTLINE, "Favoris", favorites);
+        let online = lock(&self.core.online).items.len();
+        let shared = (View::Online, I_GLOBE, "En ligne", online);
+        for (view, icon, name, count) in [all, fav, shared] {
+            self.category_row(ui, view, Some(icon), name, count, None, false);
+        }
+        ui.add_space(14.0);
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            ui.label(RichText::new("Catégories").color(TEXT_3).size(12.0));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let adding = self.adding_category;
+                if icon_button(ui, I_ADD, "Nouvelle catégorie", adding).clicked() {
+                    self.adding_category = !adding;
+                    self.new_category.clear();
+                    if !adding {
+                        ui.memory_mut(|m| m.request_focus(Id::unique("new-category")));
+                    }
+                }
+            });
+        });
+        if self.adding_category {
+            let edit = ui.add(
+                TextEdit::singleline(&mut self.new_category)
+                    .id(Id::unique("new-category"))
+                    .hint_text("Nom de la catégorie")
+                    .char_limit(60)
+                    .desired_width(f32::INFINITY),
+            );
+            if edit.lost_focus() {
+                // Enter creates it; Escape, or a click elsewhere, drops it.
+                if ui.input(|i| i.key_pressed(Key::Enter)) {
+                    self.create_category();
+                }
+                self.adding_category = false;
+                self.new_category.clear();
+            }
+        }
+        let update = lock(&self.core.update).clone();
+        // What the bottom of the column keeps for itself: the settings, and the update.
+        let footer = if update.is_some() {
+            34.0 + 34.0 + 6.0 + 16.0
+        } else {
+            34.0 + 16.0
+        };
         ScrollArea::vertical()
             .auto_shrink([false, true])
-            .max_height(ui.available_height() - 48.0)
+            .max_height((ui.available_height() - footer).max(0.0))
             .show(ui, |ui| {
                 for c in &lib.categories {
                     let failed = c
@@ -524,6 +541,7 @@ impl App {
                     self.category_row(
                         ui,
                         View::Category(c.id.clone()),
+                        None,
                         &c.name,
                         c.sound_ids.len(),
                         Some(c),
@@ -532,26 +550,29 @@ impl App {
                 }
             });
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-            ui.add_space(12.0);
-            ui.horizontal(|ui| {
-                let edit = ui.add(
-                    TextEdit::singleline(&mut self.new_category)
-                        .hint_text("Catégorie…")
-                        .char_limit(60)
-                        .desired_width(ui.available_width() - 36.0),
-                );
-                let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                if icon_button(ui, I_ADD, "Créer la catégorie", false).clicked() || enter {
-                    self.create_category();
+            ui.add_space(8.0);
+            if side_button(ui, I_SETTINGS, "Réglages", self.settings).clicked() {
+                self.open_settings();
+            }
+            if let Some(v) = update {
+                ui.add_space(6.0);
+                let text = format!("Version {v} disponible");
+                if icon_toggle(ui, I_UPDATE, &text, true)
+                    .on_hover_text("Ouvre la page de téléchargement")
+                    .clicked()
+                {
+                    crate::open_url(crate::state::RELEASES);
                 }
-            });
+            }
         });
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn category_row(
         &mut self,
         ui: &mut Ui,
         view: View,
+        icon: Option<&str>,
         name: &str,
         count: usize,
         category: Option<&Category>,
@@ -559,7 +580,7 @@ impl App {
     ) {
         let selected = self.view == view;
         let (rect, mut resp) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
+            ui.allocate_exact_size(vec2(ui.available_width(), SIDE_ROW), Sense::click());
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, name));
         if let Some(c) = category {
             resp = resp.on_hover_text("Clic droit : raccourci qui joue un de ses sons au hasard");
@@ -582,19 +603,19 @@ impl App {
         });
         let hovered = resp.hovered() || remove.as_ref().is_some_and(|r| r.hovered());
         let p = ui.painter();
-        if selected || hovered {
-            p.rect_filled(rect, RADIUS, if selected { SURFACE_3 } else { SURFACE_2 });
-        }
         if selected {
-            p.rect_filled(
-                Rect::from_min_size(rect.min + vec2(0.0, 8.0), vec2(2.0, 16.0)),
-                1,
-                ACCENT,
-            );
+            p.rect_filled(rect, RADIUS, ACCENT_SOFT);
+        } else if hovered {
+            p.rect_filled(rect, RADIUS, SURFACE_2);
         }
         if resp.has_focus() {
             p.rect_stroke(rect, RADIUS, Stroke::new(1.5, ACCENT), StrokeKind::Inside);
         }
+        let (text_color, count_color) = if selected {
+            (ACCENT, ACCENT)
+        } else {
+            (TEXT_2, TEXT_3)
+        };
         // From the right: the count (or the remove button), the hotkey, the name.
         let show_remove = hovered && remove.is_some();
         let mut right = if !show_remove && view == View::Online && count == 0 {
@@ -605,7 +626,7 @@ impl App {
                 Align2::RIGHT_CENTER,
                 count.to_string(),
                 egui::FontId::proportional(12.0),
-                TEXT_3,
+                count_color,
             )
             .left()
         } else {
@@ -632,15 +653,25 @@ impl App {
             );
             right = chip.left();
         }
-        let text_color = if selected { TEXT } else { TEXT_2 };
+        let mut left = rect.left() + 12.0;
+        if let Some(icon) = icon {
+            ui.painter().text(
+                pos2(left, rect.center().y),
+                Align2::LEFT_CENTER,
+                icon,
+                icon_font(14.0),
+                text_color,
+            );
+            left += 26.0;
+        }
         let galley = ui.painter().layout(
             name.to_string(),
             egui::FontId::proportional(14.0),
             text_color,
-            right - rect.left() - 18.0,
+            right - left - 6.0,
         );
         ui.painter().galley(
-            pos2(rect.left() + 12.0, rect.center().y - galley.size().y / 2.0),
+            pos2(left, rect.center().y - galley.size().y / 2.0),
             galley,
             text_color,
         );
@@ -690,18 +721,21 @@ impl App {
 
     // ---------- Sounds ----------
 
-    fn grid(&mut self, ui: &mut Ui, snap: &Snapshot, voices: &[VoiceInfo]) {
+    fn grid(&mut self, ui: &mut Ui, snap: &Snapshot, voices: &[VoiceInfo], status: &Status) {
         let lib = &snap.lib;
         self.refresh_visible(lib);
         if self.view == View::Online {
             self.online(ui);
             return;
         }
+        if !lib.sounds.is_empty() {
+            self.view_title(ui, lib);
+        }
         if !self.selected.is_empty() {
             self.selection_bar(ui, lib);
         }
         if self.visible.is_empty() {
-            self.empty_state(ui, lib);
+            self.empty_state(ui, lib, status);
             return;
         }
         let list: Vec<&Sound> = self.visible.iter().map(|&i| &lib.sounds[i]).collect();
@@ -759,10 +793,6 @@ impl App {
                         let view = Pad {
                             title: &sound.title,
                             picture: picture.as_ref(),
-                            duration: sound
-                                .duration
-                                .map(|d| sound.end.map_or(d, |e| e.min(d)) - sound.start)
-                                .filter(|d| *d > 0.0),
                             hotkey: sound.hotkey.as_deref().map(keys::format_accelerator),
                             hotkey_failed: sound
                                 .hotkey
@@ -1025,22 +1055,48 @@ impl App {
         ui.add_space(GAP);
     }
 
-    fn empty_state(&mut self, ui: &mut Ui, lib: &Library) {
-        let soundpad = *lock(&self.core.soundpad_count);
+    /// The name of what is shown, how many sounds it holds, and how they are sorted.
+    fn view_title(&mut self, ui: &mut Ui, lib: &Library) {
+        let title = match &self.view {
+            View::All => "Tous les sons".to_string(),
+            View::Favorites => "Favoris".to_string(),
+            View::Category(id) => lib
+                .categories
+                .iter()
+                .find(|c| c.id == *id)
+                .map_or_else(String::new, |c| c.name.clone()),
+            View::Online => String::new(),
+        };
+        // Not under the scroll bar's room, which the grid below leaves free.
+        ui.allocate_ui_with_layout(
+            vec2(ui.available_width() - 14.0, 48.0),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.label(RichText::new(title).family(strong()).size(20.0).color(TEXT));
+                ui.label(RichText::new(self.visible.len().to_string()).color(TEXT_3));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    combo("sort")
+                        .selected_text(self.sort.label())
+                        .width(150.0)
+                        .show_ui(ui, |ui| {
+                            for s in [Sort::Manual, Sort::Title, Sort::Plays] {
+                                ui.selectable_value(&mut self.sort, s, s.label());
+                            }
+                        })
+                        .response
+                        .on_hover_text("« Mon ordre » : glisse un son pour le déplacer");
+                    ui.label(RichText::new("Trier :").color(TEXT_3).size(13.0));
+                });
+            },
+        );
+    }
+
+    fn empty_state(&mut self, ui: &mut Ui, lib: &Library, status: &Status) {
+        if lib.sounds.is_empty() {
+            return self.welcome(ui, lib, status);
+        }
         let query = self.query.trim().to_string();
-        let (title, text) = if lib.sounds.is_empty() {
-            (
-                "Ta bibliothèque est vide".to_string(),
-                if soundpad > 0 {
-                    format!(
-                        "Soundpad est installé avec {soundpad} son{} : importe-les en un clic (catégories et raccourcis compris), ou glisse ici des fichiers audio ou des dossiers.",
-                        if soundpad > 1 { "s" } else { "" }
-                    )
-                } else {
-                    "Ajoute des sons, glisse ici des fichiers audio ou des dossiers, ou colle (Ctrl+V) le lien d’un son Voicemod Tuna ou MyInstants.".to_string()
-                },
-            )
-        } else if !query.is_empty() {
+        let (title, text) = if !query.is_empty() {
             (
                 "Aucun résultat".to_string(),
                 format!("Aucun son ne correspond à « {query} »."),
@@ -1060,431 +1116,168 @@ impl App {
             ui.label(RichText::new(title).heading().color(TEXT));
             ui.add_space(4.0);
             ui.label(RichText::new(text).color(TEXT_2));
-            if lib.sounds.is_empty() {
-                ui.add_space(14.0);
+        });
+    }
+
+    /// The empty library: what to do first, in two steps. The second (how the others hear you)
+    /// only while that is not settled.
+    fn welcome(&mut self, ui: &mut Ui, lib: &Library, status: &Status) {
+        let soundpad = *lock(&self.core.soundpad_count);
+        let problem = matches!(
+            self.sending_state(lib, status),
+            panel::Sending::Problem { .. }
+        );
+        let width = (ui.available_width() - 14.0).min(680.0);
+        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
+                    ui.add_space(24.0);
+                    ui.label(
+                        RichText::new("Bienvenue dans Bruitage")
+                            .family(strong())
+                            .size(24.0)
+                            .color(TEXT),
+                    );
+                    let next = if problem {
+                        "Ajoute des sons, puis choisis comment les autres t’entendent."
+                    } else {
+                        "Ajoute tes premiers sons."
+                    };
+                    ui.label(RichText::new(next).color(TEXT_2));
+                    ui.add_space(12.0);
+                    step_card(ui, problem.then_some(1), "Ajoute tes premiers sons", |ui| {
+                        self.first_sounds(ui, soundpad)
+                    });
+                    if problem {
+                        ui.add_space(12.0);
+                        step_card(
+                            ui,
+                            Some(2),
+                            "Choisis comment les autres t’entendent",
+                            |ui| self.first_sending(ui),
+                        );
+                    }
+                    ui.add_space(16.0);
+                });
+            });
+        });
+    }
+
+    fn first_sounds(&mut self, ui: &mut Ui, soundpad: usize) {
+        let zone = Frame::new().inner_margin(Margin::same(20)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    RichText::new("Glisse ici des fichiers audio, ou des dossiers entiers.")
+                        .color(TEXT_2),
+                );
+                ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    let w = if soundpad > 0 { 460.0 } else { 280.0 };
+                    let w = if soundpad > 0 { 520.0 } else { 270.0 };
                     ui.add_space(((ui.available_width() - w) / 2.0).max(0.0));
-                    if soundpad > 0 && primary(ui, "Importer depuis Soundpad").clicked() {
+                    if soundpad > 0
+                        && primary(ui, &format!("Importer depuis Soundpad ({soundpad} sons)"))
+                            .clicked()
+                    {
                         self.import_soundpad();
                     }
-                    if ui.button("Ajouter des sons").clicked() {
+                    if ui.button("Choisir des fichiers").clicked() {
                         self.pick_and_add();
                     }
-                    if ui.button("Depuis un lien").clicked() {
+                    if ui.button("Coller un lien").clicked() {
                         self.link = Some(LinkDialog::new(""));
                     }
                 });
-            }
-        });
-    }
-
-    // ---------- Now playing and volumes ----------
-
-    /// What is playing, newest first, in a strip that only shows while something is.
-    fn playing(&mut self, ui: &mut Ui, voices: &[VoiceInfo]) {
-        if voices.is_empty() {
-            return;
-        }
-        Panel::bottom("playing")
-            .exact_size(74.0)
-            .show_separator_line(false)
-            .frame(
-                Frame::new()
-                    .fill(BG)
-                    .stroke(Stroke::new(1.0, LINE))
-                    .inner_margin(Margin::symmetric(16, 6)),
-            )
-            .show(ui, |ui| {
-                ScrollArea::horizontal().auto_shrink(false).show(ui, |ui| {
-                    ui.horizontal_top(|ui| {
-                        // Two short lines in a card, not two of the window's 30 px rows.
-                        ui.spacing_mut().interact_size.y = 20.0;
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        for v in voices.iter().rev() {
-                            self.voice_card(ui, v);
-                        }
-                    });
-                });
+                if soundpad > 0 {
+                    ui.add_space(4.0);
+                    hint(
+                        ui,
+                        "L’import de Soundpad reprend aussi tes catégories et tes raccourcis.",
+                    );
+                }
             });
+        });
+        dashed_rect(ui, zone.response.rect, Stroke::new(1.0, LINE_STRONG));
     }
 
-    fn voice_card(&mut self, ui: &mut Ui, v: &VoiceInfo) {
-        let engine = self.core.engine.clone();
+    fn first_sending(&mut self, ui: &mut Ui) {
+        let busy = lock(&self.core.filter).busy;
         Frame::new()
             .fill(SURFACE_2)
+            .stroke(Stroke::new(1.0, ACCENT))
             .corner_radius(RADIUS)
-            .inner_margin(Margin::symmetric(10, 4))
+            .inner_margin(Margin::symmetric(14, 12))
             .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing.y = 6.0;
                 ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.set_width(190.0);
-                        let color = if v.paused { TEXT_3 } else { TEXT };
-                        ui.add(
-                            Label::new(RichText::new(&v.title).family(strong()).color(color))
-                                .truncate(),
-                        );
-                        // Position: dragged locally, sent on release.
-                        ui.horizontal(|ui| {
-                            let mut at =
-                                self.seeking
-                                    .get(&v.id)
-                                    .copied()
-                                    .unwrap_or(if v.duration > 0.0 {
-                                        (v.position / v.duration) as f32
-                                    } else {
-                                        0.0
-                                    });
-                            let name = format!("Position dans {}", v.title);
-                            let r = slider(ui, &mut at, 0.0..=1.0, 148.0, &name);
-                            if r.dragged() {
-                                self.seeking.insert(v.id, at);
-                            } else if r.changed() || r.drag_stopped() {
-                                self.seeking.remove(&v.id);
-                                engine.seek(v.id, f64::from(at) * v.duration);
-                            }
-                            ui.label(
-                                RichText::new(crate::model::format_time(v.position))
-                                    .color(TEXT_3)
-                                    .size(12.0),
-                            );
+                    ui.label(
+                        RichText::new("Mon micro, avec le filtre")
+                            .family(strong())
+                            .size(15.0)
+                            .color(TEXT),
+                    );
+                    Frame::new()
+                        .stroke(Stroke::new(1.0, ACCENT))
+                        .corner_radius(4)
+                        .inner_margin(Margin::symmetric(6, 0))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new("Recommandé").color(ACCENT).size(12.0));
                         });
-                    });
-                    ui.vertical(|ui| {
-                        ui.horizontal(|ui| {
-                            let label = RichText::new("Volume").color(TEXT_3).size(12.0);
-                            fixed_label(ui, 46.0, label);
-                            let mut vol = v.volume;
-                            let r = slider(ui, &mut vol, 0.0..=2.0, 72.0, "Volume");
-                            if r.changed() {
-                                engine.set_volume(v.id, vol);
-                            }
-                            r.on_hover_text(pct(v.volume));
-                        });
-                        ui.horizontal(|ui| {
-                            let label = RichText::new("Vitesse").color(TEXT_3).size(12.0);
-                            fixed_label(ui, 46.0, label);
-                            let mut rate = v.rate;
-                            let r = slider(ui, &mut rate, 0.5..=2.0, 72.0, "Vitesse");
-                            if r.changed() {
-                                engine.set_rate(v.id, (rate * 20.0).round() / 20.0);
-                            }
-                            r.on_hover_text(rate_label(v.rate));
-                        });
-                    });
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    let (icon, label) = if v.paused {
-                        (I_PLAY, "Reprendre")
-                    } else {
-                        (I_PAUSE, "Pause")
-                    };
-                    if icon_button(ui, icon, label, false).clicked() {
-                        engine.set_paused(v.id, !v.paused);
-                    }
-                    if icon_button(ui, I_LOOP, "Boucle", v.looping).clicked() {
-                        engine.set_loop(v.id, !v.looping);
-                    }
-                    let keep = "Garder ce volume et cette vitesse comme réglages du son";
-                    if icon_button(ui, I_SAVE, keep, false).clicked() {
-                        self.keep_voice_settings(v);
-                    }
-                    if icon_button(ui, I_STOP, "Arrêter", false).clicked() {
-                        engine.stop(v.id);
-                    }
                 });
-            });
-    }
-
-    fn keep_voice_settings(&mut self, v: &VoiceInfo) {
-        let Some(title) = self.core.edit(|lib| {
-            let s = lib.sound_mut(&v.sound_id)?;
-            s.volume = f64::from((v.volume * 100.0).round() / 100.0);
-            s.rate = f64::from((v.rate * 100.0).round() / 100.0);
-            Some(s.title.clone())
-        }) else {
-            return;
-        };
-        self.core.save();
-        self.core.toast(
-            format!(
-                "Réglages gardés pour « {title} » : {}, {}",
-                pct(v.volume),
-                rate_label(v.rate)
-            ),
-            false,
-        );
-    }
-
-    /// The bottom bar. First row: what goes into your microphone and what the others hear of
-    /// it. Second row: the volumes, and the button that silences it all.
-    fn deck(&mut self, ui: &mut Ui, lib: &Library, status: &Status, busy: bool) {
-        Panel::bottom("deck")
-            .exact_size(104.0)
-            .show_separator_line(false)
-            .frame(
-                Frame::new()
-                    .fill(theme::SURFACE)
-                    .stroke(Stroke::new(1.0, LINE))
-                    .inner_margin(Margin::symmetric(16, 10)),
-            )
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 10.0;
-                ui.allocate_ui_with_layout(
-                    vec2(ui.available_width(), 40.0),
-                    Layout::left_to_right(Align::Center),
-                    |ui| {
-                        self.noise_switch(ui, lib);
-                        self.app_share(ui, lib, status);
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            self.others_hear(ui, lib);
-                        });
-                    },
+                ui.add(
+                    Label::new(
+                        RichText::new("Comme Soundpad : Windows ajoute les sons à ton vrai micro. Discord, les jeux et OBS les entendent sans réglage : garde ton micro habituel.")
+                            .size(13.0)
+                            .color(TEXT_2),
+                    )
+                    .wrap(),
                 );
-                ui.allocate_ui_with_layout(
-                    vec2(ui.available_width(), 32.0),
-                    Layout::right_to_left(Align::Center),
-                    |ui| {
-                        // In red only when there is something to stop.
-                        let (fill, text, line) = if busy {
-                            (DANGER, ACCENT_TEXT, DANGER)
-                        } else {
-                            (theme::SURFACE, TEXT_2, LINE_STRONG)
-                        };
-                        let stop = ui.add(
-                            egui::Button::new(
-                                RichText::new("Tout arrêter").family(strong()).color(text),
-                            )
-                            .fill(fill)
-                            .stroke(Stroke::new(1.0, line))
-                            .min_size(vec2(130.0, 32.0)),
-                        );
-                        if stop
-                            .on_hover_text(self.global_hint(crate::model::GlobalAction::StopAll))
-                            .clicked()
-                        {
-                            self.core.stop_all();
-                        }
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            self.volumes(ui, lib);
-                        });
-                    },
-                );
-            });
-    }
-
-    /// Whether your voice is cleaned of the noise around you: one click to change.
-    fn noise_switch(&mut self, ui: &mut Ui, lib: &Library) {
-        let s = &lib.settings;
-        let on = s.mic_noise_suppression;
-        // With a virtual cable, nothing to clean if your voice is not mixed in.
-        let applies = match &s.cable_device {
-            Cable::Filter => true,
-            Cable::Device(_) => s.mic_enabled,
-            Cable::Off | Cable::Unset => false,
-        };
-        let text = match (on, s.noise_strength) {
-            (false, _) => "Réducteur coupé",
-            (true, 0) => "Réducteur : douce",
-            (true, 1) => "Réducteur : moyenne",
-            (true, _) => "Réducteur : forte",
-        };
-        let button = egui::Button::new(RichText::new(text).color(if on { ACCENT } else { TEXT_2 }))
-            .fill(if on { ACCENT_SOFT } else { SURFACE_3 })
-            .min_size(vec2(148.0, 32.0));
-        let r = ui
-            .add_enabled(applies, button)
-            .on_hover_text("Réduction de bruit sur ta voix. Sa force se règle dans les réglages.")
-            .on_disabled_hover_text("Ta voix ne passe pas par Bruitage : voir les réglages");
-        if r.clicked() {
-            self.core
-                .edit(|lib| lib.settings.mic_noise_suppression = !on);
-            self.core.save();
-            self.core.configure_audio();
-        }
-    }
-
-    /// Another application's sound, sent into the microphone while the switch is on.
-    fn app_share(&mut self, ui: &mut Ui, lib: &Library, status: &Status) {
-        let shared = self.core.app_source();
-        let chosen = shared.clone().or_else(|| self.app_choice.clone());
-        let narrow = ui.ctx().content_rect().width() < 1100.0;
-        Frame::new()
-            .stroke(Stroke::new(
-                1.0,
-                if shared.is_some() { ACCENT } else { LINE },
-            ))
-            .corner_radius(RADIUS)
-            .inner_margin(Margin::symmetric(4, 3))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    // The one chosen shows with its icon, so it is known at a glance.
-                    let icon = chosen.as_deref().and_then(|exe| {
-                        let pid = self.apps.iter().find(|a| a.exe.eq_ignore_ascii_case(exe));
-                        self.app_icon(ui.ctx(), exe, pid.map(|a| a.pid))
-                    });
-                    let name = chosen
-                        .as_deref()
-                        .map_or_else(|| "Choisir une appli".into(), loopback::label);
-                    let button = match &icon {
-                        Some(texture) => egui::Button::image_and_text(
-                            egui::Image::new(texture).fit_to_exact_size(vec2(18.0, 18.0)),
-                            name,
-                        ),
-                        None => egui::Button::new(name),
-                    };
-                    let picker = ui
-                        .add_sized(
-                            vec2(
-                                if narrow { 130.0 } else { 182.0 },
-                                ui.spacing().interact_size.y,
-                            ),
-                            button.truncate(),
-                        )
-                        .on_hover_text("Choisir l’appli à rejouer dans ton micro");
-                    if picker.clicked() {
-                        self.app_picker = true;
-                        self.apps = loopback::list();
-                        self.apps_read = ui.input(|i| i.time);
-                    }
-                    let can_send = status.running[CABLE];
-                    ui.add_enabled_ui(shared.is_some() || (chosen.is_some() && can_send), |ui| {
-                        let toggle = self.global_hint(crate::model::GlobalAction::ToggleApp);
-                        let r = match &shared {
-                            Some(_) if status.app => primary(ui, "En direct")
-                                .on_hover_text(format!("Cliquer pour couper. {toggle}")),
-                            Some(exe) => ui.button("En attente").on_hover_text(format!(
-                                "En attente de {}. Cliquer pour couper.",
-                                loopback::label(exe)
-                            )),
-                            None => ui
-                                .button("Diffuser")
-                                .on_hover_text(format!("Diffuser dans mon micro. {toggle}"))
-                                .on_disabled_hover_text(if can_send {
-                                    "Choisis d’abord une appli"
-                                } else {
-                                    "L’envoi aux autres est désactivé : voir les réglages"
-                                }),
-                        };
-                        if r.clicked() {
-                            let next = if shared.is_some() {
-                                None
-                            } else {
-                                chosen.clone()
-                            };
-                            self.core.set_app_source(next);
-                        }
-                    });
-                    let mut v = lib.settings.app_volume as f32;
-                    let width = if narrow { 60.0 } else { 100.0 };
-                    let r = slider(ui, &mut v, 0.0..=2.0, width, "Volume de l’appli");
-                    if r.changed() {
-                        let v = (v * 100.0).round() / 100.0;
-                        self.core.edit(|lib| lib.settings.app_volume = f64::from(v));
-                        self.core.engine.set_app_volume(v);
+                ui.add_space(4.0);
+                ui.add_enabled_ui(!busy, |ui| {
+                    if primary(ui, "Installer le filtre").clicked() {
+                        self.core
+                            .edit(|lib| lib.settings.cable_device = Cable::Filter);
                         self.core.save();
-                    }
-                    r.on_hover_text(format!("Volume de l’appli : {}", pct(v)));
-                    // Only what is being captured can be kept.
-                    let keep = ui
-                        .add_enabled(status.app, egui::Button::new("Garder 15 s"))
-                        .on_hover_text("Garde les 15 dernières secondes comme un nouveau son")
-                        .on_disabled_hover_text(
-                            "Diffuse d’abord l’appli : Bruitage ne l’écoute pas avant",
-                        );
-                    if keep.clicked() {
-                        self.core.keep_app();
+                        self.core.configure_audio();
+                        self.core.run_filter(FilterAction::Install);
                     }
                 });
+                hint(
+                    ui,
+                    if busy {
+                        "Windows demande l’autorisation dans sa fenêtre de contrôle de compte…"
+                    } else {
+                        "Windows demande l’autorisation administrateur, et le son du PC se coupe une seconde."
+                    },
+                );
             });
-    }
-
-    /// The level sent to the others, and the switch to hear it yourself. Laid right to left.
-    fn others_hear(&mut self, ui: &mut Ui, lib: &Library) {
-        let listening = self.core.listening();
-        let sending = !matches!(lib.settings.cable_device, Cable::Off | Cable::Unset);
-        let listen = ui
-            .add_enabled(
-                sending,
-                egui::Button::new("M’écouter")
-                    .selected(listening)
-                    .min_size(vec2(0.0, 32.0)),
-            )
-            .on_hover_text("Entends au casque ce que les autres reçoivent, ta voix comprise");
-        if listen.clicked() {
-            self.core.set_listening(!listening);
-        }
-        let level = self.core.engine.take_level(CABLE);
-        self.meter = level.max(self.meter * 0.82);
-        if self.meter < 1e-3 {
-            // -60 dBFS, the meter's floor: below, nothing to draw again.
-            self.meter = 0.0;
-        }
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 4.0;
-            ui.add_space(4.0);
-            ui.add(
-                Label::new(
-                    RichText::new("Ce que les autres entendent")
-                        .color(TEXT_3)
-                        .size(12.0),
-                )
-                .truncate(),
-            );
-            meter(ui, self.meter, "Niveau envoyé aux autres");
+        ui.add_space(4.0);
+        let link = |text: &str| {
+            egui::Button::new(RichText::new(text).color(TEXT_2).underline()).frame(false)
+        };
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 20.0;
+            if ui
+                .add(link("Utiliser plutôt le câble virtuel VB-Cable"))
+                .clicked()
+            {
+                self.open_settings();
+            }
+            if ui
+                .add(link("Seulement dans mon casque, pour l’instant"))
+                .clicked()
+            {
+                self.core.edit(|lib| lib.settings.cable_device = Cable::Off);
+                self.core.save();
+                self.core.configure_audio();
+            }
         });
-    }
-
-    fn volumes(&mut self, ui: &mut Ui, lib: &Library) {
-        let s = &lib.settings;
-        let filter = s.cable_device == Cable::Filter;
-        ui.spacing_mut().item_spacing.x = 8.0;
-        // Narrower sliders when the third one, for your voice, has to fit too.
-        let narrow = !filter && ui.ctx().content_rect().width() < 1100.0;
-        let width = if narrow { 80.0 } else { 130.0 };
-        let column = |ui: &mut Ui, label: &str, value: f64, hint: &str| -> Option<f32> {
-            let mut v = value as f32;
-            ui.label(RichText::new(label).color(TEXT_2).size(13.0))
-                .on_hover_text(hint);
-            let changed = slider(ui, &mut v, 0.0..=2.0, width, label).changed();
-            fixed_label(ui, 48.0, RichText::new(pct(v)).color(TEXT_3).size(12.0));
-            changed.then(|| (v * 100.0).round() / 100.0)
-        };
-        let monitor = column(ui, "Casque", s.monitor_volume, "Ce que tu entends");
-        let cable = column(
+        ui.add_space(4.0);
+        hint(
             ui,
-            "Sons dans le micro",
-            s.cable_volume,
-            "Le volume des sons pour les autres",
+            "Dans Discord, coupe la suppression de bruit (Krisp) : elle prend la musique pour du bruit et l’efface.",
         );
-        // With the filter, the voice goes through the real microphone untouched: no slider.
-        let voice = if filter {
-            None
-        } else {
-            column(
-                ui,
-                "Ta voix",
-                s.mic_volume,
-                "Ta voix, mélangée dans le micro virtuel",
-            )
-        };
-        if monitor.is_some() || cable.is_some() || voice.is_some() {
-            self.core.edit(|lib| {
-                let s = &mut lib.settings;
-                s.monitor_volume = monitor.map_or(s.monitor_volume, f64::from);
-                s.cable_volume = cable.map_or(s.cable_volume, f64::from);
-                s.mic_volume = voice.map_or(s.mic_volume, f64::from);
-            });
-            if let Some(v) = monitor {
-                self.core.engine.set_bus_volume(MONITOR, v);
-            }
-            if let Some(v) = cable {
-                self.core.engine.set_bus_volume(CABLE, v);
-            }
-            if let Some(v) = voice {
-                self.core.engine.set_mic_volume(v);
-            }
-            self.core.save();
-        }
     }
 
     // ---------- Overlays ----------
@@ -1514,7 +1307,7 @@ impl App {
         );
     }
 
-    fn toasts_ui(&mut self, ctx: &Context, playing: bool) {
+    fn toasts_ui(&mut self, ctx: &Context) {
         let now = std::time::Instant::now();
         self.toasts.retain(|t| {
             now.duration_since(t.at) < Duration::from_millis(if t.error { 8000 } else { 3500 })
@@ -1538,11 +1331,8 @@ impl App {
         }
         let mut dismiss = None;
         egui::Area::new(Id::unique("toasts"))
-            // Above the bottom bar and the strip of what plays.
-            .anchor(
-                Align2::RIGHT_BOTTOM,
-                vec2(-16.0, if playing { -190.0 } else { -116.0 }),
-            )
+            // At the bottom of the sounds, left of the right column.
+            .anchor(Align2::RIGHT_BOTTOM, vec2(-(MICRO_WIDTH + 16.0), -16.0))
             .order(egui::Order::Tooltip)
             .show(ctx, |ui| {
                 ui.set_max_width(380.0);
@@ -1699,36 +1489,46 @@ impl eframe::App for App {
         let voices = self.core.engine.voices();
         self.seeking
             .retain(|id, _| voices.iter().any(|v| v.id == *id));
+        self.open_voices
+            .retain(|id| voices.iter().any(|v| v.id == *id));
 
-        let sharing = self.core.app_source().is_some();
-        self.top_bar(ui);
-        self.banner(ui, lib, &status);
-        self.deck(ui, lib, &status, !voices.is_empty() || sharing);
-        self.playing(ui, &voices); // above the deck, across the whole window
-        Panel::left("categories")
+        let state = self.sending_state(lib, &status);
+        // The two columns first, so they run the whole height of the window.
+        Panel::left("sidebar")
             .resizable(false)
-            .exact_size(176.0)
-            .show_separator_line(false)
-            .frame(Frame::new().fill(BG).inner_margin(Margin {
-                left: 12,
+            .exact_size(SIDEBAR_WIDTH)
+            .frame(Frame::new().fill(theme::SURFACE).inner_margin(Margin {
+                left: 8,
                 right: 8,
-                top: 4,
-                bottom: 0,
+                top: 0,
+                bottom: 8,
             }))
             .show(ui, |ui| self.sidebar(ui, &snap));
+        Panel::right("micro")
+            .resizable(false)
+            .exact_size(MICRO_WIDTH)
+            .frame(
+                Frame::new()
+                    .fill(theme::SURFACE)
+                    .inner_margin(Margin::same(16)),
+            )
+            .show(ui, |ui| {
+                self.micro_panel(ui, lib, &status, &voices, &state);
+            });
+        self.top_bar(ui);
         CentralPanel::default()
-            // 2 + the 14 kept for the scroll bar: as far from the right edge as from the left.
+            // 6 + the 14 kept for the scroll bar: as far from the right edge as from the left.
             .frame(Frame::new().fill(BG).inner_margin(Margin {
-                left: 8,
-                right: 2,
-                top: 4,
+                left: 20,
+                right: 6,
+                top: 0,
                 bottom: 0,
             }))
-            .show(ui, |ui| self.grid(ui, &snap, &voices));
+            .show(ui, |ui| self.grid(ui, &snap, &voices, &status));
 
         self.dialogs(&ctx, &snap, &status, &voices);
         self.drop_overlay(&ctx);
-        self.toasts_ui(&ctx, !voices.is_empty());
+        self.toasts_ui(&ctx);
         // Paused voices do not move: a pause or a stop from elsewhere asks for a repaint itself.
         let moving = voices.iter().any(|v| !v.paused);
         if moving || self.meter > 0.0 || self.capture.is_some() {

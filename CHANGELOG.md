@@ -5,6 +5,17 @@ huitième exécution de la CI pour la 0.3.
 
 ## 0.9 — 7 décembre 2026
 
+- **Une fenêtre plus simple** : à gauche, où sont les sons ; au centre, les tuiles, plus grandes, avec
+  leur image, leur raccourci et leur étoile ; à droite, qui t'entend (« Les autres t'entendent » ou
+  « Toi seul entends les sons », avec le bouton qui règle le problème), les sons en cours, les
+  volumes, la réduction de bruit et l'appli rejouée. La barre du bas et le bandeau des sons en cours
+  disparaissent.
+- **Réglages sur une seule page**, du plus important au moins important, au lieu de cinq onglets :
+  l'envoi aux autres se choisit sur trois cartes (le filtre, un câble virtuel, ton casque seul), la
+  force de la réduction de bruit sur trois boutons, et les options rares sont repliées.
+- **Choisir une appli à rejouer la rejoue aussitôt**, sans second clic.
+- **Premier lancement** : une bibliothèque vide propose d'ajouter des sons, puis, tant que l'envoi aux
+  autres n'est pas réglé, de le régler.
 - **« Partager » n'envoie que la partie jouée** d'un son découpé.
 - **Partager plusieurs sons d'un coup** : sélectionne-les, puis « Partager » ; une confirmation est demandée.
 - **Toutes les applis ouvertes** sont proposées à rejouer, même celles qui n'ont encore rien joué : la

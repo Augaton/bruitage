@@ -2,8 +2,8 @@
 use std::ops::RangeInclusive;
 
 use eframe::egui::{
-    self, Align2, Button, Color32, ComboBox, CornerRadius, FontId, Id, Rect, Response, RichText,
-    Role, Sense, Stroke, StrokeKind, TextureHandle, Ui, Vec2, WidgetInfo, pos2,
+    self, Align2, Button, Color32, ComboBox, CornerRadius, FontId, Frame, Id, Margin, Rect,
+    Response, RichText, Role, Sense, Stroke, StrokeKind, TextureHandle, Ui, Vec2, WidgetInfo, pos2,
     text::{LayoutJob, TextFormat, TextWrapping},
     vec2,
 };
@@ -252,26 +252,51 @@ pub fn danger(ui: &mut Ui, text: &str) -> Response {
 
 /// A button with an icon and a text.
 pub fn icon_text(ui: &mut Ui, icon: &str, text: &str) -> Response {
+    icon_toggle(ui, icon, text, false)
+}
+
+/// The same, shown pressed while `on`.
+pub fn icon_toggle(ui: &mut Ui, icon: &str, text: &str, on: bool) -> Response {
     let mut job = LayoutJob::default();
-    job.append(
-        icon,
-        0.0,
-        TextFormat {
-            font_id: icon_font(14.0),
-            color: TEXT,
-            ..Default::default()
-        },
+    let format = |font_id| TextFormat {
+        font_id,
+        color: if on { ACCENT } else { TEXT },
+        valign: egui::Align::Center,
+        ..Default::default()
+    };
+    job.append(icon, 0.0, format(icon_font(14.0)));
+    job.append(text, 8.0, format(FontId::proportional(14.0)));
+    ui.add(Button::new(job).selected(on))
+}
+
+/// The main button of the window: amber, with a "+" and a chevron since it opens a menu.
+pub fn add_button(ui: &mut Ui, text: &str) -> Response {
+    let mut job = LayoutJob::default();
+    let format = |font_id| TextFormat {
+        font_id,
+        color: ACCENT_TEXT,
+        valign: egui::Align::Center,
+        ..Default::default()
+    };
+    job.append(I_ADD, 0.0, format(icon_font(14.0)));
+    job.append(text, 8.0, format(FontId::new(14.0, strong())));
+    job.append(I_CHEVRON, 8.0, format(icon_font(10.0)));
+    ui.add(
+        Button::new(job)
+            .fill(ACCENT)
+            .stroke(Stroke::NONE)
+            .min_size(vec2(0.0, 36.0)),
+    )
+}
+
+/// The title of a group of controls in the right column.
+pub fn heading(ui: &mut Ui, text: &str) {
+    ui.label(
+        RichText::new(text)
+            .family(strong())
+            .size(13.0)
+            .color(TEXT_2),
     );
-    job.append(
-        text,
-        8.0,
-        TextFormat {
-            font_id: FontId::proportional(14.0),
-            color: TEXT,
-            ..Default::default()
-        },
-    );
-    ui.add(Button::new(job))
 }
 
 /// A square icon-only button; `label` is its tooltip and its accessible name.
@@ -339,9 +364,38 @@ pub fn key_chip(ui: &Ui, right: f32, center_y: f32, text: &str, failed: bool) ->
 
 /// A sound's picture, or its initial on a colour of its own, so it is still told apart.
 pub fn cover(ui: &Ui, rect: Rect, title: &str, picture: Option<&TextureHandle>) {
+    cover_in(ui, rect, CornerRadius::same(RADIUS), title, picture);
+}
+
+/// The part of a picture that fills `target` without stretching it: the middle, the rest cut.
+/// In texture coordinates.
+fn crop_uv(picture: Vec2, target: Vec2) -> Rect {
+    let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    // A picture or a room with no height has no shape to keep.
+    if picture.x <= 0.0 || picture.y <= 0.0 || target.x <= 0.0 || target.y <= 0.0 {
+        return whole;
+    }
+    let (wide, aim) = (picture.x / picture.y, target.x / target.y);
+    let (w, h) = if wide > aim {
+        (aim / wide, 1.0)
+    } else {
+        (1.0, wide / aim)
+    };
+    Rect::from_center_size(pos2(0.5, 0.5), vec2(w, h))
+}
+
+/// `cover` with the corners given: on a pad only the top two are round.
+pub fn cover_in(
+    ui: &Ui,
+    rect: Rect,
+    radius: CornerRadius,
+    title: &str,
+    picture: Option<&TextureHandle>,
+) {
     if let Some(texture) = picture {
         egui::Image::new(texture)
-            .corner_radius(RADIUS)
+            .uv(crop_uv(texture.size_vec2(), rect.size()))
+            .corner_radius(radius)
             .paint_at(ui, rect);
         return;
     }
@@ -349,7 +403,7 @@ pub fn cover(ui: &Ui, rect: Rect, title: &str, picture: Option<&TextureHandle>) 
         .bytes()
         .fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
     let (fill, ink) = COVERS[hash as usize % COVERS.len()];
-    ui.painter().rect_filled(rect, RADIUS, fill);
+    ui.painter().rect_filled(rect, radius, fill);
     let initial: String = title
         .chars()
         .find(|c| c.is_alphanumeric())
@@ -450,7 +504,6 @@ pub fn app_tile(
 pub struct Pad<'a> {
     pub title: &'a str,
     pub picture: Option<&'a TextureHandle>,
-    pub duration: Option<f64>,
     pub hotkey: Option<String>, // display form
     pub hotkey_failed: bool,
     pub favorite: bool,
@@ -466,12 +519,39 @@ pub enum PadAction {
     Edit,
 }
 
-pub const PAD_HEIGHT: f32 = 148.0;
-pub const PAD_MIN_WIDTH: f32 = 118.0;
-const COVER: f32 = 72.0;
+pub const PAD_HEIGHT: f32 = 132.0;
+pub const PAD_MIN_WIDTH: f32 = 132.0;
+const COVER: f32 = 82.0;
+
+/// A small label on a ground of its own, set against a corner of `anchor`'s side: over a picture
+/// it stays readable whatever the picture is. `strike` crosses it out (a hotkey that failed).
+fn badge(
+    ui: &Ui,
+    anchor: egui::Pos2,
+    align: Align2,
+    text: &str,
+    ink: Color32,
+    font: FontId,
+    strike: bool,
+) -> Rect {
+    let galley = ui.painter().layout_no_wrap(text.to_string(), font, ink);
+    let rect = align.anchor_size(anchor, galley.size() + vec2(12.0, 4.0));
+    let p = ui.painter();
+    p.rect_filled(rect, 4, BG.gamma_multiply(0.85));
+    p.galley(rect.min + vec2(6.0, 2.0), galley, ink);
+    if strike {
+        p.hline(
+            rect.x_range().shrink(4.0),
+            rect.center().y,
+            Stroke::new(1.0, ink),
+        );
+    }
+    rect
+}
 
 /// One sound of the grid: click plays, right click or ••• edits. A `draggable` one can also be
-/// dragged (the grid moves it).
+/// dragged (the grid moves it). The picture on top carries the hotkey, the favorite star and the
+/// number of times it plays; the title is under it.
 pub fn pad(ui: &mut Ui, rect: Rect, id: Id, p: &Pad, draggable: bool) -> (PadAction, Response) {
     let sense = if draggable {
         Sense::click_and_drag()
@@ -485,7 +565,7 @@ pub fn pad(ui: &mut Ui, rect: Rect, id: Id, p: &Pad, draggable: bool) -> (PadAct
         info
     });
     let edit_rect = Rect::from_min_size(
-        pos2(rect.right() - 30.0, rect.top() + 4.0),
+        pos2(rect.right() - 32.0, rect.top() + 6.0),
         vec2(26.0, 24.0),
     );
     let edit = ui
@@ -494,99 +574,96 @@ pub fn pad(ui: &mut Ui, rect: Rect, id: Id, p: &Pad, draggable: bool) -> (PadAct
     edit.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Modifier {}", p.title)));
 
     let hovered = resp.hovered() || edit.hovered();
-    let painter = ui.painter();
     let body = if resp.is_pointer_button_down_on() {
         rect.shrink(1.0)
     } else {
         rect
     };
-    let fill = match (p.playing > 0, hovered) {
-        (true, _) => ACCENT_SOFT,
-        (false, true) => SURFACE_3,
-        (false, false) => SURFACE_2,
+    ui.painter()
+        .rect_filled(body, RADIUS, if hovered { SURFACE_3 } else { SURFACE_2 });
+    let top = Rect::from_min_size(body.min, vec2(body.width(), COVER));
+    let round = CornerRadius {
+        nw: RADIUS,
+        ne: RADIUS,
+        sw: 0,
+        se: 0,
     };
-    painter.rect_filled(body, RADIUS, fill);
-    if resp.has_focus() || edit.has_focus() || p.selected {
-        painter.rect_stroke(body, RADIUS, Stroke::new(2.0, ACCENT), StrokeKind::Inside);
-    } else if p.playing > 0 {
-        painter.rect_stroke(body, RADIUS, Stroke::new(1.0, ACCENT), StrokeKind::Inside);
-    } else if p.missing {
-        painter.rect_stroke(
-            body,
-            RADIUS,
-            Stroke::new(1.0, LINE_STRONG),
-            StrokeKind::Inside,
-        );
-    }
+    cover_in(ui, top, round, p.title, p.picture);
 
-    // The picture on top, the title under it: two lines at most.
-    let picture_rect = Rect::from_min_size(
-        pos2(body.center().x - COVER / 2.0, body.top() + 8.0),
-        Vec2::splat(COVER),
-    );
-    cover(ui, picture_rect, p.title, p.picture);
     let painter = ui.painter();
+    let stroke = if resp.has_focus() || edit.has_focus() || p.selected {
+        Stroke::new(2.0, ACCENT)
+    } else if p.playing > 0 {
+        Stroke::new(1.5, ACCENT)
+    } else if p.missing {
+        Stroke::new(1.0, DANGER)
+    } else {
+        Stroke::new(1.0, if hovered { LINE_STRONG } else { LINE })
+    };
+    painter.rect_stroke(body, RADIUS, stroke, StrokeKind::Inside);
 
-    let inner = body.shrink2(vec2(8.0, 8.0));
+    // The title: two lines at most.
     let mut job = LayoutJob::single_section(
         p.title.to_string(),
         TextFormat {
-            font_id: FontId::proportional(13.0),
+            font_id: FontId::new(13.0, strong()),
             color: if p.missing { TEXT_3 } else { TEXT },
             ..Default::default()
         },
     );
     job.wrap = TextWrapping {
-        max_width: inner.width(),
+        max_width: body.width() - 20.0,
         max_rows: 2,
         break_anywhere: false,
         overflow_character: Some('…'),
     };
     let title = painter.layout_job(job);
-    painter.galley(pos2(inner.left(), picture_rect.bottom() + 6.0), title, TEXT);
+    painter.galley(pos2(body.left() + 10.0, top.bottom() + 8.0), title, TEXT);
 
-    // Bottom line: favorite, duration or "missing", instance count; the hotkey on the right.
-    let y = inner.bottom() - 7.0;
-    let mut x = inner.left();
+    // On the picture: the favorite star, the number of sounds playing, the hotkey.
     if p.favorite {
-        let r = painter.text(
-            pos2(x, y),
-            Align2::LEFT_CENTER,
+        let star = Rect::from_min_size(top.min + vec2(6.0, 6.0), Vec2::splat(20.0));
+        painter.rect_filled(star, 4, BG.gamma_multiply(0.85));
+        painter.text(
+            star.center(),
+            Align2::CENTER_CENTER,
             I_STAR,
             icon_font(11.0),
             ACCENT,
         );
-        x = r.right() + 6.0;
     }
-    let (meta, color) = if p.missing {
-        ("Introuvable".to_string(), DANGER)
-    } else {
-        (
-            p.duration
-                .map(crate::model::format_time)
-                .unwrap_or_default(),
-            TEXT_3,
-        )
-    };
-    let r = painter.text(
-        pos2(x, y),
-        Align2::LEFT_CENTER,
-        meta,
-        FontId::proportional(12.0),
-        color,
-    );
-    x = r.right() + 8.0;
     if p.playing > 1 {
-        painter.text(
-            pos2(x, y),
-            Align2::LEFT_CENTER,
-            format!("×{}", p.playing),
-            FontId::new(12.0, strong()),
-            ACCENT,
-        );
+        let at = pos2(top.left() + 6.0, top.bottom() - 6.0);
+        let text = format!("×{}", p.playing);
+        let font = FontId::new(12.0, strong());
+        badge(ui, at, Align2::LEFT_BOTTOM, &text, ACCENT, font, false);
     }
-    if let Some(key) = &p.hotkey {
-        let chip = key_chip(ui, inner.right(), y, key, p.hotkey_failed);
+    let at = pos2(top.right() - 6.0, top.bottom() - 6.0);
+    if p.missing {
+        let font = FontId::proportional(12.0);
+        badge(
+            ui,
+            at,
+            Align2::RIGHT_BOTTOM,
+            "Introuvable",
+            DANGER,
+            font,
+            false,
+        );
+    } else if let Some(key) = &p.hotkey {
+        let (ink, font) = (
+            if p.hotkey_failed { DANGER } else { TEXT },
+            FontId::proportional(12.0),
+        );
+        let chip = badge(
+            ui,
+            at,
+            Align2::RIGHT_BOTTOM,
+            key,
+            ink,
+            font,
+            p.hotkey_failed,
+        );
         if p.hotkey_failed {
             ui.interact(chip, id.with("key"), Sense::hover())
                 .on_hover_text("Raccourci indisponible : une autre application l’utilise déjà");
@@ -635,6 +712,313 @@ pub fn pad(ui: &mut Ui, rect: Rect, id: Id, p: &Pad, draggable: bool) -> (PadAct
         PadAction::None
     };
     (action, resp)
+}
+
+pub const SIDE_ROW: f32 = 34.0;
+
+/// A row of the left column that is not a place in the library: settings.
+pub fn side_button(ui: &mut Ui, icon: &str, text: &str, active: bool) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), SIDE_ROW), Sense::click());
+    resp.widget_info(|| WidgetInfo::selected(Role::Button, true, active, text));
+    let p = ui.painter();
+    if active {
+        p.rect_filled(rect, RADIUS, ACCENT_SOFT);
+    } else if resp.hovered() {
+        p.rect_filled(rect, RADIUS, SURFACE_2);
+    }
+    if resp.has_focus() {
+        p.rect_stroke(rect, RADIUS, Stroke::new(1.5, ACCENT), StrokeKind::Inside);
+    }
+    let color = if active { ACCENT } else { TEXT_2 };
+    let y = rect.center().y;
+    p.text(
+        pos2(rect.left() + 12.0, y),
+        Align2::LEFT_CENTER,
+        icon,
+        icon_font(14.0),
+        color,
+    );
+    p.text(
+        pos2(rect.left() + 38.0, y),
+        Align2::LEFT_CENTER,
+        text,
+        FontId::proportional(14.0),
+        color,
+    );
+    resp
+}
+
+/// The app's icon, drawn: three dark sound bars on an amber rounded square.
+pub fn logo(ui: &Ui, rect: Rect) {
+    let p = ui.painter();
+    p.rect_filled(
+        rect,
+        CornerRadius::same((rect.width() * 0.22) as u8),
+        ACCENT,
+    );
+    for (x, height) in [(0.29, 0.40), (0.50, 0.64), (0.71, 0.40)] {
+        let bar = Rect::from_center_size(
+            rect.min + vec2(x * rect.width(), 0.5 * rect.height()),
+            vec2(0.13 * rect.width(), height * rect.height()),
+        );
+        p.rect_filled(bar, 1, ACCENT_TEXT);
+    }
+}
+
+/// A card of the first-start guide. `number` is None when it is the only one.
+pub fn step_card(ui: &mut Ui, number: Option<u32>, title: &str, content: impl FnOnce(&mut Ui)) {
+    Frame::new()
+        .fill(SURFACE)
+        .stroke(Stroke::new(1.0, LINE))
+        .corner_radius(RADIUS)
+        .inner_margin(Margin::symmetric(18, 16))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 12.0;
+            ui.horizontal(|ui| {
+                if let Some(n) = number {
+                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::hover());
+                    ui.painter().circle_filled(rect.center(), 12.0, ACCENT_SOFT);
+                    ui.painter().text(
+                        rect.center(),
+                        Align2::CENTER_CENTER,
+                        n.to_string(),
+                        FontId::new(13.0, strong()),
+                        ACCENT,
+                    );
+                }
+                ui.label(RichText::new(title).family(strong()).size(16.0).color(TEXT));
+            });
+            content(ui);
+        });
+}
+
+/// An on/off switch. `label` is its accessible name.
+pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
+    let enabled = ui.is_enabled();
+    let (rect, mut resp) = ui.allocate_exact_size(vec2(40.0, 22.0), Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let value = *on;
+    resp.widget_info(|| WidgetInfo::selected(Role::Switch, enabled, value, label));
+    let (rail, knob) = if value {
+        (ACCENT, ACCENT_TEXT)
+    } else {
+        (LINE_STRONG, TEXT)
+    };
+    let fade = |c: Color32| if enabled { c } else { c.gamma_multiply(0.4) };
+    let x = if value {
+        rect.right() - 11.0
+    } else {
+        rect.left() + 11.0
+    };
+    let p = ui.painter();
+    p.rect_filled(rect, 11, fade(rail));
+    p.circle_filled(pos2(x, rect.center().y), 9.0, fade(knob));
+    if resp.has_focus() {
+        p.rect_stroke(
+            rect.expand(2.0),
+            13,
+            Stroke::new(1.5, ACCENT),
+            StrokeKind::Outside,
+        );
+    }
+    resp
+}
+
+/// A few choices side by side, one picked. True when the pick changed.
+pub fn segmented(ui: &mut Ui, current: &mut u8, options: &[&str], label: &str) -> bool {
+    const GAP_INSIDE: f32 = 4.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+    ui.painter().rect_filled(rect, RADIUS, WELL);
+    let inner = rect.shrink(3.0);
+    let n = options.len().max(1) as f32;
+    let width = (inner.width() - GAP_INSIDE * (n - 1.0)) / n;
+    let mut changed = false;
+    for (i, name) in options.iter().enumerate() {
+        let cell = Rect::from_min_size(
+            pos2(inner.left() + i as f32 * (width + GAP_INSIDE), inner.top()),
+            vec2(width, inner.height()),
+        );
+        let resp = ui.interact(cell, ui.scope_id().with((label, i)), Sense::click());
+        let on = usize::from(*current) == i;
+        resp.widget_info(|| {
+            WidgetInfo::selected(Role::RadioButton, true, on, format!("{label} : {name}"))
+        });
+        let p = ui.painter();
+        if on {
+            p.rect_filled(cell, 6, ACCENT_SOFT);
+        } else if resp.hovered() {
+            p.rect_filled(cell, 6, SURFACE_3);
+        }
+        if resp.has_focus() {
+            p.rect_stroke(cell, 6, Stroke::new(1.5, ACCENT), StrokeKind::Inside);
+        }
+        p.text(
+            cell.center(),
+            Align2::CENTER_CENTER,
+            *name,
+            if on {
+                FontId::new(14.0, strong())
+            } else {
+                FontId::proportional(14.0)
+            },
+            if on { ACCENT } else { TEXT_2 },
+        );
+        if resp.clicked() && !on {
+            *current = i as u8;
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// The title of a group of settings and, under it, what they are for.
+pub fn group(ui: &mut Ui, title: &str, sub: &str) {
+    ui.add_space(22.0);
+    ui.label(RichText::new(title).family(strong()).size(16.0).color(TEXT));
+    if !sub.is_empty() {
+        ui.add(egui::Label::new(RichText::new(sub).size(13.0).color(TEXT_2)).wrap());
+    }
+    ui.add_space(8.0);
+}
+
+/// The box that holds the rows of a group of settings.
+pub fn card(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
+    Frame::new()
+        .fill(SURFACE_2)
+        .stroke(Stroke::new(1.0, LINE))
+        .corner_radius(RADIUS)
+        .inner_margin(Margin::symmetric(16, 14))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 10.0;
+            content(ui);
+        });
+}
+
+/// A thin line between two rows of a card.
+pub fn rule(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().rect_filled(rect, 0, LINE);
+}
+
+/// A row with its switch on the right: what it does and, under it, in smaller type, why.
+/// True when it was flipped.
+pub fn toggle_row(ui: &mut Ui, on: &mut bool, title: &str, sub: &str) -> bool {
+    const SWITCH: Vec2 = vec2(40.0, 22.0);
+    const GAP: f32 = 16.0;
+    let row = ui.available_rect_before_wrap();
+    let text = ui
+        .allocate_ui(vec2((row.width() - SWITCH.x - GAP).max(1.0), 0.0), |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.add(egui::Label::new(RichText::new(title).color(TEXT)).wrap());
+            if !sub.is_empty() {
+                ui.add(egui::Label::new(RichText::new(sub).size(12.5).color(TEXT_3)).wrap());
+            }
+        })
+        .response
+        .rect;
+    let at = Rect::from_center_size(pos2(row.right() - SWITCH.x / 2.0, text.center().y), SWITCH);
+    // A child of its own: the room of the row is the text's, not the switch's.
+    let mut side = ui.new_child(egui::UiBuilder::new().max_rect(at));
+    switch(&mut side, on, title).changed()
+}
+
+/// One choice among several, as a box with a title and a line to explain it. `chosen` fills the
+/// one that is picked. True when it is clicked without being the picked one.
+pub fn choice_card(
+    ui: &mut Ui,
+    on: bool,
+    title: &str,
+    text: &str,
+    chosen: impl FnOnce(&mut Ui),
+) -> bool {
+    let enabled = ui.is_enabled();
+    let shown = Frame::new()
+        .fill(if on { SURFACE_2 } else { Color32::TRANSPARENT })
+        .stroke(Stroke::new(1.0, if on { ACCENT } else { LINE }))
+        .corner_radius(RADIUS)
+        .inner_margin(Margin::symmetric(14, 12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_top(|ui| {
+                let (dot, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
+                let p = ui.painter();
+                let ring = if on { ACCENT } else { LINE_STRONG };
+                p.circle_stroke(dot.center(), 8.0, Stroke::new(1.5, ring));
+                if on {
+                    p.circle_filled(dot.center(), 4.0, ACCENT);
+                }
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    let color = if enabled { TEXT } else { TEXT_3 };
+                    ui.add(
+                        egui::Label::new(RichText::new(title).family(strong()).color(color)).wrap(),
+                    );
+                    ui.add(egui::Label::new(RichText::new(text).size(13.0).color(TEXT_2)).wrap());
+                    if on {
+                        ui.add_space(6.0);
+                        chosen(ui);
+                    }
+                });
+            });
+        });
+    let rect = shown.response.rect;
+    if on {
+        // The inside holds its own buttons: nothing laid over them.
+        shown
+            .response
+            .widget_info(|| WidgetInfo::selected(Role::RadioButton, enabled, true, title));
+        return false;
+    }
+    let resp = ui.interact(rect, shown.response.id.with("pick"), Sense::click());
+    resp.widget_info(|| WidgetInfo::selected(Role::RadioButton, enabled, false, title));
+    if resp.hovered() {
+        ui.painter().rect_stroke(
+            rect,
+            RADIUS,
+            Stroke::new(1.0, LINE_STRONG),
+            StrokeKind::Inside,
+        );
+        ui.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if resp.has_focus() {
+        ui.painter()
+            .rect_stroke(rect, RADIUS, Stroke::new(1.5, ACCENT), StrokeKind::Inside);
+    }
+    resp.clicked()
+}
+
+/// A thin bar showing how far along something is, `fraction` of its `width`.
+pub fn progress(ui: &mut Ui, fraction: f32, width: f32, label: &str) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 20.0), Sense::hover());
+    resp.widget_info(|| WidgetInfo::slider(false, f64::from(fraction * 100.0), label));
+    let bar = Rect::from_center_size(rect.center(), vec2(rect.width(), 4.0));
+    let p = ui.painter();
+    p.rect_filled(bar, 2, WELL);
+    let width = bar.width() * fraction.clamp(0.0, 1.0);
+    p.rect_filled(
+        Rect::from_min_size(bar.min, vec2(width, bar.height())),
+        2,
+        ACCENT,
+    );
+    resp
+}
+
+/// The outline of a drop zone.
+pub fn dashed_rect(ui: &Ui, rect: Rect, stroke: Stroke) {
+    let corners = [
+        rect.left_top(),
+        rect.right_top(),
+        rect.right_bottom(),
+        rect.left_bottom(),
+        rect.left_top(),
+    ];
+    ui.painter()
+        .extend(egui::Shape::dashed_line(&corners, stroke, 6.0, 4.0));
 }
 
 /// Peak meter, -60..0 dBFS, in segments; red near full scale.
@@ -758,6 +1142,154 @@ mod tests {
         frame(None);
         frame(Some(egui::Key::Enter));
         assert_eq!(chosen, ["Spotify"]);
+    }
+
+    #[test]
+    fn a_picture_is_cropped_to_the_shape_it_fills_never_stretched() {
+        // A square picture on a wide pad: the middle band, full width.
+        let uv = crop_uv(vec2(100.0, 100.0), vec2(150.0, 75.0));
+        assert!((uv.width() - 1.0).abs() < 1e-5 && (uv.height() - 0.5).abs() < 1e-5);
+        assert_eq!(uv.center(), pos2(0.5, 0.5));
+        // A picture wider than its place: the sides are cut.
+        let uv = crop_uv(vec2(200.0, 100.0), vec2(100.0, 100.0));
+        assert!((uv.width() - 0.5).abs() < 1e-5 && (uv.height() - 1.0).abs() < 1e-5);
+        // The same shape: all of it.
+        let uv = crop_uv(vec2(30.0, 20.0), vec2(300.0, 200.0));
+        assert_eq!(uv.size(), vec2(1.0, 1.0));
+        // No height on either side: the whole picture, not NaN.
+        for (picture, target) in [
+            (vec2(10.0, 0.0), vec2(5.0, 5.0)),
+            (vec2(10.0, 10.0), vec2(0.0, 0.0)),
+        ] {
+            let uv = crop_uv(picture, target);
+            assert_eq!((uv.min, uv.max), (pos2(0.0, 0.0), pos2(1.0, 1.0)));
+        }
+    }
+
+    #[test]
+    fn a_switch_and_a_segment_answer_the_keyboard() {
+        let ctx = egui::Context::default();
+        let (mut on, mut strength) = (false, 0u8);
+        let mut frame = |key: Option<egui::Key>| {
+            let events = key
+                .map(|key| egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                })
+                .into_iter()
+                .collect();
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                switch(ui, &mut on, "Réduire le bruit");
+                segmented(ui, &mut strength, &["Douce", "Moyenne", "Forte"], "Force");
+            });
+            out.textures_delta.clear();
+        };
+        frame(None);
+        frame(Some(egui::Key::Tab)); // the switch
+        frame(None);
+        frame(Some(egui::Key::Enter));
+        frame(None);
+        frame(Some(egui::Key::Tab)); // the first segment: already the chosen one
+        frame(Some(egui::Key::Tab)); // the second
+        frame(None);
+        frame(Some(egui::Key::Enter));
+        assert!(on);
+        assert_eq!(strength, 1);
+    }
+
+    #[test]
+    fn a_choice_card_answers_only_when_it_is_not_the_picked_one() {
+        let ctx = egui::Context::default();
+        let mut flipped = false;
+        // The cards that answered in this frame, the picked one being `picked`.
+        let mut frame = |key: Option<egui::Key>, picked: usize| {
+            let events = key
+                .map(|key| egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                })
+                .into_iter()
+                .collect();
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut answers = Vec::new();
+            let mut out = ctx.run_ui(input, |ui| {
+                for i in 0..2 {
+                    if choice_card(ui, picked == i, "Choix", "Pourquoi", |_| {}) {
+                        answers.push(i);
+                    }
+                }
+                toggle_row(ui, &mut flipped, "Interrupteur", "Sa raison");
+            });
+            out.textures_delta.clear();
+            answers
+        };
+        frame(None, 0);
+        frame(Some(egui::Key::Tab), 0); // the picked card is not a stop: the other one
+        frame(None, 0);
+        assert_eq!(frame(Some(egui::Key::Enter), 0), vec![1]);
+        frame(None, 1);
+        frame(Some(egui::Key::Tab), 1);
+        frame(None, 1);
+        assert_eq!(frame(Some(egui::Key::Enter), 1), vec![0]);
+        assert!(!flipped, "the switch was not reached");
+    }
+
+    #[test]
+    fn a_toggle_row_flips_when_its_switch_is_clicked_even_on_two_lines() {
+        let ctx = egui::Context::default();
+        let (mut on, row) = (false, std::cell::Cell::new(Rect::NOTHING));
+        let frame = |events: Vec<egui::Event>, on: &mut bool| {
+            let input = egui::RawInput {
+                events,
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 400.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                row.set(ui.available_rect_before_wrap());
+                toggle_row(ui, on, "Un titre", "Sa raison, sur une seconde ligne");
+            });
+            out.textures_delta.clear();
+        };
+        frame(Vec::new(), &mut on);
+        // The switch sits at the right end of the row, level with the middle of the two lines.
+        let row = row.get();
+        let at = pos2(row.right() - 20.0, row.top() + 16.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![egui::Event::PointerMoved(at)], &mut on);
+        frame(vec![button(true)], &mut on);
+        frame(vec![button(false)], &mut on);
+        assert!(on);
+        // Beside the switch, on the text: nothing happens.
+        let text = pos2(row.left() + 20.0, row.top() + 8.0);
+        frame(vec![egui::Event::PointerMoved(text)], &mut on);
+        for pressed in [true, false] {
+            let click = egui::Event::PointerButton {
+                pos: text,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(vec![click], &mut on);
+        }
+        assert!(on, "a click on the text must leave the switch alone");
     }
 
     #[test]

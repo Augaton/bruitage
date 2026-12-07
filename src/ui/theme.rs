@@ -30,6 +30,11 @@ pub const ACCENT: Color32 = hex(0xe0a046);
 pub const ACCENT_TEXT: Color32 = hex(0x1c1407);
 pub const ACCENT_SOFT: Color32 = hex(0x3a3123); // the accent at 14 % over SURFACE_2
 pub const DANGER: Color32 = hex(0xe2766a);
+pub const WELL: Color32 = hex(0x101215); // text fields, slider rails, the track of a bar
+pub const OK: Color32 = hex(0x9fd8ae); // "all well": the same green as the covers' ink
+
+pub const SIDEBAR_WIDTH: f32 = 208.0;
+pub const MICRO_WIDTH: f32 = 288.0;
 
 // Covers of the sounds without a picture: dark fill, light initial.
 pub const COVERS: [(Color32, Color32); 6] = [
@@ -47,7 +52,6 @@ pub const GAP: f32 = 8.0;
 // Segoe Fluent Icons (Windows 11), same code points in Segoe MDL2 Assets (Windows 10).
 pub const I_SEARCH: &str = "\u{E721}";
 pub const I_ADD: &str = "\u{E710}";
-pub const I_LINK: &str = "\u{E71B}";
 pub const I_SETTINGS: &str = "\u{E713}";
 pub const I_STOP: &str = "\u{E71A}";
 pub const I_PLAY: &str = "\u{E768}";
@@ -56,11 +60,14 @@ pub const I_LOOP: &str = "\u{E8EE}";
 pub const I_CLOSE: &str = "\u{E711}";
 pub const I_STAR: &str = "\u{E735}";
 pub const I_MORE: &str = "\u{E712}";
-pub const I_SAVE: &str = "\u{E74E}";
 pub const I_WARNING: &str = "\u{E7BA}";
 pub const I_CHECK: &str = "\u{E73E}";
 pub const I_UPDATE: &str = "\u{E896}"; // download
 pub const I_CHEVRON: &str = "\u{E70D}"; // down
+pub const I_HEADPHONES: &str = "\u{E7F6}";
+pub const I_GRID: &str = "\u{E80A}";
+pub const I_STAR_OUTLINE: &str = "\u{E734}";
+pub const I_GLOBE: &str = "\u{E774}";
 
 pub fn strong() -> FontFamily {
     FontFamily::Name("strong".into())
@@ -283,8 +290,8 @@ fn visuals() -> Visuals {
     };
     v.menu_corner_radius = r;
     v.faint_bg_color = SURFACE;
-    v.extreme_bg_color = hex(0x101215); // text fields, slider rails
-    v.text_edit_bg_color = Some(hex(0x101215));
+    v.extreme_bg_color = WELL;
+    v.text_edit_bg_color = Some(WELL);
     v.hyperlink_color = ACCENT;
     v.warn_fg_color = ACCENT;
     v.error_fg_color = DANGER;

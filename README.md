@@ -78,8 +78,8 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 - **Rejouer une appli en direct** : le son d'un navigateur, d'un lecteur ou d'un jeu passe dans ton
   micro (Windows 10 2004 ou plus récent). Un navigateur est capté en entier, tous onglets compris. Le
   choix se fait sur des tuiles (icône, nom, titre d'une fenêtre) : d'abord les applis qui ont du son,
-  puis les autres applis ouvertes ; celle qui est choisie est entourée et son icône reste dans la
-  barre du bas. Une appli encore muette est captée à son premier son.
+  puis les autres applis ouvertes. Choisir une appli la rejoue aussitôt ; elle est entourée, et son
+  icône reste dans la colonne de droite. Une appli encore muette est captée à son premier son.
 - **Garder les 15 dernières secondes** de l'appli rejouée : elles deviennent un nouveau son, prêt à
   découper. Retirer ce son efface aussi son fichier.
 - **Les sons dans ton vrai micro** : un filtre Windows les ajoute au micro, et toutes les applis les
@@ -115,16 +115,22 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 
 ## La fenêtre
 
-- **En haut** : la recherche (Ctrl+F), le tri (« Mon ordre » permet de glisser les sons), l'ajout et
-  les réglages.
-- **À gauche** : tous les sons, les favoris, la bibliothèque en ligne et les catégories. Clic droit
-  sur une catégorie : son raccourci, qui joue un de ses sons au hasard.
-- **Au centre** : les sons, avec leur image. Un clic joue ; la barre orange suit la lecture et « ×2 »
-  compte les instances. Clic droit ou `•••` pour modifier. Ctrl ou Maj + clic pour sélectionner.
-- **Sous les sons**, quand quelque chose joue : les sons en cours, chacun avec son volume, sa
-  vitesse, sa position, sa boucle et sa pause.
-- **En bas** : la réduction de bruit (un clic pour la couper), l'appli à rejouer dans le micro avec
-  « Garder 15 s », le niveau envoyé aux autres, « M'écouter », les volumes et « Tout arrêter ».
+- **À gauche** : tous les sons, les favoris, la bibliothèque en ligne et les catégories (le `+` en crée
+  une). Clic droit sur une catégorie : son raccourci, qui joue un de ses sons au hasard. En bas, les
+  réglages, et un bouton quand une nouvelle version est publiée.
+- **Au centre, en haut** : la recherche (Ctrl+F), « Ajouter des sons » (fichiers, lien, Soundpad) et le
+  tri (« Mon ordre » permet de glisser les sons).
+- **Au centre** : les sons en tuiles, avec leur image, leur raccourci et leur étoile. Un clic joue ;
+  la barre orange suit la lecture et « ×2 » compte les instances. Clic droit ou `•••` pour modifier.
+  Ctrl ou Maj + clic pour sélectionner.
+- **À droite, en haut** : qui t'entend. « Les autres t'entendent », ou « Toi seul entends les sons »
+  avec le bouton qui règle le problème, le niveau envoyé aux autres et « M'écouter ».
+- **À droite, dessous** : les sons en cours (volume, vitesse, position, boucle, pause, et « Tout
+  arrêter »), les volumes « Pour moi » et « Pour les autres », la réduction de bruit de ta voix (un
+  clic pour la couper), et l'appli à rejouer dans le micro avec son volume, « Garder 15 s » et
+  « Couper ».
+- **Les réglages** tiennent sur une page, du plus important au moins important : ce que les autres
+  entendent, ta voix, la lecture des sons, les raccourcis globaux, le reste.
 
 ## Installation
 
@@ -141,11 +147,11 @@ dépôt, filtre micro compris.
 
 1. **Ajoute des sons** : « Importer depuis Soundpad » si tu l'utilisais, sinon glisse des fichiers
    ou des dossiers sur la fenêtre, ou colle (Ctrl+V) le lien d'un son.
-2. **Choisis comment les autres t'entendent** : Réglages, Envoi aux autres, **« Mon micro, avec le
-   filtre »**, puis « Installer le filtre ». Windows demande l'autorisation administrateur, et le son
+2. **Choisis comment les autres t'entendent** : Réglages, « Ce que les autres entendent », **« Mon micro,
+   avec le filtre »**, puis « Installer le filtre ». Windows demande l'autorisation administrateur, et le son
    du PC se coupe une seconde. Dans Discord, garde ton micro habituel.
 3. **Coupe la suppression de bruit de Discord** (Krisp) : elle prend la musique pour du bruit et
-   l'efface. À la place, coche dans Bruitage « Réduction de bruit sur ma voix ».
+   l'efface. À la place, allume dans Bruitage « Réduire le bruit de ma voix » (colonne de droite).
 4. **Donne des raccourcis à tes sons** : clic droit sur un son, « Raccourci clavier global ».
    Préfère le pavé numérique, Pause, F13 à F24 ou une combinaison avec Ctrl ou Alt : la touche
    choisie n'arrive plus aux autres applis tant que Bruitage est ouvert.
@@ -185,9 +191,9 @@ virtuel gratuit, que Discord écoute comme un micro.
 
 1. Installe [VB-Cable](https://vb-audio.com/Cable/) (`VBCABLE_Setup_x64.exe` en administrateur),
    puis redémarre le PC.
-2. Dans Bruitage, Réglages, Envoi aux autres : « CABLE Input ».
+2. Dans Bruitage, Réglages, « Ce que les autres entendent » : « Un câble virtuel (VB-Cable) ».
 3. Dans Discord, périphérique d'entrée : **« CABLE Output (VB-Audio Virtual Cable) »**.
-4. Ta voix passe alors par Bruitage : coche « Réduction de bruit sur ma voix » si besoin.
+4. Ta voix passe alors par Bruitage : allume « Réduire le bruit de ma voix » si besoin.
 
 ## Données et sauvegarde
 
@@ -214,11 +220,11 @@ et certificats compris). Aucune télémétrie.
 <details>
 <summary><strong>Les autres n'entendent pas mes sons.</strong></summary>
 
-- Mode filtre : Réglages, Envoi aux autres. Le cadre sous la liste dit sur quels micros le filtre
-  est actif, et s'il est en marche. Vérifie que Discord utilise l'un de ces micros.
+- Mode filtre : Réglages, « Ce que les autres entendent ». Le cadre dans « Mon micro, avec le filtre »
+  dit sur quels micros le filtre est actif, et s'il est en marche. Vérifie que Discord utilise l'un de ces micros.
 - Coupe la suppression de bruit de Discord (Krisp) : elle efface la musique.
 - Mode VB-Cable : dans Discord, l'entrée doit être « CABLE Output », pas ton micro.
-- Le vumètre « Ce que les autres entendent » doit bouger quand un son joue.
+- Le niveau de la carte « Les autres t'entendent » doit bouger quand un son joue.
 </details>
 
 <details>
@@ -301,7 +307,7 @@ Bruitage est écrit en Rust : [egui](https://github.com/emilk/egui) pour l'inter
 |---|---|
 | `src/main.rs` | Démarrage, une seule instance à la fois |
 | `src/state.rs` | L'état de l'appli et ses actions (lecture, sauvegarde, raccourcis, filtre), partagés entre la fenêtre et le fil des raccourcis : un raccourci joue même fenêtre fermée |
-| `src/ui/` | L'interface : `mod.rs` la fenêtre, `dialogs.rs` l'éditeur de son et les réglages, `widgets.rs` les pads et curseurs, `theme.rs` couleurs, polices et icône, `capture.rs` la saisie d'un raccourci, `tray.rs` l'icône de la zone de notification |
+| `src/ui/` | L'interface : `mod.rs` la fenêtre, `panel.rs` la colonne de droite, `dialogs.rs` l'éditeur de son et les réglages, `widgets.rs` les pads et curseurs, `theme.rs` couleurs, polices et icône, `capture.rs` la saisie d'un raccourci, `tray.rs` l'icône de la zone de notification |
 | `src/audio/decode.rs` | Fichier vers PCM stéréo 48 kHz, silence de début coupé, gain d'égalisation |
 | `src/audio/mixer.rs` | Les voix, rendues par chaque sortie avec son propre curseur |
 | `src/audio/engine.rs` | Cache de décodage, sorties, ta voix et sa réduction de bruit (RNNoise), limiteur, envoi au filtre micro au rythme de 48 kHz |
