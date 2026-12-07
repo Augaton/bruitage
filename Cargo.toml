@@ -11,7 +11,7 @@ cpal = "0.18"
 symphonia = { version = "0.6", features = ["all"] }
 symphonia-adapter-libopus = "0.3"
 rubato = "5"
-nnnoiseless = "0.5"
+nnnoiseless = { version = "0.5", default-features = false } # no CLI: it pulled clap and atty
 rfd = "0.17"
 raw-window-handle = "0.6"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
