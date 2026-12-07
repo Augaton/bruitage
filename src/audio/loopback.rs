@@ -170,6 +170,13 @@ pub fn is_running(app: &AppSource) -> bool {
 fn window_pids() -> Vec<u32> {
     unsafe extern "system" fn visit(window: HWND, found: LPARAM) -> BOOL {
         unsafe {
+            let mut pid = 0;
+            GetWindowThreadProcessId(window, Some(&mut pid));
+            // Asking our own window for its title waits for the interface thread, which on
+            // quit is itself waiting for the caller.
+            if pid == std::process::id() {
+                return true.into();
+            }
             let mut cloaked = 0u32; // hidden by Windows though "visible"
             let _ = DwmGetWindowAttribute(
                 window,
@@ -183,8 +190,6 @@ fn window_pids() -> Vec<u32> {
                 && cloaked == 0
                 && !tool
             {
-                let mut pid = 0;
-                GetWindowThreadProcessId(window, Some(&mut pid));
                 (*(found.0 as *mut Vec<u32>)).push(pid);
             }
         }
@@ -205,7 +210,7 @@ fn gather(processes: &Processes, heard: &[u32], windows: &[u32], skip: &[u32]) -
     let entry = |pid: u32, heard: bool| {
         let pid = tree_root(processes, pid);
         let exe = processes.get(&pid)?.1.clone();
-        let shell = !heard && SHELL.iter().any(|s| exe.eq_ignore_ascii_case(s));
+        let shell = SHELL.iter().any(|s| exe.eq_ignore_ascii_case(s));
         (pid != 0 && !shell && !skip.contains(&pid)).then_some(AppSource { exe, pid, heard })
     };
     let mut apps: Vec<AppSource> = heard
@@ -429,7 +434,7 @@ mod tests {
         ]
         .map(|(pid, exe)| (pid, (0, exe.to_string())))
         .into();
-        let apps = gather(&processes, &[2], &[1, 2, 3, 4, 5], &[5]);
+        let apps = gather(&processes, &[2, 1], &[1, 2, 3, 4, 5], &[5]); // the desktop made a sound too
         let seen: Vec<_> = apps.iter().map(|a| (a.exe.as_str(), a.heard)).collect();
         assert_eq!(
             seen,

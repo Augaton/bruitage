@@ -977,14 +977,15 @@ impl App {
                 .on_hover_text("Envoie la partie jouée de chacun dans la bibliothèque de tes amis")
                 .on_disabled_hover_text("Connecte-toi d’abord à la bibliothèque : « En ligne »");
             if share.clicked() {
-                let sounds = lib
-                    .sounds
-                    .iter()
-                    .filter(|s| self.selected.contains(&s.id))
-                    .cloned()
-                    .collect();
-                self.core.share_all(sounds);
-                self.selected.clear();
+                // In the order of the library, and asked first when it is more than one.
+                let chosen = lib.sounds.iter().filter(|s| self.selected.contains(&s.id));
+                if n > 1 {
+                    let ids = chosen.map(|s| s.id.clone()).collect();
+                    self.confirm = Some(Confirm::ShareSounds { ids });
+                } else {
+                    self.core.share_all(chosen.cloned().collect());
+                    self.selected.clear();
+                }
             }
             if danger(ui, "Retirer de la bibliothèque").clicked() {
                 self.confirm = Some(Confirm::RemoveSounds {

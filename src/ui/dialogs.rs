@@ -123,6 +123,7 @@ impl LinkDialog {
 pub enum Confirm {
     RemoveCategory { id: String, name: String },
     RemoveSounds { ids: Vec<String>, label: String }, // label: "« title »", or "12 sons"
+    ShareSounds { ids: Vec<String> },
 }
 
 fn dialog_frame() -> Frame {
@@ -1090,7 +1091,7 @@ impl App {
                         .count()
                 })
             }
-            Confirm::RemoveCategory { .. } => 0,
+            _ => 0,
         };
         let (title, text, verb) = match c {
             Confirm::RemoveCategory { name, .. } => (
@@ -1111,6 +1112,15 @@ impl App {
                 },
                 "Retirer",
             ),
+            Confirm::ShareSounds { ids } => (
+                format!("Partager {} sons avec tes amis ?", ids.len()),
+                "Ils seront ajoutés à la bibliothèque en ligne.",
+                "Partager",
+            ),
+        };
+        let fill = match c {
+            Confirm::ShareSounds { .. } => ACCENT,
+            _ => DANGER,
         };
         let (mut yes, mut no) = (false, false);
         Modal::new(Id::unique("confirm"))
@@ -1126,7 +1136,7 @@ impl App {
                     yes = ui
                         .add(
                             Button::new(RichText::new(verb).color(ACCENT_TEXT).family(strong()))
-                                .fill(DANGER)
+                                .fill(fill)
                                 .stroke(Stroke::NONE),
                         )
                         .clicked();
@@ -1161,6 +1171,13 @@ impl App {
             Some(Confirm::RemoveSounds { ids, .. }) => {
                 self.editor = None;
                 self.core.remove_sounds(&ids);
+            }
+            Some(Confirm::ShareSounds { ids }) => {
+                let sounds = self
+                    .core
+                    .read(|l| ids.iter().filter_map(|id| l.sound(id)).cloned().collect());
+                self.core.share_all(sounds);
+                self.selected.clear();
             }
             None => {}
         }

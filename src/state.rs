@@ -105,10 +105,21 @@ fn orphan_clips(removed: &[Sound], kept: &[Sound], dir: &Path) -> Vec<String> {
         .collect()
 }
 
-fn upload(server: &Server, sound: &Sound) -> Result<(), String> {
+/// What is sent for a sound: its file, or only the part kept.
+fn shared_audio(sound: &Sound) -> Result<Vec<u8>, String> {
     // Only what the app would open as a sound is ever sent.
     if !store::is_audio_path(Path::new(&sound.path)) {
         return Err("ce fichier ne peut pas être partagé".into());
+    }
+    if sound.start > 0.0 || sound.end.is_some() {
+        // What was cut away never leaves the computer.
+        let pcm = std::panic::catch_unwind(|| decode::decode(&sound.path))
+            .unwrap_or_else(|_| Err("fichier illisible".into()))?;
+        let audio = pcm.wav_between(sound.start, sound.end);
+        if audio.len() > link::MAX_SOUND_BYTES {
+            return Err("la partie gardée est trop longue".into());
+        }
+        return Ok(audio);
     }
     let size = std::fs::metadata(&sound.path)
         .map_err(|e| e.to_string())?
@@ -116,17 +127,12 @@ fn upload(server: &Server, sound: &Sound) -> Result<(), String> {
     if size > link::MAX_SOUND_BYTES as u64 {
         return Err("fichier trop gros".into());
     }
-    let cut = sound.start > 0.0 || sound.end.is_some();
-    let audio = if cut {
-        // What was cut away never leaves the computer.
-        let pcm = std::panic::catch_unwind(|| decode::decode(&sound.path))
-            .unwrap_or_else(|_| Err("fichier illisible".into()))?;
-        pcm.wav_between(sound.start, sound.end)
-    } else {
-        std::fs::read(&sound.path).map_err(|e| e.to_string())?
-    };
-    let id = server.upload(&sound.title, &audio).map_err(|e| {
-        if cut && e == "fichier trop gros" {
+    std::fs::read(&sound.path).map_err(|e| e.to_string())
+}
+
+fn upload(server: &Server, sound: &Sound, audio: &[u8]) -> Result<(), String> {
+    let id = server.upload(&sound.title, audio).map_err(|e| {
+        if e == "fichier trop gros" && (sound.start > 0.0 || sound.end.is_some()) {
             "la partie gardée est trop longue pour le serveur (environ 50 s au plus)".into()
         } else {
             e
@@ -1062,7 +1068,7 @@ impl Core {
     pub fn share(self: &Arc<Core>, sound: Sound) {
         self.toast(format!("Envoi de « {} »…", sound.title), false);
         self.with_server(move |core, server| {
-            upload(&server, &sound)?;
+            upload(&server, &sound, &shared_audio(&sound)?)?;
             core.toast(format!("« {} » partagé", sound.title), false);
             Ok(())
         });
@@ -1074,13 +1080,22 @@ impl Core {
         self.with_server(move |core, server| {
             let (mut sent, mut already, mut failures) = (0, 0, 0);
             for sound in &sounds {
-                match upload(&server, sound) {
+                // A bad file says nothing about the server: it does not count towards stopping.
+                let audio = match shared_audio(sound) {
+                    Ok(audio) => audio,
+                    Err(e) => {
+                        core.toast(format!("« {} » : {e}", sound.title), true);
+                        continue;
+                    }
+                };
+                match upload(&server, sound, &audio) {
                     Ok(()) => (sent, failures) = (sent + 1, 0),
                     Err(e) if e == "déjà présent" => (already, failures) = (already + 1, 0),
                     Err(e) => {
                         failures += 1;
                         core.toast(format!("« {} » : {e}", sound.title), true);
                         if failures == 3 {
+                            core.toast("Envoi arrêté après 3 échecs de suite", true);
                             break; // the server is down or full
                         }
                     }

@@ -77,7 +77,8 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 
 - **Rejouer une appli en direct** : le son d'un navigateur, d'un lecteur ou d'un jeu passe dans ton
   micro (Windows 10 2004 ou plus récent). Un navigateur est capté en entier, tous onglets compris. La liste
-  montre d'abord les applis qui ont du son, puis les autres applis ouvertes.
+  montre d'abord les applis qui ont du son, puis les autres applis ouvertes ; une appli encore muette
+  est captée à son premier son.
 - **Garder les 15 dernières secondes** de l'appli rejouée : elles deviennent un nouveau son, prêt à
   découper. Retirer ce son efface aussi son fichier.
 - **Les sons dans ton vrai micro** : un filtre Windows les ajoute au micro, et toutes les applis les

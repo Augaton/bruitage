@@ -6,8 +6,9 @@ huitième exécution de la CI pour la 0.3.
 ## 0.9 — 7 décembre 2026
 
 - **« Partager » n'envoie que la partie jouée** d'un son découpé.
-- **Partager plusieurs sons d'un coup** : sélectionne-les, puis « Partager ».
-- **Toutes les applis ouvertes** sont proposées à rejouer, même celles qui n'ont encore rien joué.
+- **Partager plusieurs sons d'un coup** : sélectionne-les, puis « Partager » ; une confirmation est demandée.
+- **Toutes les applis ouvertes** sont proposées à rejouer, même celles qui n'ont encore rien joué : la
+  capture démarre alors à leur premier son.
 - Corrigé : une sortie audio récalcitrante pouvait vider la liste des applis.
 
 ## 0.8 — 7 décembre 2026

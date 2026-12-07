@@ -572,6 +572,10 @@ pub fn send(
         };
         let status = number(WINHTTP_QUERY_STATUS_CODE).unwrap_or(0);
         if !(200..300).contains(&status) {
+            // Refused before the library could say why.
+            if code.is_some() && status == 413 {
+                return Err("fichier trop gros".into());
+            }
             // The shared library says why, in a few words.
             if code.is_some() && (400..500).contains(&status) {
                 let mut why = [0u8; 200];

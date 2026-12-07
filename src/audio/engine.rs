@@ -514,9 +514,10 @@ fn app_process(
     {
         return Some((exe.clone(), *pid));
     }
+    // Not before it plays: of two copies of a program, the silent one would be kept.
     let pid = loopback::list()
         .iter()
-        .find(|a| a.exe.eq_ignore_ascii_case(exe))
+        .find(|a| a.heard && a.exe.eq_ignore_ascii_case(exe))
         .map_or(0, |a| a.pid);
     Some((exe.clone(), pid))
 }
