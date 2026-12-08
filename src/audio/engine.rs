@@ -155,7 +155,8 @@ impl Shared {
             status: Arc::default(),
             failed: Default::default(),
             mic: Arc::default(),
-            extras: std::array::from_fn(|_| Arc::default()),
+            // With the filter they are read in bursts of 10 ms, like the application: same margin.
+            extras: std::array::from_fn(|_| Arc::new(MicPipe::new(APP_TARGET))),
             extra_levels: Arc::default(),
             app: Arc::new(MicPipe::new(APP_TARGET)),
             listen: Arc::new(MicPipe::new(APP_TARGET)),
