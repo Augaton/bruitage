@@ -205,6 +205,7 @@ pub struct Settings {
     pub hotkeys: GlobalHotkeys,
     pub close_to_tray: bool,
     pub tray_tip_shown: bool, // the notice "still running here" was shown once
+    pub install_offered: bool, // the offer to install was made once
     pub library_url: String,  // the friends' shared library, "" = none
     pub library_code: String, // the invitation code for it
 }
@@ -234,6 +235,7 @@ impl Default for Settings {
             hotkeys: GlobalHotkeys::default(),
             close_to_tray: true,
             tray_tip_shown: false,
+            install_offered: false,
             library_url: String::new(),
             library_code: String::new(),
         }
@@ -468,6 +470,7 @@ pub fn normalize_library(raw: &Value) -> Library {
         },
         close_to_tray: boolean(s.get("closeToTray")).unwrap_or(d.close_to_tray),
         tray_tip_shown: boolean(s.get("trayTipShown")) == Some(true),
+        install_offered: boolean(s.get("installOffered")) == Some(true),
         library_url: string(s.get("libraryUrl")).unwrap_or_default(),
         library_code: string(s.get("libraryCode")).unwrap_or_default(),
     };

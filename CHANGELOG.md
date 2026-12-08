@@ -26,6 +26,17 @@ huitième exécution de la CI pour la 0.3.
   son de Bruitage). Sa tuile est maintenant grisée, avec une explication et un bouton « Relancer
   Bruitage à part », qui le rouvre depuis l'Explorateur.
 - **Un message ne cache plus « Fermer »** : tant qu'une fenêtre est ouverte, il passe en bas à gauche.
+- **Installation** : au premier lancement, Bruitage propose de s'installer (une seule fois ; ensuite,
+  Réglages, « Installer… »). Il se copie dans `%LOCALAPPDATA%\Programs\Bruitage`, ajoute un raccourci
+  au menu Démarrer et une entrée dans « Applications installées », puis se relance depuis là. Sans
+  droits administrateur, et sans second fichier à publier : c'est le même exe. Le nom fixe
+  `Bruitage.exe` fait que les mises à jour remplacent le programme sur place. Le fichier téléchargé
+  n'est pas touché. « Lancer avec Windows » reste sur l'exe installé, même si tu relances un exe
+  téléchargé.
+- **Désinstallation** : « Applications installées », « Désinstaller » (ou `Bruitage.exe --uninstall`)
+  retire le programme, le raccourci, le lancement avec Windows et l'entrée de la liste. Elle propose
+  de retirer le filtre micro s'il est installé, et ne supprime ta bibliothèque et tes réglages que si
+  tu le demandes (non par défaut).
 - **Mise à jour depuis l'appli** : « Mettre à jour vers X » installe la nouvelle version au lieu
   d'ouvrir la page de téléchargement. Bruitage télécharge l'exe de la Release, vérifie sa taille et
   sa somme SHA-256 (celle que GitHub publie pour le fichier), puis se ferme et se relance. Une

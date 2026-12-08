@@ -103,7 +103,7 @@ fn target(current: &Path, version: &str) -> PathBuf {
 }
 
 /// `Bruitage.exe` -> `Bruitage.exe.old`.
-fn beside(path: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn beside(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(suffix);
     name.into()
@@ -124,7 +124,7 @@ fn error(what: &str, e: std::io::Error) -> String {
 
 /// A rename, tried again a few times when the file is held: an antivirus often keeps a handle on
 /// an exe it has just seen written, while it scans it.
-fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
     const BUSY: [i32; 3] = [5, 32, 33]; // access denied, sharing and lock violations
     let mut attempt = 0;
     loop {

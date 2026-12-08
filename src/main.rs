@@ -7,6 +7,7 @@ mod autostart;
 mod filter;
 mod hotkeys;
 mod images;
+mod installer;
 mod keys;
 mod link;
 mod model;
@@ -105,6 +106,10 @@ fn former_running() -> bool {
 }
 
 fn main() -> eframe::Result {
+    if std::env::args().any(|a| a == installer::UNINSTALL) {
+        installer::uninstall();
+        return Ok(());
+    }
     if former_running() || already_running() {
         return Ok(());
     }

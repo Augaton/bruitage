@@ -126,6 +126,7 @@ pub enum Confirm {
     RemoveCategory { id: String, name: String },
     RemoveSounds { ids: Vec<String>, label: String }, // label: "« title »", or "12 sons"
     ShareSounds { ids: Vec<String> },
+    Install,
 }
 
 fn dialog_frame() -> Frame {
@@ -782,7 +783,7 @@ impl App {
             Target::Sound | Target::Category => None,
         });
         let mut autostart = self.autostart;
-        let mut find = false;
+        let (mut find, mut install) = (false, false);
         let (filter_status, busy) = {
             let f = lock(&self.core.filter);
             (f.status.clone(), f.busy)
@@ -970,6 +971,18 @@ impl App {
                     rule(ui);
                     toggle_row(ui, &mut autostart, "Lancer avec Windows", "Rangé dans la zone de notification.");
                     rule(ui);
+                    if crate::installer::offered() {
+                        ui.label(RichText::new("Installer Bruitage").family(strong()).color(TEXT));
+                        hint(ui, "Sur cet ordinateur, pour ton compte : menu Démarrer, liste des applications, mises à jour depuis l’appli.");
+                        install = ui.button("Installer…").clicked();
+                        rule(ui);
+                    } else if crate::installer::installed() {
+                        hint(ui, "Bruitage est installé. Pour le désinstaller : Paramètres de Windows, Applications installées.");
+                        rule(ui);
+                    } else if crate::installer::installed_elsewhere() {
+                        hint(ui, "Bruitage est déjà installé : ouvre-le depuis le menu Démarrer. Cet exe-ci peut être supprimé.");
+                        rule(ui);
+                    }
                     ui.label(RichText::new("Bibliothèque").family(strong()).color(TEXT));
                     hint(ui, "Les sons, catégories et raccourcis de Soundpad. Son fichier est seulement lu, jamais modifié.");
                     import = ui.button("Importer depuis Soundpad").clicked();
@@ -1033,6 +1046,9 @@ impl App {
         }
         if let Some(action) = filter_action {
             self.core.run_filter(action);
+        }
+        if install {
+            self.confirm = Some(Confirm::Install);
         }
         if import {
             self.import_soundpad();
@@ -1245,9 +1261,14 @@ impl App {
                 "Ils seront ajoutés à la bibliothèque en ligne.",
                 "Partager",
             ),
+            Confirm::Install => (
+                "Installer Bruitage ?".to_string(),
+                "Bruitage se copie dans ton profil (sans droits administrateur), s’ajoute au menu Démarrer et à la liste des applications installées, puis se relance. Les mises à jour se font alors depuis l’appli. Ta bibliothèque et tes réglages ne bougent pas ; le fichier téléchargé reste où il est, tu pourras le supprimer.",
+                "Installer",
+            ),
         };
         let fill = match c {
-            Confirm::ShareSounds { .. } => ACCENT,
+            Confirm::ShareSounds { .. } | Confirm::Install => ACCENT,
             _ => DANGER,
         };
         let (mut yes, mut no) = (false, false);
@@ -1307,6 +1328,7 @@ impl App {
                 self.core.share_all(sounds);
                 self.selected.clear();
             }
+            Some(Confirm::Install) => self.core.install_app(),
             None => {}
         }
     }

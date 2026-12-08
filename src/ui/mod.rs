@@ -119,6 +119,7 @@ pub struct App {
     tray: Option<tray::Tray>,
     quitting: Arc<AtomicBool>, // "Quitter" in the icon's menu: the window closes for real
     hide_at_start: bool,       // launched with Windows: straight to the notification area
+    offer_install: bool,       // the first time, offer to install: at the first frame
     // In the notification area. eframe still runs the window's frames then (winit reports no
     // occlusion on Windows): nothing is built or drawn.
     hidden: Arc<AtomicBool>,
@@ -130,6 +131,9 @@ impl App {
         theme::dark_title_bar(cc);
         core.start(cc.egui_ctx.clone());
         let snap = Arc::new(core.snapshot());
+        let offer_install = !start_hidden
+            && crate::installer::offered()
+            && !core.read(|l| l.settings.install_offered);
         let quitting = Arc::new(AtomicBool::new(false));
         let hidden = Arc::new(AtomicBool::new(false));
         let tray = {
@@ -194,6 +198,7 @@ impl App {
             visible: Vec::new(),
             visible_for: None,
             hide_at_start: start_hidden && tray.is_some(),
+            offer_install,
             tray,
             quitting,
             hidden,
@@ -1478,6 +1483,12 @@ impl eframe::App for App {
             self.finish_capture(result);
         }
         self.toasts.extend(self.core.take_toasts());
+        if std::mem::take(&mut self.offer_install) {
+            // Once: whatever the answer, it is not asked again. The settings keep the way.
+            self.confirm = Some(Confirm::Install);
+            self.core.edit(|l| l.settings.install_offered = true);
+            self.core.save();
+        }
         for id in self.core.take_new_pictures() {
             images::path(&id).map(|p| self.covers.remove(&p));
         }

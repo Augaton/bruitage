@@ -135,10 +135,16 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 ## Installation
 
 1. Télécharge `Bruitage-<version>.exe` dans les
-   [Releases](https://github.com/Augaton/bruitage/releases/latest). C'est un seul exe, sans
-   installation, pour Windows 10 et 11 en 64 bits.
+   [Releases](https://github.com/Augaton/bruitage/releases/latest). C'est un seul exe, pour Windows
+   10 et 11 en 64 bits.
 2. Lance-le. Il n'est pas signé : Windows SmartScreen peut afficher « Windows a protégé votre
    ordinateur ». Clique sur « Informations complémentaires », puis « Exécuter quand même ».
+
+3. Au premier lancement, Bruitage propose de **s'installer** : il se copie dans ton profil
+   (`%LOCALAPPDATA%\Programs\Bruitage`), s'ajoute au menu Démarrer et à « Applications installées »,
+   puis se relance. Pas de droits administrateur. Tu peux refuser : l'exe marche tel quel, sans
+   installation (Réglages, « Installer… » le propose de nouveau). Le fichier téléchargé n'est pas
+   touché : tu peux le supprimer après l'installation.
 
 Chaque version publiée est compilée et testée par la [CI](.github/workflows/ci.yml) à partir de ce
 dépôt, filtre micro compris.
@@ -280,6 +286,13 @@ chaque mise à jour faite depuis l'appli : le fichier qu'elle écrit n'est pas m
 
 ## Désinstaller
 
+**Si tu as installé Bruitage** : quitte l'appli (clic droit sur son icône, « Quitter »), puis
+Paramètres de Windows, Applications installées, Bruitage, Désinstaller. Une fenêtre propose de
+retirer le filtre micro s'il est installé (chaque micro retrouve alors l'effet qu'il avait avant), et
+de supprimer ta bibliothèque et tes réglages (non par défaut : ils sont retrouvés si tu réinstalles).
+
+**Si tu utilises l'exe seul** :
+
 1. Si tu as installé le filtre : Réglages, « Retirer le filtre ». Chaque micro retrouve l'effet
    qu'il avait avant.
 2. Décoche « Lancer avec Windows », puis quitte l'appli (clic droit sur son icône, « Quitter »).
@@ -333,6 +346,7 @@ Bruitage est écrit en Rust : [egui](https://github.com/emilk/egui) pour l'inter
 | `src/link.rs` | Un son depuis un lien : trouvé dans la page (schema.org, puis Open Graph), téléchargé en HTTPS seulement par WinHTTP, plafonné, gardé seulement s'il se décode |
 | `src/images.rs`, `src/online.rs`, `server/` | Les images des sons, la bibliothèque entre amis et son serveur |
 | `src/autostart.rs` | Le lancement avec Windows (clé `Run` de l'utilisateur) |
+| `src/installer.rs` | L'installation pour l'utilisateur (copie dans `%LOCALAPPDATA%\Programs\Bruitage`, raccourci du menu Démarrer, entrée de « Applications installées ») et `--uninstall` |
 | `src/update.rs` | La mise à jour : lecture de la dernière Release, vérification de la somme SHA-256, remplacement de l'exe (celui qui tourne passe en `.old`, Windows le permet) |
 | `src/relaunch.rs` | Relancer l'exe par l'Explorateur une fois l'instance fermée (mise à jour, ou « Relancer Bruitage à part ») |
 | `src/model.rs`, `src/keys.rs`, `src/soundpad.rs`, `src/store.rs` | La bibliothèque, les noms de touches, l'import Soundpad, les fichiers |

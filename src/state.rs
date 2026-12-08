@@ -249,6 +249,7 @@ impl Core {
             core.detect_cable();
             crate::autostart::follow_exe();
             update::clean();
+            crate::installer::refresh();
             core.repaint();
             core.check_update();
         });
@@ -1269,6 +1270,32 @@ impl Core {
         thread::spawn(move || {
             match update::install(&release) {
                 Ok(()) => core.restart.store(true, Ordering::SeqCst), // stays busy until it closes
+                Err(e) => {
+                    core.installing.store(false, Ordering::SeqCst);
+                    core.toast(e, true);
+                }
+            }
+            core.repaint();
+        });
+    }
+
+    /// Installs this exe for the current user, then starts the installed one: like an update,
+    /// the window closes once it is done.
+    pub fn install_app(self: &Arc<Core>) {
+        if self.installing.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let core = self.clone();
+        thread::spawn(move || {
+            let done = crate::installer::install()
+                .map_err(|e| format!("Installation impossible : {e}"))
+                .and_then(|exe| {
+                    crate::relaunch::into(&exe).map_err(|e| {
+                        format!("Bruitage est installé, mais la relance a échoué ({e}) : ouvre-le depuis le menu Démarrer.")
+                    })
+                });
+            match done {
+                Ok(()) => core.restart.store(true, Ordering::SeqCst),
                 Err(e) => {
                     core.installing.store(false, Ordering::SeqCst);
                     core.toast(e, true);
