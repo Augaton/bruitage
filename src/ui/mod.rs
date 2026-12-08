@@ -1333,9 +1333,15 @@ impl App {
             ctx.request_repaint_after(d);
         }
         let mut dismiss = None;
+        // At the bottom of the sounds, left of the right column; at the bottom left while a
+        // dialog is open, where its buttons are not.
+        let anchor = if self.dialog_open() {
+            (Align2::LEFT_BOTTOM, vec2(16.0, -16.0))
+        } else {
+            (Align2::RIGHT_BOTTOM, vec2(-(MICRO_WIDTH + 16.0), -16.0))
+        };
         egui::Area::new(Id::unique("toasts"))
-            // At the bottom of the sounds, left of the right column.
-            .anchor(Align2::RIGHT_BOTTOM, vec2(-(MICRO_WIDTH + 16.0), -16.0))
+            .anchor(anchor.0, anchor.1)
             .order(egui::Order::Tooltip)
             .show(ctx, |ui| {
                 ui.set_max_width(380.0);

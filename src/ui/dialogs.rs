@@ -1,4 +1,5 @@
 // The sound editor, the settings, and confirmations.
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use eframe::egui::{
@@ -253,7 +254,7 @@ impl App {
         }
         let chosen = self.core.app_source().or_else(|| self.app_choice.clone());
         let apps = &self.apps;
-        let (mut picked, mut close) = (None, false);
+        let (mut picked, mut close, mut relaunch) = (None, false, false);
         Modal::new(Id::unique("app-picker")).frame(dialog_frame()).backdrop_color(egui::Color32::from_black_alpha(150)).show(ctx, |ui| {
             ui.set_width(496.0);
             ui.label(RichText::new("Quelle appli diffuser ?").heading());
@@ -263,6 +264,27 @@ impl App {
                 "Bruitage rejoue aussitôt tout le son de l’appli choisie, pas celui d’une seule fenêtre. Évite ton logiciel d’appel : les autres s’entendraient eux-mêmes.",
             );
             ui.add_space(12.0);
+            // What started Bruitage holds it in its tree: it cannot be replayed without its own
+            // sound. Said once, with the way out, rather than a tile that silently does nothing.
+            let launchers: Vec<_> = apps
+                .iter()
+                .filter(|a| a.launcher)
+                .map(|a| a.label())
+                .collect();
+            if !launchers.is_empty() {
+                let names = launchers.join(" et ");
+                let (verb, text) = if launchers.len() > 1 {
+                    ("ont lancé", "Les rejouer reprendrait aussi le son de Bruitage : leurs tuiles sont grisées. Relancé depuis l’Explorateur, Bruitage ne dépend plus d’eux.")
+                } else {
+                    ("a lancé", "Le rejouer reprendrait aussi le son de Bruitage : sa tuile est grisée. Relancé depuis l’Explorateur, Bruitage ne dépend plus de lui.")
+                };
+                card(ui, |ui| {
+                    ui.label(RichText::new(format!("{names} {verb} Bruitage")).family(strong()));
+                    hint(ui, text);
+                    relaunch = ui.button("Relancer Bruitage à part").clicked();
+                });
+                ui.add_space(12.0);
+            }
             if apps.is_empty() {
                 hint(ui, "Aucune appli ouverte.");
             }
@@ -281,7 +303,12 @@ impl App {
                         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                         for (a, icon) in apps.iter().zip(&icons).filter(|(a, _)| a.heard == heard) {
                             let on = chosen.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(&a.exe));
-                            if app_tile(ui, &a.label(), &a.title, icon.as_ref(), on).clicked() {
+                            let clicked = ui
+                                .add_enabled_ui(!a.launcher, |ui| {
+                                    app_tile(ui, &a.label(), &a.title, icon.as_ref(), on).clicked()
+                                })
+                                .inner;
+                            if clicked {
                                 picked = Some(a.exe.clone());
                             }
                         }
@@ -294,7 +321,12 @@ impl App {
                 close = ui.button("Fermer").clicked();
             });
         });
-        if let Some(exe) = picked {
+        if relaunch {
+            match loopback::relaunch_apart() {
+                Ok(()) => self.quitting.store(true, Ordering::Relaxed),
+                Err(e) => self.core.toast(format!("Relance impossible : {e}"), true),
+            }
+        } else if let Some(exe) = picked {
             // Choosing is sending: the picker only opens when the others can hear you.
             self.core.set_app_source(Some(exe.clone()));
             self.app_choice = Some(exe);
@@ -302,6 +334,16 @@ impl App {
         } else if close || escape {
             self.app_picker = false;
         }
+    }
+
+    /// A dialog is open: it covers the middle of the window.
+    pub(super) fn dialog_open(&self) -> bool {
+        self.editor.is_some()
+            || self.settings
+            || self.link.is_some()
+            || self.category_hotkey.is_some()
+            || self.confirm.is_some()
+            || self.app_picker
     }
 
     fn escape(&self, ctx: &Context) -> bool {

@@ -2,6 +2,9 @@
 // and later): only that application and its child processes, whatever output it uses.
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
+use std::os::windows::process::CommandExt;
+use std::path::Path;
+use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -45,6 +48,9 @@ pub struct AppSource {
     pub pid: u32,      // the root of its process tree
     pub heard: bool,   // it has played sound
     pub title: String, // the title of one of its windows, "" if it has none
+    /// It started this app (a browser that ran the downloaded exe, say): its tree holds this
+    /// app, so replaying it would take this app's own sounds along. Shown, but not offered.
+    pub launcher: bool,
 }
 
 impl AppSource {
@@ -204,22 +210,30 @@ fn open_windows() -> Vec<(u32, String)> {
     windows
 }
 
-/// One entry per application, those that have played first, each group by name. `skip` holds
-/// this app and whatever launched it: capturing them would loop its own sounds.
+/// One entry per application, those that have played first, each group by name. `lineage` is
+/// this app, then whatever launched it, then what launched that: this app is left out, and the
+/// others are marked `launcher`, since capturing their tree would loop its own sounds.
 fn gather(
     processes: &Processes,
     heard: &[u32],
     windows: &[(u32, String)],
-    skip: &[u32],
+    lineage: &[u32],
 ) -> Vec<AppSource> {
     // The desktop and the frame around Store apps: not applications to replay. The desktop's
     // tree would hold nearly everything.
     const SHELL: [&str; 2] = ["explorer.exe", "applicationframehost.exe"];
+    // This app's own name, whatever its pid: a copy of it that started this one is no app either.
+    let me = lineage
+        .first()
+        .and_then(|p| processes.get(p))
+        .map(|(_, exe)| exe.as_str());
     let entry = |pid: u32, heard: bool, title: &str| {
         let pid = tree_root(processes, pid);
         let exe = processes.get(&pid)?.1.clone();
         let shell = SHELL.iter().any(|s| exe.eq_ignore_ascii_case(s));
-        (pid != 0 && !shell && !skip.contains(&pid)).then(|| AppSource {
+        let own = lineage.first() == Some(&pid) || me.is_some_and(|m| m.eq_ignore_ascii_case(&exe));
+        (pid != 0 && !shell && !own).then(|| AppSource {
+            launcher: lineage.contains(&pid),
             exe,
             pid,
             heard,
@@ -235,7 +249,8 @@ fn gather(
                 .filter_map(|(pid, title)| entry(*pid, false, title)),
         )
         .collect();
-    apps.sort_by_key(|a| (a.exe.to_lowercase(), !a.heard, a.pid));
+    // One tile per name: of two instances, the one that can be captured is the one kept.
+    apps.sort_by_key(|a| (a.exe.to_lowercase(), a.launcher, !a.heard, a.pid));
     // The entry kept is the one that played, which has no window of its own: it takes the title
     // of the first window of the name (the topmost: the sort is stable).
     apps.dedup_by(|dup, kept| {
@@ -247,6 +262,50 @@ fn gather(
     });
     apps.sort_by_key(|a| !a.heard); // stable: the names stay in order
     apps
+}
+
+/// The process to capture for the application named `exe`: the one that has played, and that
+/// did not start this app. The only place that turns a name back into a process, so what the
+/// picker dims is also what the engine refuses: capturing the launcher loops this app's sound.
+pub fn playing(apps: &[AppSource], exe: &str) -> Option<u32> {
+    apps.iter()
+        .find(|a| a.heard && !a.launcher && a.exe.eq_ignore_ascii_case(exe))
+        .map(|a| a.pid)
+}
+
+/// The script that starts `exe` again through Explorer, once the process `pid` has exited: the
+/// Explorer is the parent of what the user opens by hand, so nothing that launched this app
+/// is left above it. Waiting for the exit matters: the instance still closing holds the app's
+/// mutex, and a new one started too early would just leave.
+fn relaunch_script(pid: u32, exe: &Path) -> String {
+    format!(
+        "Wait-Process -Id {pid} -Timeout 60 -ErrorAction SilentlyContinue; \
+         Start-Process -FilePath explorer.exe -ArgumentList ('\"' + {} + '\"')",
+        crate::filter::quote(exe)
+    )
+}
+
+/// Starts this app again, apart from what launched it, once this instance has closed. The
+/// caller closes the window right after.
+pub fn relaunch_apart() -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    relaunch_after(std::process::id(), &exe)
+}
+
+fn relaunch_after(pid: u32, exe: &Path) -> Result<(), String> {
+    Command::new(crate::filter::powershell())
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            &relaunch_script(pid, exe),
+        ])
+        .creation_flags(crate::filter::CREATE_NO_WINDOW)
+        .spawn()
+        .map(drop)
+        .map_err(|e| e.to_string())
 }
 
 /// The applications running: those that have played sound, then the other open ones.
@@ -493,8 +552,137 @@ mod tests {
                 pid: 2,
                 heard: true,
                 title: "YouTube".into(),
+                launcher: false,
             }]
         );
+    }
+
+    #[test]
+    fn the_app_that_launched_this_one_is_shown_but_marked() {
+        // Waterfox ran the downloaded exe: Bruitage (4) is a child of its main process (2),
+        // which also holds the audio session. A second Waterfox (6) is not in the line.
+        let processes: Processes = [
+            (1, (0, "explorer.exe")),
+            (2, (1, "waterfox.exe")),
+            (3, (2, "waterfox.exe")),
+            (4, (2, "bruitage.exe")),
+            (6, (1, "waterfox.exe")),
+            (7, (1, "vlc.exe")),
+        ]
+        .map(|(pid, (parent, exe))| (pid, (parent, exe.to_string())))
+        .into();
+        let line = lineage(&processes, 4);
+        assert_eq!(line, [4, 2, 1]);
+        let windows = [(2, "Release".to_string()), (7, "Film".to_string())];
+        let apps = gather(&processes, &[3, 4, 7], &windows, &line);
+        let seen: Vec<_> = apps
+            .iter()
+            .map(|a| (a.exe.as_str(), a.pid, a.heard, a.launcher))
+            .collect();
+        // This app and the desktop are gone; Waterfox is there, marked, and still told apart.
+        assert_eq!(
+            seen,
+            [("vlc.exe", 7, true, false), ("waterfox.exe", 2, true, true)]
+        );
+        assert_eq!(apps[1].title, "Release");
+        // With a second Waterfox the one that can be captured is the one offered.
+        let windows = [(2, "Release".to_string()), (6, "Autre".to_string())];
+        let apps = gather(&processes, &[3, 6], &windows, &line);
+        let seen: Vec<_> = apps
+            .iter()
+            .map(|a| (a.exe.as_str(), a.pid, a.launcher))
+            .collect();
+        assert_eq!(seen, [("waterfox.exe", 6, false)]);
+        // Started by a copy of itself: that copy is not an app to replay either.
+        let copy: Processes = [
+            (1, (0, "explorer.exe")),
+            (2, (1, "Bruitage-0.10.exe")),
+            (3, (2, "Bruitage-0.10.exe")),
+        ]
+        .map(|(pid, (parent, exe))| (pid, (parent, exe.to_string())))
+        .into();
+        let apps = gather(
+            &copy,
+            &[2, 3],
+            &[(2, "Bruitage".to_string())],
+            &lineage(&copy, 3),
+        );
+        assert!(apps.is_empty(), "{apps:?}");
+    }
+
+    #[test]
+    fn the_launcher_is_never_the_process_to_capture() {
+        let app = |pid, heard, launcher| AppSource {
+            exe: "waterfox.exe".into(),
+            pid,
+            heard,
+            title: String::new(),
+            launcher,
+        };
+        // Only the launcher plays: nothing to capture, whatever the case of the name.
+        assert_eq!(playing(&[app(2, true, true)], "Waterfox.exe"), None);
+        // A silent one is not captured before it plays.
+        assert_eq!(playing(&[app(6, false, false)], "waterfox.exe"), None);
+        assert_eq!(playing(&[app(6, true, false)], "WATERFOX.EXE"), Some(6));
+        assert_eq!(playing(&[], "waterfox.exe"), None);
+    }
+
+    /// Runs the real command: a program with a space in its path, started after a process that
+    /// is already gone, must come up as a child of Explorer. Opens a window for a moment, hence
+    /// ignored by default: `cargo test -- --ignored the_relaunch_really`.
+    #[test]
+    #[ignore = "starts a real program through Explorer"]
+    fn the_relaunch_really_starts_the_program_under_explorer() {
+        let mut gone = Command::new("cmd").args(["/c", "exit"]).spawn().unwrap();
+        let dead = gone.id();
+        gone.wait().unwrap();
+        let dir = std::env::temp_dir().join("bruitage relaunch test");
+        std::fs::create_dir_all(&dir).unwrap();
+        // A copy of cmd.exe: it runs from anywhere, and its name is not that of any real program.
+        let name = "relaunch probe.exe";
+        let exe = dir.join(name);
+        std::fs::copy(r"C:\Windows\System32\cmd.exe", &exe).unwrap();
+        relaunch_after(dead, &exe).unwrap();
+        let mut found = None;
+        for _ in 0..60 {
+            thread::sleep(Duration::from_millis(250));
+            let all = processes();
+            found = all
+                .iter()
+                .find(|(_, (parent, e))| {
+                    e.eq_ignore_ascii_case(name)
+                        && all
+                            .get(parent)
+                            .is_some_and(|(_, p)| p.eq_ignore_ascii_case("explorer.exe"))
+                })
+                .map(|(pid, _)| *pid);
+            if found.is_some() {
+                break;
+            }
+        }
+        if let Some(pid) = found {
+            let _ = Command::new("taskkill")
+                .args(["/F", "/PID", &pid.to_string()])
+                .output();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(found.is_some(), "no {name} started under explorer.exe");
+    }
+
+    #[test]
+    fn the_relaunch_waits_for_the_exit_and_quotes_the_path() {
+        let exe = Path::new(r"C:\Users\O'Neil\Apps & more\Bruitage.exe");
+        let script = relaunch_script(4242, exe);
+        // Waits for this very process, then hands the quoted path to Explorer.
+        assert!(script.starts_with("Wait-Process -Id 4242 "), "{script}");
+        assert!(script.contains("-FilePath explorer.exe"), "{script}");
+        // The apostrophe is doubled inside the PowerShell string; the path stays in quotes.
+        assert!(
+            script.contains(r"'C:\Users\O''Neil\Apps & more\Bruitage.exe'"),
+            "{script}"
+        );
+        assert!(script.contains(r#"('"' + 'C:"#), "{script}");
+        assert!(script.ends_with(r#"+ '"')"#), "{script}");
     }
 
     #[test]

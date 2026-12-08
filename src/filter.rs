@@ -51,7 +51,7 @@ fn outdated() -> bool {
     DLL.is_some_and(has_mark) && fs::read(installed).is_ok_and(|dll| !has_mark(&dll))
 }
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const TAMPERED: u32 = 3; // the launcher's exit code when the script on disk is not ours
 /// mic-filter.ps1's exit codes for its known errors.
 const SCRIPT_ERRORS: [(u32, &str); 4] = [
@@ -76,7 +76,7 @@ fn sha256(data: &[u8]) -> String {
 }
 
 /// System32's PowerShell, never one found next to the exe or on the PATH.
-fn powershell() -> PathBuf {
+pub(crate) fn powershell() -> PathBuf {
     let mut buf = [0u16; 260];
     let n = unsafe { GetSystemDirectoryW(Some(&mut buf)) } as usize;
     let system = if n > 0 && n < buf.len() {
@@ -136,7 +136,7 @@ impl Drop for Staged {
 }
 
 /// A PowerShell single-quoted string.
-fn quote(p: &Path) -> String {
+pub(crate) fn quote(p: &Path) -> String {
     format!("'{}'", p.to_string_lossy().replace('\'', "''"))
 }
 

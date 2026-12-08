@@ -235,6 +235,15 @@ une autre touche.
 </details>
 
 <details>
+<summary><strong>Mon navigateur (ou une autre appli) est grisé dans « Choisir une appli ».</strong></summary>
+
+C'est l'appli qui a lancé Bruitage, par exemple le navigateur d'où tu as ouvert le fichier
+téléchargé. Bruitage en fait partie : la rejouer reprendrait son propre son. Clique sur « Relancer
+Bruitage à part » dans la fenêtre du choix, ou ferme Bruitage et rouvre-le en double-cliquant sur
+son fichier dans l'Explorateur.
+</details>
+
+<details>
 <summary><strong>Mon raccourci empêche cette touche de marcher ailleurs.</strong></summary>
 
 C'est le prix d'un raccourci global : Windows le donne à Bruitage avant les autres applis. Prends

@@ -21,6 +21,11 @@ huitième exécution de la CI pour la 0.3.
 - **Un câble réglé mais introuvable** est dit comme tel (« Le câble X est introuvable : est-il
   branché, ou installé ? »), au lieu de « Aucun envoi n'est réglé ».
 - **Une ligne de réglage répond au clic sur toute sa largeur**, pas seulement sur son interrupteur.
+- **L'appli qui a lancé Bruitage n'a plus l'air d'avoir disparu** : lancé depuis le navigateur qui
+  l'a téléchargé, Bruitage était absent de la liste de ce navigateur (le rejouer reprendrait aussi le
+  son de Bruitage). Sa tuile est maintenant grisée, avec une explication et un bouton « Relancer
+  Bruitage à part », qui le rouvre depuis l'Explorateur.
+- **Un message ne cache plus « Fermer »** : tant qu'une fenêtre est ouverte, il passe en bas à gauche.
 
 ## 0.9 — 7 décembre 2026
 

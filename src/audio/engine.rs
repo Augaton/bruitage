@@ -510,11 +510,9 @@ fn app_process(
     {
         return Some((exe.clone(), *pid));
     }
-    // Not before it plays: of two copies of a program, the silent one would be kept.
-    let pid = loopback::list()
-        .iter()
-        .find(|a| a.heard && a.exe.eq_ignore_ascii_case(exe))
-        .map_or(0, |a| a.pid);
+    // Not before it plays: of two copies of a program, the silent one would be kept. Never the
+    // one that started this app: its tree holds this app's own sound.
+    let pid = loopback::playing(&loopback::list(), exe).unwrap_or(0);
     Some((exe.clone(), pid))
 }
 

@@ -421,7 +421,7 @@ pub const TILE: Vec2 = vec2(152.0, 104.0);
 const TILE_ICON: f32 = 40.0;
 
 /// One application of the picker: its icon, its name, the title of one of its windows. The
-/// `selected` one is the one sent now.
+/// `selected` one is the one sent now. In a disabled `ui` it is dimmed and does not answer.
 pub fn app_tile(
     ui: &mut Ui,
     name: &str,
@@ -436,7 +436,7 @@ pub fn app_tile(
         } else {
             format!("{name}, {title}")
         };
-        let mut info = WidgetInfo::labeled(Role::Button, true, label);
+        let mut info = WidgetInfo::labeled(Role::Button, resp.enabled(), label);
         info.selected = selected.then_some(true);
         info
     });
@@ -1136,7 +1136,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tile_is_chosen_with_the_keyboard_and_only_the_focused_one() {
+    fn a_tile_is_chosen_with_the_keyboard_and_a_dimmed_one_is_skipped() {
         let ctx = egui::Context::default();
         let mut chosen = Vec::new();
         let mut frame = |key: Option<egui::Key>| {
@@ -1156,8 +1156,16 @@ mod tests {
             };
             let mut out = ctx.run_ui(input, |ui| {
                 // A title, none, and the one already chosen: each must lay out and answer alike.
-                for (name, title, on) in [("Spotify", "Premium", false), ("Steam", "", true)] {
-                    if app_tile(ui, name, title, None, on).clicked() {
+                // The first one, dimmed, is skipped by the keyboard and never chosen.
+                for (name, title, on, enabled) in [
+                    ("Waterfox", "Release", false, false),
+                    ("Spotify", "Premium", false, true),
+                    ("Steam", "", true, true),
+                ] {
+                    let clicked = ui
+                        .add_enabled_ui(enabled, |ui| app_tile(ui, name, title, None, on).clicked())
+                        .inner;
+                    if clicked {
                         chosen.push(name);
                     }
                 }
