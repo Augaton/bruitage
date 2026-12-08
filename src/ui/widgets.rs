@@ -793,23 +793,18 @@ pub fn step_card(ui: &mut Ui, number: Option<u32>, title: &str, content: impl Fn
         });
 }
 
-/// An on/off switch. `label` is its accessible name.
-pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
+const SWITCH: Vec2 = vec2(40.0, 22.0);
+
+/// The drawing of a switch: its rail, its knob, and a ring when it has the focus.
+fn paint_switch(ui: &Ui, rect: Rect, on: bool, focused: bool) {
     let enabled = ui.is_enabled();
-    let (rect, mut resp) = ui.allocate_exact_size(vec2(40.0, 22.0), Sense::click());
-    if resp.clicked() {
-        *on = !*on;
-        resp.mark_changed();
-    }
-    let value = *on;
-    resp.widget_info(|| WidgetInfo::selected(Role::Switch, enabled, value, label));
-    let (rail, knob) = if value {
+    let (rail, knob) = if on {
         (ACCENT, ACCENT_TEXT)
     } else {
         (LINE_STRONG, TEXT)
     };
     let fade = |c: Color32| if enabled { c } else { c.gamma_multiply(0.4) };
-    let x = if value {
+    let x = if on {
         rect.right() - 11.0
     } else {
         rect.left() + 11.0
@@ -817,7 +812,7 @@ pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     let p = ui.painter();
     p.rect_filled(rect, 11, fade(rail));
     p.circle_filled(pos2(x, rect.center().y), 9.0, fade(knob));
-    if resp.has_focus() {
+    if focused {
         p.rect_stroke(
             rect.expand(2.0),
             13,
@@ -825,6 +820,19 @@ pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
             StrokeKind::Outside,
         );
     }
+}
+
+/// An on/off switch. `label` is its accessible name.
+pub fn switch(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
+    let enabled = ui.is_enabled();
+    let (rect, mut resp) = ui.allocate_exact_size(SWITCH, Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let value = *on;
+    resp.widget_info(|| WidgetInfo::selected(Role::Switch, enabled, value, label));
+    paint_switch(ui, rect, value, resp.has_focus());
     resp
 }
 
@@ -905,11 +913,11 @@ pub fn rule(ui: &mut Ui) {
     ui.painter().rect_filled(rect, 0, LINE);
 }
 
-/// A row with its switch on the right: what it does and, under it, in smaller type, why.
-/// True when it was flipped.
+/// A row with its switch on the right: what it does and, under it, in smaller type, why. The
+/// whole row answers a click, not only the switch. True when it was flipped.
 pub fn toggle_row(ui: &mut Ui, on: &mut bool, title: &str, sub: &str) -> bool {
-    const SWITCH: Vec2 = vec2(40.0, 22.0);
     const GAP: f32 = 16.0;
+    let enabled = ui.is_enabled();
     let row = ui.available_rect_before_wrap();
     let text = ui
         .allocate_ui(vec2((row.width() - SWITCH.x - GAP).max(1.0), 0.0), |ui| {
@@ -922,9 +930,28 @@ pub fn toggle_row(ui: &mut Ui, on: &mut bool, title: &str, sub: &str) -> bool {
         .response
         .rect;
     let at = Rect::from_center_size(pos2(row.right() - SWITCH.x / 2.0, text.center().y), SWITCH);
-    // A child of its own: the room of the row is the text's, not the switch's.
-    let mut side = ui.new_child(egui::UiBuilder::new().max_rect(at));
-    switch(&mut side, on, title).changed()
+    // Painted, not a widget: the row is the widget, so the room of the switch is the text's.
+    let hit = Rect::from_min_max(
+        pos2(row.left(), text.top().min(at.top())),
+        pos2(row.right(), text.bottom().max(at.bottom())),
+    )
+    .expand2(vec2(0.0, 4.0));
+    let mut resp = ui.interact(
+        hit,
+        ui.make_persistent_id(("toggle", title)),
+        Sense::click(),
+    );
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let value = *on;
+    resp.widget_info(|| WidgetInfo::selected(Role::Switch, enabled, value, title));
+    if enabled && resp.hovered() {
+        ui.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    paint_switch(ui, at, value, resp.has_focus());
+    resp.changed()
 }
 
 /// One choice among several, as a box with a title and a line to explain it. `chosen` fills the
@@ -1248,7 +1275,7 @@ mod tests {
     }
 
     #[test]
-    fn a_toggle_row_flips_when_its_switch_is_clicked_even_on_two_lines() {
+    fn a_toggle_row_flips_on_a_click_anywhere_in_the_row_and_nowhere_else() {
         let ctx = egui::Context::default();
         let (mut on, row) = (false, std::cell::Cell::new(Rect::NOTHING));
         let frame = |events: Vec<egui::Event>, on: &mut bool| {
@@ -1264,32 +1291,27 @@ mod tests {
             out.textures_delta.clear();
         };
         frame(Vec::new(), &mut on);
-        // The switch sits at the right end of the row, level with the middle of the two lines.
         let row = row.get();
-        let at = pos2(row.right() - 20.0, row.top() + 16.0);
-        let button = |pressed| egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        frame(vec![egui::Event::PointerMoved(at)], &mut on);
-        frame(vec![button(true)], &mut on);
-        frame(vec![button(false)], &mut on);
-        assert!(on);
-        // Beside the switch, on the text: nothing happens.
-        let text = pos2(row.left() + 20.0, row.top() + 8.0);
-        frame(vec![egui::Event::PointerMoved(text)], &mut on);
-        for pressed in [true, false] {
-            let click = egui::Event::PointerButton {
-                pos: text,
+        let click = |at: egui::Pos2, on: &mut bool| {
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
                 button: egui::PointerButton::Primary,
                 pressed,
                 modifiers: egui::Modifiers::NONE,
             };
-            frame(vec![click], &mut on);
-        }
-        assert!(on, "a click on the text must leave the switch alone");
+            frame(vec![egui::Event::PointerMoved(at)], on);
+            frame(vec![button(true)], on);
+            frame(vec![button(false)], on);
+        };
+        // On the switch, at the right end of the row, level with the middle of the two lines.
+        click(pos2(row.right() - 20.0, row.top() + 16.0), &mut on);
+        assert!(on, "the switch");
+        // On the text.
+        click(pos2(row.left() + 20.0, row.top() + 8.0), &mut on);
+        assert!(!on, "the text");
+        // Well under the row: another row's place.
+        click(pos2(row.left() + 20.0, row.top() + 120.0), &mut on);
+        assert!(!on, "outside the row");
     }
 
     #[test]

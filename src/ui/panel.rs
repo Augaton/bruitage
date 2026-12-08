@@ -1,6 +1,8 @@
 // The column on the right: whether the others hear you, what plays now, the volumes, and what
 // goes into your microphone. Nothing here is shown that does not apply: no list of what plays
 // while nothing does, no settings of an application that is not sent.
+use std::borrow::Cow;
+
 use eframe::egui::{
     self, Align, Frame, Label, Layout, Margin, RichText, ScrollArea, Stroke, Ui, vec2,
 };
@@ -11,7 +13,9 @@ use super::widgets::*;
 use crate::audio::engine::Status;
 use crate::audio::loopback;
 use crate::audio::mixer::{CABLE, MONITOR, VoiceInfo};
-use crate::model::{Cable, FilterStatus, GlobalAction, Library, format_time, is_virtual_cable};
+use crate::model::{
+    Cable, FilterStatus, GlobalAction, Library, format_time, is_virtual_cable, resolve_device,
+};
 use crate::state::lock;
 
 /// Who hears the sounds, as the window tells it.
@@ -23,7 +27,7 @@ pub(super) enum Sending {
     Local,
     /// Not set up, or broken: what to tell, and whether a virtual cable is worth offering.
     Problem {
-        reason: &'static str,
+        reason: Cow<'static, str>,
         download: bool,
     },
 }
@@ -38,7 +42,7 @@ pub(super) fn sending(
     if *cable == Cable::Filter {
         return match filter {
             Some(s) if s.ok && s.installed.is_empty() => Sending::Problem {
-                reason: "Le filtre micro n’est pas installé.",
+                reason: "Le filtre micro n’est pas installé.".into(),
                 download: false,
             },
             _ => Sending::Live,
@@ -51,14 +55,27 @@ pub(super) fn sending(
     if *cable == Cable::Off {
         return Sending::Local;
     }
-    if outputs.iter().any(|n| is_virtual_cable(n)) {
+    let cable_around = outputs.iter().any(|n| is_virtual_cable(n));
+    // Chosen, and gone: unplugged, or uninstalled. Not the same as never having chosen.
+    if let Cable::Device(d) = cable
+        && resolve_device(outputs, d).is_none()
+    {
+        // Saved ids can be opaque (the Electron version kept hashes): the label is the name then.
+        let name = if d.label.is_empty() { &d.id } else { &d.label };
+        return Sending::Problem {
+            reason: format!("Le câble « {name} » est introuvable : est-il branché, ou installé ?")
+                .into(),
+            download: (is_virtual_cable(&d.id) || is_virtual_cable(&d.label)) && !cable_around,
+        };
+    }
+    if cable_around {
         Sending::Problem {
-            reason: "L’envoi aux autres est désactivé.",
+            reason: "L’envoi aux autres est désactivé.".into(),
             download: false,
         }
     } else {
         Sending::Problem {
-            reason: "Aucun envoi n’est réglé : le filtre micro, ou un câble virtuel.",
+            reason: "Aucun envoi n’est réglé : le filtre micro, ou un câble virtuel.".into(),
             download: true,
         }
     }
@@ -106,7 +123,7 @@ impl App {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 10.0;
-                let (icon, tint, title, text) = match state {
+                let (icon, tint, title, text): (_, _, _, &str) = match state {
                     Sending::Live => (
                         I_CHECK,
                         OK,
@@ -120,7 +137,7 @@ impl App {
                         "Rien n’est envoyé aux autres.",
                     ),
                     Sending::Problem { reason, .. } => {
-                        (I_WARNING, ACCENT, "Toi seul entends les sons", *reason)
+                        (I_WARNING, ACCENT, "Toi seul entends les sons", reason)
                     }
                 };
                 ui.horizontal_top(|ui| {
@@ -146,7 +163,7 @@ impl App {
                             if primary(ui, "Régler").clicked() {
                                 self.open_settings();
                             }
-                            if *download && ui.button("Télécharger VB-Cable").clicked() {
+                            if *download && ui.button("Obtenir VB-Cable").clicked() {
                                 crate::open_url("https://vb-audio.com/Cable/");
                             }
                         });
@@ -594,6 +611,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Device;
 
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
@@ -651,6 +669,29 @@ mod tests {
                 ..
             }
         ));
+        // Chosen but gone (unplugged, uninstalled): it says which one, and offers the download
+        // only for a VB-Cable that is not around.
+        let gone = Cable::Device(Device::named("CABLE Input (VB-Audio Virtual Cable)"));
+        match sending(&gone, None, false, &plain) {
+            Sending::Problem { reason, download } => {
+                assert!(reason.contains("CABLE Input") && reason.contains("introuvable"));
+                assert!(download);
+            }
+            other => panic!("{other:?}"),
+        }
+        let other_gone = Cable::Device(Device::named("Line 1 (Virtual Audio Cable)"));
+        assert!(matches!(
+            sending(&other_gone, None, false, &plain),
+            Sending::Problem {
+                download: false,
+                ..
+            }
+        ));
+        // Chosen and there, yet not running: the generic line, not the one for a cable that is gone.
+        match sending(&gone, None, false, &with_cable) {
+            Sending::Problem { reason, .. } => assert!(!reason.contains("introuvable")),
+            other => panic!("{other:?}"),
+        }
         // Turned off by choice: a state, not a fault, with or without a cable.
         assert_eq!(sending(&Cable::Off, None, false, &plain), Sending::Local);
         assert_eq!(

@@ -752,6 +752,8 @@ impl App {
         let height = (ctx.content_rect().height() - 190.0).clamp(240.0, 680.0);
         let cable_name = status.outputs.iter().find(|n| is_virtual_cable(n)).cloned();
         let opened = self.settings_opened;
+        let mut other = self.settings_other;
+        let mut pending = Device::default(); // the output picked for such a cable, when picked
         Modal::new(Id::unique("settings")).frame(dialog_frame()).backdrop_color(egui::Color32::from_black_alpha(150)).show(ctx, |ui| {
             ui.set_width(width);
             ui.label(RichText::new("Réglages").heading());
@@ -765,7 +767,7 @@ impl App {
                 let device = matches!(s.cable_device, Cable::Device(_));
                 if choice_card(
                     ui,
-                    filter,
+                    filter && !other,
                     "Mon micro, avec le filtre (comme Soundpad)",
                     "Windows ajoute les sons à ton vrai micro. Dans Discord, garde ton micro habituel.",
                     |ui| {
@@ -788,35 +790,54 @@ impl App {
                     },
                 ) {
                     s.cable_device = Cable::Filter;
+                    other = false;
                 }
                 ui.add_space(8.0);
-                let usable = cable_name.is_some() || device;
-                let cable_text = if usable {
+                // A cable of another make is chosen from the list of outputs. Nothing is saved
+                // until one is picked: a pick is the only thing that sends sounds somewhere.
+                let known = matches!(&s.cable_device, Cable::Device(d) if is_virtual_cable(&d.id));
+                let exotic = (device && !known) || other;
+                let cable_text = if exotic {
+                    "Dans Discord, choisis comme entrée le côté « sortie » de ton câble."
+                } else if cable_name.is_some() || device {
                     "Gratuit. Dans Discord, Périphérique d’entrée : « CABLE Output (VB-Audio Virtual Cable) »."
                 } else {
-                    "Aucun câble virtuel trouvé. Installe VB-Cable (gratuit, vb-audio.com), redémarre le PC, puis reviens ici."
+                    "Aucun câble reconnu. VB-Cable est gratuit (vb-audio.com) : installe-le puis redémarre le PC. Tu en as déjà un autre ? Choisis-le ici."
                 };
                 let picked = ui
-                    .add_enabled_ui(usable, |ui| {
-                        choice_card(ui, device, "Un câble virtuel (VB-Cable)", cable_text, |ui| {
-                            if let Cable::Device(d) = &mut s.cable_device {
-                                cable_device_combo(ui, d, &status.outputs);
+                    .add_enabled_ui(!status.outputs.is_empty() || device, |ui| {
+                        choice_card(ui, device || other, "Un câble virtuel (VB-Cable)", cable_text, |ui| {
+                            let target = match &mut s.cable_device {
+                                Cable::Device(d) => d,
+                                _ => &mut pending,
+                            };
+                            cable_device_combo(ui, target, &status.outputs);
+                            if !is_virtual_cable(&target.id) {
+                                hint(ui, "Choisis la sortie de ton câble : tout ce qu’elle reçoit part vers les autres, pas vers tes enceintes.");
                             }
                         })
                     })
                     .inner;
-                if picked && let Some(n) = &cable_name {
-                    s.cable_device = Cable::Device(Device::named(n));
+                if picked {
+                    match &cable_name {
+                        Some(n) => s.cable_device = Cable::Device(Device::named(n)),
+                        None => other = true,
+                    }
+                }
+                if pending != Device::default() {
+                    s.cable_device = Cable::Device(std::mem::take(&mut pending));
+                    other = false;
                 }
                 ui.add_space(8.0);
                 if choice_card(
                     ui,
-                    s.cable_device == Cable::Off,
+                    s.cable_device == Cable::Off && !other,
                     "Seulement dans mon casque",
                     "Rien n’est envoyé aux autres : tu es le seul à entendre les sons.",
                     |_| {},
                 ) {
                     s.cable_device = Cable::Off;
+                    other = false;
                 }
                 if filter || device {
                     ui.add_space(8.0);
@@ -930,6 +951,7 @@ impl App {
             });
         });
 
+        self.settings_other = other;
         if s != before {
             let audio = s.monitor_device != before.monitor_device
                 || s.cable_device != before.cable_device

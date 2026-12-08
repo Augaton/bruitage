@@ -88,6 +88,7 @@ pub struct App {
     editor: Option<Editor>,
     settings: bool,
     settings_opened: u32, // times opened: a new page of settings starts at its top
+    settings_other: bool, // choosing the output of a cable Bruitage does not know: nothing saved yet
     settings_error: Option<String>,
     autostart: bool, // read from the registry when the settings open
     confirm: Option<Confirm>,
@@ -164,6 +165,7 @@ impl App {
             editor: None,
             settings: false,
             settings_opened: 0,
+            settings_other: false,
             settings_error: None,
             autostart: false,
             confirm: None,
@@ -452,6 +454,7 @@ impl App {
     fn open_settings(&mut self) {
         self.settings = true;
         self.settings_opened = self.settings_opened.wrapping_add(1);
+        self.settings_other = false;
         self.settings_error = None;
         self.autostart = crate::autostart::enabled();
         if self.core.read(|l| l.settings.cable_device == Cable::Filter) {

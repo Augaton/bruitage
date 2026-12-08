@@ -3,9 +3,9 @@
 Chaque version mineure est publiée en plusieurs Releases, une par push sur `main` : 0.3.8 est la
 huitième exécution de la CI pour la 0.3.
 
-## 0.9 — 7 décembre 2026
+## 0.10 — 8 décembre 2026
 
-- **Une fenêtre plus simple** : à gauche, où sont les sons ; au centre, les tuiles, plus grandes, avec
+- **Une fenêtre plus simple**, déjà publiée dans la 0.9.27 : à gauche, où sont les sons ; au centre, les tuiles, plus grandes, avec
   leur image, leur raccourci et leur étoile ; à droite, qui t'entend (« Les autres t'entendent » ou
   « Toi seul entends les sons », avec le bouton qui règle le problème), les sons en cours, les
   volumes, la réduction de bruit et l'appli rejouée. La barre du bas et le bandeau des sons en cours
@@ -16,6 +16,14 @@ huitième exécution de la CI pour la 0.3.
 - **Choisir une appli à rejouer la rejoue aussitôt**, sans second clic.
 - **Premier lancement** : une bibliothèque vide propose d'ajouter des sons, puis, tant que l'envoi aux
   autres n'est pas réglé, de le régler.
+- **Un câble virtuel d'une autre marque** se choisit dans la liste des sorties ; rien n'est enregistré
+  tant qu'aucune n'est choisie.
+- **Un câble réglé mais introuvable** est dit comme tel (« Le câble X est introuvable : est-il
+  branché, ou installé ? »), au lieu de « Aucun envoi n'est réglé ».
+- **Une ligne de réglage répond au clic sur toute sa largeur**, pas seulement sur son interrupteur.
+
+## 0.9 — 7 décembre 2026
+
 - **« Partager » n'envoie que la partie jouée** d'un son découpé.
 - **Partager plusieurs sons d'un coup** : sélectionne-les, puis « Partager » ; une confirmation est demandée.
 - **Toutes les applis ouvertes** sont proposées à rejouer, même celles qui n'ont encore rien joué : la
