@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use super::decode::{Pcm, RATE};
+use crate::model::MAX_EXTRA_MICS;
 
 pub const MONITOR: usize = 0; // what you hear
 pub const CABLE: usize = 1; // what the others hear
@@ -73,6 +74,7 @@ pub struct Mixer {
     pub running: [bool; BUSES],
     pub master: [f32; BUSES],
     pub mic_volume: f32,
+    pub extra_volume: [f32; MAX_EXTRA_MICS], // of each added microphone; 0 when muted
     pub app_volume: f32,
     pub denoise: bool,          // asked of the microphone filter
     pub strength: u8,           // of that reduction: 0 soft, 1 medium, 2 strong
@@ -93,6 +95,7 @@ impl Default for Mixer {
             running: [false; BUSES],
             master: [0.8, 1.0],
             mic_volume: 1.0,
+            extra_volume: [1.0; MAX_EXTRA_MICS],
             app_volume: 1.0,
             denoise: false,
             strength: 2,

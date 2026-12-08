@@ -21,8 +21,8 @@ use crate::images;
 use crate::keys;
 use crate::link;
 use crate::model::{
-    Action, Cable, Device, FilterStatus, GlobalAction, Library, Mode, Sound, effective_mode,
-    is_newer, is_virtual_cable, pick_random, plan_play, relink,
+    Action, Cable, Device, ExtraMic, FilterStatus, GlobalAction, Library, Mode, Sound,
+    effective_mode, is_newer, is_virtual_cable, pick_random, plan_play, relink,
 };
 use crate::online::{Remote, Server};
 use crate::soundpad;
@@ -555,6 +555,7 @@ impl Core {
         self.engine.set_bus_volume(MONITOR, s.monitor_volume as f32);
         self.engine.set_bus_volume(CABLE, s.cable_volume as f32);
         self.engine.set_mic_volume(s.mic_volume as f32);
+        self.set_extra_volumes(&s.extra_mics);
         self.engine.set_app_volume(s.app_volume as f32);
         let noise = s.mic_noise_suppression.then_some(s.noise_strength);
         self.engine.set_voice_options(noise, s.ducking);
@@ -571,7 +572,17 @@ impl Core {
             app: self.app_source(),
             listen: self.listening(),
             filtered,
+            extra_mics: s.extra_mics.into_iter().map(|m| m.device).collect(),
         });
+    }
+
+    /// The volumes of the added microphones, 0 for a muted one: no stream to rebuild.
+    pub fn set_extra_volumes(&self, mics: &[ExtraMic]) {
+        let volumes: Vec<f32> = mics
+            .iter()
+            .map(|m| if m.muted { 0.0 } else { m.volume as f32 })
+            .collect();
+        self.engine.set_extra_volumes(&volumes);
     }
 
     pub fn listening(&self) -> bool {
@@ -639,7 +650,14 @@ impl Core {
                 false,
             );
         }
-        lock(&self.filter).status = Some(status);
+        let before = lock(&self.filter)
+            .status
+            .replace(status.clone())
+            .map(|s| s.installed);
+        // The engine keeps the filter's microphones out of the ones it mixes in: it must know.
+        if before.as_ref() != Some(&status.installed) {
+            self.configure_audio();
+        }
         self.repaint();
     }
 

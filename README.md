@@ -88,7 +88,12 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 - **Réduction de bruit sur ta voix** (RNNoise), avec le filtre comme avec le câble : le micro se
   ferme quand tu ne parles pas (ventilateur, clavier, souffle), et les sons ne sont pas touchés,
   contrairement à la suppression de bruit de Discord.
-- **Baisse automatique** des sons et de l'appli rejouée pendant que tu parles.
+- **Plusieurs micros** : jusqu'à quatre micros de plus (un invité, un instrument) se mélangent à ce
+  que les autres entendent, chacun avec son volume, son bouton pour le couper et son niveau. Avec le
+  filtre, ils s'ajoutent à côté des sons ; avec un câble virtuel, à côté de ta voix. Ils passent
+  bruts, sans réduction de bruit.
+- **Baisse automatique** des sons et de l'appli rejouée pendant que tu parles, toi ou l'un des micros
+  ajoutés.
 - **Un vumètre** montre ce que les autres entendent, et **« M'écouter »** te le fait entendre au
   casque.
 
@@ -127,8 +132,8 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
   avec le bouton qui règle le problème, le niveau envoyé aux autres et « M'écouter ».
 - **À droite, dessous** : les sons en cours (volume, vitesse, position, boucle, pause, et « Tout
   arrêter »), les volumes « Pour moi » et « Pour les autres », la réduction de bruit de ta voix (un
-  clic pour la couper), et l'appli à rejouer dans le micro avec son volume, « Garder 15 s » et
-  « Couper ».
+  clic pour la couper), les autres micros (« Ajouter un micro… »), et l'appli à rejouer dans le
+  micro avec son volume, « Garder 15 s » et « Couper ».
 - **Les réglages** tiennent sur une page, du plus important au moins important : ce que les autres
   entendent, ta voix, la lecture des sons, les raccourcis globaux, le reste.
 

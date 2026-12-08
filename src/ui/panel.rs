@@ -14,7 +14,8 @@ use crate::audio::engine::Status;
 use crate::audio::loopback;
 use crate::audio::mixer::{CABLE, MONITOR, VoiceInfo};
 use crate::model::{
-    Cable, FilterStatus, GlobalAction, Library, format_time, is_virtual_cable, resolve_device,
+    Cable, ExtraMic, FilterStatus, GlobalAction, Library, MAX_EXTRA_MICS, format_time,
+    is_virtual_cable, resolve_device,
 };
 use crate::state::lock;
 
@@ -439,7 +440,143 @@ impl App {
         heading(ui, "Mon micro");
         self.noise_row(ui, lib);
         ui.add_space(4.0);
+        self.extra_mics(ui, lib, status);
         self.replay_card(ui, lib, status);
+    }
+
+    /// Other microphones mixed in with yours: a guest, an instrument. One strip each, with its
+    /// mute, its volume and its level; a menu adds the next. Only where there is a way to send them.
+    fn extra_mics(&mut self, ui: &mut Ui, lib: &Library, status: &Status) {
+        let s = &lib.settings;
+        if matches!(s.cable_device, Cable::Off | Cable::Unset) {
+            return;
+        }
+        let levels = self.core.engine.take_extra_levels();
+        for (meter, level) in self.extra_meters.iter_mut().zip(levels) {
+            *meter = level.max(*meter * 0.82);
+            if *meter < 1e-3 {
+                *meter = 0.0;
+            }
+        }
+        let mut mics = s.extra_mics.clone();
+        let (mut remove, mut added) = (None, false);
+        if mics.is_empty() {
+            hint(
+                ui,
+                "Mélange d’autres micros à ta voix : un invité, un instrument.",
+            );
+        }
+        for (i, m) in mics.iter_mut().enumerate() {
+            let name = if m.device.label.is_empty() {
+                &m.device.id
+            } else {
+                &m.device.label
+            };
+            // Gone, or one that cannot be used here: the main one, or one with the filter.
+            let problem = if resolve_device(&status.inputs, &m.device).is_none() {
+                Some("Débranché")
+            } else if resolve_device(&status.extra_choices, &m.device).is_none() {
+                Some(if s.cable_device == Cable::Filter {
+                    "Ce micro a le filtre : le mélanger ici ferait une boucle."
+                } else {
+                    "C’est déjà ton micro principal."
+                })
+            } else {
+                None
+            };
+            Frame::new()
+                .fill(SURFACE_2)
+                .stroke(Stroke::new(1.0, LINE))
+                .corner_radius(RADIUS)
+                .inner_margin(Margin::same(10))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    ui.horizontal(|ui| {
+                        let label = if m.muted {
+                            "Remettre ce micro"
+                        } else {
+                            "Couper ce micro"
+                        };
+                        if icon_button(ui, if m.muted { I_MIC_OFF } else { I_MIC }, label, m.muted)
+                            .clicked()
+                        {
+                            m.muted = !m.muted;
+                        }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if icon_button(ui, I_CLOSE, "Retirer ce micro", false).clicked() {
+                                remove = Some(i);
+                            }
+                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                let color = if problem.is_some() { TEXT_3 } else { TEXT };
+                                ui.add(Label::new(RichText::new(name).color(color)).truncate());
+                            });
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        let mut v = m.volume as f32;
+                        let width = ui.available_width() - 46.0;
+                        if slider(ui, &mut v, 0.0..=2.0, width, "Volume de ce micro").changed() {
+                            m.volume = f64::from((v * 100.0).round() / 100.0);
+                        }
+                        fixed_label(
+                            ui,
+                            38.0,
+                            RichText::new(pct(m.volume as f32)).color(TEXT_3).size(12.0),
+                        );
+                    });
+                    match problem {
+                        Some(reason) => hint(ui, reason),
+                        None => {
+                            meter(ui, self.extra_meters[i], "Niveau de ce micro");
+                        }
+                    }
+                });
+        }
+        if mics.len() >= MAX_EXTRA_MICS {
+            hint(ui, &format!("{MAX_EXTRA_MICS} micros ajoutés au maximum."));
+        } else {
+            let used: Vec<String> = mics
+                .iter()
+                .filter_map(|m| resolve_device(&status.inputs, &m.device))
+                .collect();
+            let free: Vec<&String> = status
+                .extra_choices
+                .iter()
+                .filter(|n| !used.contains(n))
+                .collect();
+            if free.is_empty() {
+                hint(ui, "Aucun autre micro n’est branché.");
+            } else {
+                combo("add_extra_mic")
+                    .selected_text("Ajouter un micro…")
+                    .width(ui.available_width())
+                    .show_ui(ui, |ui| {
+                        for name in free {
+                            if ui.selectable_label(false, name).clicked() {
+                                mics.push(ExtraMic::new(name));
+                                added = true;
+                            }
+                        }
+                    });
+            }
+        }
+        ui.add_space(4.0);
+        if mics == s.extra_mics {
+            return;
+        }
+        let rebuild = added || remove.is_some();
+        if let Some(i) = remove {
+            mics.remove(i);
+        }
+        self.core.edit(|lib| lib.settings.extra_mics = mics.clone());
+        self.core.save();
+        if rebuild {
+            // A microphone to open or to close; a volume or a mute rebuilds nothing.
+            self.core.configure_audio();
+        } else {
+            self.core.set_extra_volumes(&mics);
+        }
     }
 
     /// Whether your voice is cleaned of the noise around you: one click to change.

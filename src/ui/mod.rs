@@ -28,7 +28,7 @@ use crate::audio::mixer::VoiceInfo;
 use crate::filter::FilterAction;
 use crate::images;
 use crate::keys;
-use crate::model::{Cable, Category, Library, Sound, reorder, search_key};
+use crate::model::{Cable, Category, Library, MAX_EXTRA_MICS, Sound, reorder, search_key};
 use crate::state::{Core, Snapshot, Toast, lock};
 use crate::store;
 use capture::Capture;
@@ -97,8 +97,9 @@ pub struct App {
     capture: Option<Capture>,
     toasts: Vec<Toast>,
     meter: f32,
-    apps: Vec<AppSource>, // the open applications, read while the picker is open
-    apps_read: f64,       // when (egui time)
+    extra_meters: [f32; MAX_EXTRA_MICS], // the added microphones
+    apps: Vec<AppSource>,                // the open applications, read while the picker is open
+    apps_read: f64,                      // when (egui time)
     app_picker: bool,
     app_icons: HashMap<String, Option<TextureHandle>>, // by exe, lower case: None if unreadable
     app_choice: Option<String>,
@@ -178,6 +179,7 @@ impl App {
             capture: None,
             toasts: Vec::new(),
             meter: 0.0,
+            extra_meters: [0.0; MAX_EXTRA_MICS],
             apps: Vec::new(),
             apps_read: 0.0,
             app_picker: false,
@@ -1575,10 +1577,12 @@ impl eframe::App for App {
         self.toasts_ui(&ctx);
         // Paused voices do not move: a pause or a stop from elsewhere asks for a repaint itself.
         let moving = voices.iter().any(|v| !v.paused);
-        if moving || self.meter > 0.0 || self.capture.is_some() {
+        let speaking = self.extra_meters.iter().any(|&m| m > 0.0);
+        if moving || self.meter > 0.0 || speaking || self.capture.is_some() {
             ctx.request_repaint_after(Duration::from_millis(33));
-        } else if status.app {
-            // A captured application may start making sound at any time: look now and then.
+        } else if status.app || !snap.lib.settings.extra_mics.is_empty() {
+            // A captured application or an added microphone may make sound at any time: look
+            // now and then.
             ctx.request_repaint_after(Duration::from_millis(200));
         }
     }

@@ -99,6 +99,28 @@ impl Device {
 
 pub const MIC_FILTER_ID: &str = "mic-filter";
 
+/// Microphones that can be mixed in beside the main one.
+pub const MAX_EXTRA_MICS: usize = 4;
+
+/// A microphone mixed into what the others hear, with its own volume and mute.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtraMic {
+    pub device: Device, // always a named one: "the default" is the main microphone
+    pub volume: f64,    // 0 to 2
+    pub muted: bool,
+}
+
+impl ExtraMic {
+    pub fn new(name: &str) -> ExtraMic {
+        ExtraMic {
+            device: Device::named(name),
+            volume: 1.0,
+            muted: false,
+        }
+    }
+}
+
 /// Where the sounds go for the others to hear.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cable {
@@ -195,6 +217,8 @@ pub struct Settings {
     pub noise_strength: u8, // of that reduction: 0 soft, 1 medium, 2 strong
     pub ducking: bool,      // lower what the others hear while you speak
     pub mic_volume: f64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub extra_mics: Vec<ExtraMic>, // at most MAX_EXTRA_MICS, each device once
     pub monitor_volume: f64,
     pub cable_volume: f64,
     pub app_volume: f64, // the captured application, for the others
@@ -225,6 +249,7 @@ impl Default for Settings {
             noise_strength: 2,
             ducking: false,
             mic_volume: 1.0,
+            extra_mics: Vec::new(),
             monitor_volume: 0.8,
             cable_volume: 1.0,
             app_volume: 1.0,
@@ -367,6 +392,25 @@ fn boolean(v: Option<&Value>) -> Option<bool> {
     v.and_then(Value::as_bool)
 }
 
+/// The extra microphones: named devices only, each once, as many as can be mixed.
+fn extra_mics(v: Option<&Value>) -> Vec<ExtraMic> {
+    let mut mics: Vec<ExtraMic> = Vec::new();
+    for m in v.and_then(Value::as_array).into_iter().flatten() {
+        let Some(device) = device(m.get("device")).filter(|d| !d.id.is_empty()) else {
+            continue;
+        };
+        if mics.len() == MAX_EXTRA_MICS || mics.iter().any(|x| x.device.id == device.id) {
+            continue;
+        }
+        mics.push(ExtraMic {
+            device,
+            volume: num(m.get("volume"), 0.0, 2.0).unwrap_or(1.0),
+            muted: boolean(m.get("muted")) == Some(true),
+        });
+    }
+    mics
+}
+
 /// Data read from disk is untrusted: keep only well-formed fields, fill the rest with defaults.
 pub fn normalize_library(raw: &Value) -> Library {
     let empty = serde_json::Map::new();
@@ -454,6 +498,7 @@ pub fn normalize_library(raw: &Value) -> Library {
             .map_or(d.noise_strength, |n| n.round() as u8),
         ducking: boolean(s.get("ducking")) == Some(true),
         mic_volume: num(s.get("micVolume"), 0.0, 2.0).unwrap_or(d.mic_volume),
+        extra_mics: extra_mics(s.get("extraMics")),
         monitor_volume: num(s.get("monitorVolume"), 0.0, 2.0).unwrap_or(d.monitor_volume),
         cable_volume: num(s.get("cableVolume"), 0.0, 2.0).unwrap_or(d.cable_volume),
         app_volume: num(s.get("appVolume"), 0.0, 2.0).unwrap_or(d.app_volume),
@@ -1208,5 +1253,43 @@ mod tests {
         assert!(unset["settings"].get("cableDevice").is_none());
         lib.settings.cable_device = Cable::Off;
         assert!(serde_json::to_value(&lib).unwrap()["settings"]["cableDevice"].is_null());
+    }
+
+    #[test]
+    fn the_extra_microphones_are_cleaned_when_read() {
+        let read = |mics: Value| normalize_library(&json!({ "settings": { "extraMics": mics } }));
+        assert!(read(json!("junk")).settings.extra_mics.is_empty());
+        let mic = |id: &str, volume: f64, muted: bool| json!({ "device": { "id": id, "label": id }, "volume": volume, "muted": muted });
+        let lib = read(json!([
+            mic("Casque", 9.0, true),
+            mic("", 1.0, false),             // the default is the main microphone
+            mic("Casque", 0.5, false),       // each device once
+            { "device": "junk" },
+            mic("Scène", 0.5, false),
+            mic("C", 1.0, false),
+            mic("D", 1.0, false),
+            mic("E", 1.0, false),            // one too many
+        ]));
+        let names: Vec<_> = lib
+            .settings
+            .extra_mics
+            .iter()
+            .map(|m| &m.device.id[..])
+            .collect();
+        assert_eq!(names, ["Casque", "Scène", "C", "D"]);
+        assert_eq!(lib.settings.extra_mics[0].volume, 2.0);
+        assert!(lib.settings.extra_mics[0].muted);
+        assert_eq!(lib.settings.extra_mics[1].volume, 0.5);
+        // Written only when there is one, and read back as it was.
+        assert!(
+            serde_json::to_value(Library::default()).unwrap()["settings"]
+                .get("extraMics")
+                .is_none()
+        );
+        let text = serde_json::to_string(&lib).unwrap();
+        assert_eq!(
+            normalize_library(&serde_json::from_str(&text).unwrap()),
+            lib
+        );
     }
 }

@@ -44,6 +44,12 @@ huitième exécution de la CI pour la 0.3.
   par l'appli n'est pas marqué « téléchargé » : Windows ne redemande plus SmartScreen. L'ancien exe n'est
   jamais supprimé avant que le nouveau ait démarré. Un exe nommé `Bruitage-0.10.28.exe` voit arriver
   `Bruitage-0.10.29.exe` à côté de lui ; l'ancien fichier reste, à supprimer toi-même.
+- **Plusieurs micros** : « Ajouter un micro… », dans la colonne de droite, mélange jusqu'à quatre
+  autres micros (un invité, un instrument) à ce que les autres entendent, comme les entrées d'une
+  table de mixage. Chacun a son volume, son bouton pour le couper et son niveau, et baisse les sons
+  quand il parle, comme ta voix. Ils passent bruts, sans réduction de bruit. Avec le filtre, un micro
+  qui l'a n'est pas proposé (il rebouclerait les sons) ; avec un câble virtuel, ton micro principal
+  non plus (il est déjà mélangé). Un micro débranché se rouvre dès qu'il revient.
 
 ## 0.9 — 7 décembre 2026
 
