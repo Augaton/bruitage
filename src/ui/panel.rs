@@ -562,12 +562,12 @@ impl App {
             }
         }
         ui.add_space(4.0);
-        if mics == s.extra_mics {
-            return;
-        }
         let rebuild = added || remove.is_some();
         if let Some(i) = remove {
             mics.remove(i);
+        }
+        if mics == s.extra_mics {
+            return;
         }
         self.core.edit(|lib| lib.settings.extra_mics = mics.clone());
         self.core.save();

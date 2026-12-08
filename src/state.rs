@@ -559,10 +559,21 @@ impl Core {
         self.engine.set_app_volume(s.app_volume as f32);
         let noise = s.mic_noise_suppression.then_some(s.noise_strength);
         self.engine.set_voice_options(noise, s.ducking);
-        let filtered = lock(&self.filter)
-            .status
-            .as_ref()
-            .map_or_else(Vec::new, |st| st.installed.clone());
+        let (known, filtered) = {
+            let filter = lock(&self.filter);
+            let status = filter.status.as_ref();
+            (
+                status.is_some(),
+                status.map_or_else(Vec::new, |st| st.installed.clone()),
+            )
+        };
+        // With the filter, a microphone that has it must not be mixed in: it would loop the
+        // sounds. Until the filter says which have it (a moment after start-up), none is.
+        let extra_mics = if s.cable_device == Cable::Filter && !known {
+            Vec::new()
+        } else {
+            s.extra_mics.iter().map(|m| m.device.clone()).collect()
+        };
         self.engine.configure(AudioConfig {
             monitor: s.monitor_device,
             cable: s.cable_device,
@@ -572,7 +583,7 @@ impl Core {
             app: self.app_source(),
             listen: self.listening(),
             filtered,
-            extra_mics: s.extra_mics.into_iter().map(|m| m.device).collect(),
+            extra_mics,
         });
     }
 
