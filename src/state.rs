@@ -27,6 +27,7 @@ use crate::model::{
 use crate::online::{Remote, Server};
 use crate::soundpad;
 use crate::store;
+use crate::update::{self, Release};
 
 pub const VOLUME_STEP: f32 = 0.1;
 const SAVE_DELAY: Duration = Duration::from_millis(400);
@@ -84,7 +85,9 @@ pub struct Core {
     pub filter: Mutex<FilterState>,
     pub online: Mutex<Online>,
     pub soundpad_count: Mutex<usize>, // sounds in Soundpad's list, shown while the library is empty
-    pub update: Mutex<Option<String>>, // a newer version published on GitHub
+    pub update: Mutex<Option<Release>>, // a newer version published on GitHub
+    installing: AtomicBool,           // it is being downloaded, or installed and about to start
+    restart: AtomicBool, // the update is in place: the window closes, the new exe starts
     next_random: Mutex<HashMap<String, String>>, // category id -> its hotkey's next sound, decoded ahead
     toasts: Mutex<Vec<Toast>>,
     new_pictures: Mutex<Vec<String>>, // sound ids whose picture the window must read again
@@ -174,6 +177,8 @@ impl Core {
                 online: Mutex::default(),
                 soundpad_count: Mutex::new(0),
                 update: Mutex::default(),
+                installing: AtomicBool::new(false),
+                restart: AtomicBool::new(false),
                 next_random: Mutex::default(),
                 toasts: Mutex::default(),
                 new_pictures: Mutex::default(),
@@ -243,6 +248,7 @@ impl Core {
             }
             core.detect_cable();
             crate::autostart::follow_exe();
+            update::clean();
             core.repaint();
             core.check_update();
         });
@@ -1241,17 +1247,44 @@ impl Core {
         let Ok(response) = link::get(LATEST_RELEASE_API, 1024 * 1024) else {
             return;
         };
-        let latest = serde_json::from_slice::<serde_json::Value>(&response.body)
+        let latest = serde_json::from_slice(&response.body)
             .ok()
-            .and_then(|v| {
-                v["tag_name"]
-                    .as_str()
-                    .map(|t| t.trim_start_matches('v').to_string())
-            });
-        if let Some(v) = latest.filter(|v| is_newer(v, current)) {
-            *lock(&self.update) = Some(v);
+            .and_then(|v| Release::from_api(&v));
+        if let Some(release) = latest.filter(|r| is_newer(&r.version, current)) {
+            *lock(&self.update) = Some(release);
             self.repaint();
         }
+    }
+
+    /// The window offers it, and a click installs it: downloaded and checked in the background,
+    /// then the window closes and the new exe starts.
+    pub fn install_update(self: &Arc<Core>) {
+        let Some(release) = lock(&self.update).clone() else {
+            return;
+        };
+        if self.installing.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let core = self.clone();
+        thread::spawn(move || {
+            match update::install(&release) {
+                Ok(()) => core.restart.store(true, Ordering::SeqCst), // stays busy until it closes
+                Err(e) => {
+                    core.installing.store(false, Ordering::SeqCst);
+                    core.toast(e, true);
+                }
+            }
+            core.repaint();
+        });
+    }
+
+    pub fn installing_update(&self) -> bool {
+        self.installing.load(Ordering::SeqCst)
+    }
+
+    /// The new exe is in place: the window must close now.
+    pub fn restart_wanted(&self) -> bool {
+        self.restart.load(Ordering::SeqCst)
     }
 }
 

@@ -68,7 +68,7 @@ pub enum FilterAction {
 }
 
 /// SHA-256 in upper-case hex, as Get-FileHash writes it.
-fn sha256(data: &[u8]) -> String {
+pub(crate) fn sha256(data: &[u8]) -> String {
     let mut out = [0u8; 32];
     let status = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut out) };
     assert!(status.is_ok(), "SHA-256 indisponible ({status:?})");

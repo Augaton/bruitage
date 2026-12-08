@@ -2,9 +2,6 @@
 // and later): only that application and its child processes, whatever output it uses.
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
-use std::os::windows::process::CommandExt;
-use std::path::Path;
-use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -103,7 +100,7 @@ fn lineage(processes: &Processes, mut pid: u32) -> Vec<u32> {
     line
 }
 
-fn processes() -> Processes {
+pub(crate) fn processes() -> Processes {
     let mut map = Processes::new();
     unsafe {
         let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
@@ -271,41 +268,6 @@ pub fn playing(apps: &[AppSource], exe: &str) -> Option<u32> {
     apps.iter()
         .find(|a| a.heard && !a.launcher && a.exe.eq_ignore_ascii_case(exe))
         .map(|a| a.pid)
-}
-
-/// The script that starts `exe` again through Explorer, once the process `pid` has exited: the
-/// Explorer is the parent of what the user opens by hand, so nothing that launched this app
-/// is left above it. Waiting for the exit matters: the instance still closing holds the app's
-/// mutex, and a new one started too early would just leave.
-fn relaunch_script(pid: u32, exe: &Path) -> String {
-    format!(
-        "Wait-Process -Id {pid} -Timeout 60 -ErrorAction SilentlyContinue; \
-         Start-Process -FilePath explorer.exe -ArgumentList ('\"' + {} + '\"')",
-        crate::filter::quote(exe)
-    )
-}
-
-/// Starts this app again, apart from what launched it, once this instance has closed. The
-/// caller closes the window right after.
-pub fn relaunch_apart() -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    relaunch_after(std::process::id(), &exe)
-}
-
-fn relaunch_after(pid: u32, exe: &Path) -> Result<(), String> {
-    Command::new(crate::filter::powershell())
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            &relaunch_script(pid, exe),
-        ])
-        .creation_flags(crate::filter::CREATE_NO_WINDOW)
-        .spawn()
-        .map(drop)
-        .map_err(|e| e.to_string())
 }
 
 /// The applications running: those that have played sound, then the other open ones.
@@ -625,64 +587,6 @@ mod tests {
         assert_eq!(playing(&[app(6, false, false)], "waterfox.exe"), None);
         assert_eq!(playing(&[app(6, true, false)], "WATERFOX.EXE"), Some(6));
         assert_eq!(playing(&[], "waterfox.exe"), None);
-    }
-
-    /// Runs the real command: a program with a space in its path, started after a process that
-    /// is already gone, must come up as a child of Explorer. Opens a window for a moment, hence
-    /// ignored by default: `cargo test -- --ignored the_relaunch_really`.
-    #[test]
-    #[ignore = "starts a real program through Explorer"]
-    fn the_relaunch_really_starts_the_program_under_explorer() {
-        let mut gone = Command::new("cmd").args(["/c", "exit"]).spawn().unwrap();
-        let dead = gone.id();
-        gone.wait().unwrap();
-        let dir = std::env::temp_dir().join("bruitage relaunch test");
-        std::fs::create_dir_all(&dir).unwrap();
-        // A copy of cmd.exe: it runs from anywhere, and its name is not that of any real program.
-        let name = "relaunch probe.exe";
-        let exe = dir.join(name);
-        std::fs::copy(r"C:\Windows\System32\cmd.exe", &exe).unwrap();
-        relaunch_after(dead, &exe).unwrap();
-        let mut found = None;
-        for _ in 0..60 {
-            thread::sleep(Duration::from_millis(250));
-            let all = processes();
-            found = all
-                .iter()
-                .find(|(_, (parent, e))| {
-                    e.eq_ignore_ascii_case(name)
-                        && all
-                            .get(parent)
-                            .is_some_and(|(_, p)| p.eq_ignore_ascii_case("explorer.exe"))
-                })
-                .map(|(pid, _)| *pid);
-            if found.is_some() {
-                break;
-            }
-        }
-        if let Some(pid) = found {
-            let _ = Command::new("taskkill")
-                .args(["/F", "/PID", &pid.to_string()])
-                .output();
-        }
-        let _ = std::fs::remove_dir_all(&dir);
-        assert!(found.is_some(), "no {name} started under explorer.exe");
-    }
-
-    #[test]
-    fn the_relaunch_waits_for_the_exit_and_quotes_the_path() {
-        let exe = Path::new(r"C:\Users\O'Neil\Apps & more\Bruitage.exe");
-        let script = relaunch_script(4242, exe);
-        // Waits for this very process, then hands the quoted path to Explorer.
-        assert!(script.starts_with("Wait-Process -Id 4242 "), "{script}");
-        assert!(script.contains("-FilePath explorer.exe"), "{script}");
-        // The apostrophe is doubled inside the PowerShell string; the path stays in quotes.
-        assert!(
-            script.contains(r"'C:\Users\O''Neil\Apps & more\Bruitage.exe'"),
-            "{script}"
-        );
-        assert!(script.contains(r#"('"' + 'C:"#), "{script}");
-        assert!(script.ends_with(r#"+ '"')"#), "{script}");
     }
 
     #[test]

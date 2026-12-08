@@ -11,10 +11,12 @@ mod keys;
 mod link;
 mod model;
 mod online;
+mod relaunch;
 mod soundpad;
 mod state;
 mod store;
 mod ui;
+mod update;
 
 use eframe::egui;
 use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};

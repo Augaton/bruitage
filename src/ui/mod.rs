@@ -557,14 +557,35 @@ impl App {
             if side_button(ui, I_SETTINGS, "Réglages", self.settings).clicked() {
                 self.open_settings();
             }
-            if let Some(v) = update {
+            if let Some(release) = update {
                 ui.add_space(6.0);
-                let text = format!("Version {v} disponible");
-                if icon_toggle(ui, I_UPDATE, &text, true)
-                    .on_hover_text("Ouvre la page de téléchargement")
-                    .clicked()
-                {
-                    crate::open_url(crate::state::RELEASES);
+                let busy = self.core.installing_update();
+                // What a click does is said on the button: it closes the window and starts the
+                // new version, which must not be a surprise in the middle of a call.
+                let (text, hover) = match (busy, release.asset.is_some()) {
+                    (true, _) => ("Mise à jour…".to_string(), ""),
+                    (false, true) => (
+                        format!("Mettre à jour vers {}", release.version),
+                        "Télécharge la nouvelle version, vérifie le fichier, puis ferme Bruitage et le relance",
+                    ),
+                    (false, false) => (
+                        format!("Version {} disponible", release.version),
+                        "Ouvre la page de téléchargement",
+                    ),
+                };
+                let clicked = ui
+                    .add_enabled_ui(!busy, |ui| {
+                        icon_toggle(ui, I_UPDATE, &text, true)
+                            .on_hover_text(hover)
+                            .clicked()
+                    })
+                    .inner;
+                if clicked {
+                    if release.asset.is_some() {
+                        self.core.install_update();
+                    } else {
+                        crate::open_url(crate::state::RELEASES);
+                    }
                 }
             }
         });
@@ -1422,6 +1443,9 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         if std::mem::take(&mut self.hide_at_start) {
             self.hide(ctx);
+        }
+        if self.core.restart_wanted() {
+            self.quitting.store(true, Ordering::Relaxed);
         }
         if self.quitting.load(Ordering::Relaxed) {
             // Sent again at each frame (each one asks for the next) until the window closes.

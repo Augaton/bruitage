@@ -143,6 +143,10 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 Chaque version publiée est compilée et testée par la [CI](.github/workflows/ci.yml) à partir de ce
 dépôt, filtre micro compris.
 
+**Mises à jour** : quand une version est publiée, « Mettre à jour vers X » apparaît en bas de la
+colonne de gauche. Un clic la télécharge, vérifie sa somme SHA-256 (publiée par GitHub), puis
+ferme Bruitage et le relance. Rien d'autre n'est modifié : ta bibliothèque et tes réglages restent là où ils sont.
+
 ## Premiers pas
 
 1. **Ajoute des sons** : « Importer depuis Soundpad » si tu l'utilisais, sinon glisse des fichiers
@@ -270,7 +274,8 @@ introuvables d'un coup.
 
 L'exe n'est pas signé (un certificat de signature coûte cher pour un projet gratuit).
 « Informations complémentaires », puis « Exécuter quand même ». Le code est entièrement dans ce
-dépôt, et chaque exe publié est construit par la CI GitHub.
+dépôt, et chaque exe publié est construit par la CI GitHub. Cet avertissement ne revient pas à
+chaque mise à jour faite depuis l'appli : le fichier qu'elle écrit n'est pas marqué « téléchargé ».
 </details>
 
 ## Désinstaller
@@ -328,6 +333,8 @@ Bruitage est écrit en Rust : [egui](https://github.com/emilk/egui) pour l'inter
 | `src/link.rs` | Un son depuis un lien : trouvé dans la page (schema.org, puis Open Graph), téléchargé en HTTPS seulement par WinHTTP, plafonné, gardé seulement s'il se décode |
 | `src/images.rs`, `src/online.rs`, `server/` | Les images des sons, la bibliothèque entre amis et son serveur |
 | `src/autostart.rs` | Le lancement avec Windows (clé `Run` de l'utilisateur) |
+| `src/update.rs` | La mise à jour : lecture de la dernière Release, vérification de la somme SHA-256, remplacement de l'exe (celui qui tourne passe en `.old`, Windows le permet) |
+| `src/relaunch.rs` | Relancer l'exe par l'Explorateur une fois l'instance fermée (mise à jour, ou « Relancer Bruitage à part ») |
 | `src/model.rs`, `src/keys.rs`, `src/soundpad.rs`, `src/store.rs` | La bibliothèque, les noms de touches, l'import Soundpad, les fichiers |
 | `native/apo.cpp` | Le filtre : un APO d'effet de point de terminaison chargé par `audiodg.exe`. Il réduit le bruit de la voix si l'appli le demande (`native/rnnoise/`), puis ajoute au micro le son lu dans la mémoire partagée, avec un rééchantillonnage qui suit la dérive entre l'horloge de l'appli et celle du micro |
 | `native/mic-filter.ps1` | État, installation et retrait du filtre (registre du micro, sauvegarde de l'effet d'origine) |

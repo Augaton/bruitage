@@ -322,7 +322,7 @@ impl App {
             });
         });
         if relaunch {
-            match loopback::relaunch_apart() {
+            match crate::relaunch::apart() {
                 Ok(()) => self.quitting.store(true, Ordering::Relaxed),
                 Err(e) => self.core.toast(format!("Relance impossible : {e}"), true),
             }

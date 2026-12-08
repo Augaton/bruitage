@@ -26,6 +26,13 @@ huitième exécution de la CI pour la 0.3.
   son de Bruitage). Sa tuile est maintenant grisée, avec une explication et un bouton « Relancer
   Bruitage à part », qui le rouvre depuis l'Explorateur.
 - **Un message ne cache plus « Fermer »** : tant qu'une fenêtre est ouverte, il passe en bas à gauche.
+- **Mise à jour depuis l'appli** : « Mettre à jour vers X » installe la nouvelle version au lieu
+  d'ouvrir la page de téléchargement. Bruitage télécharge l'exe de la Release, vérifie sa taille et
+  sa somme SHA-256 (celle que GitHub publie pour le fichier), puis se ferme et se relance. Une
+  version dont la somme manque n'est jamais installée : le bouton ouvre alors la page. L'exe écrit
+  par l'appli n'est pas marqué « téléchargé » : Windows ne redemande plus SmartScreen. L'ancien exe n'est
+  jamais supprimé avant que le nouveau ait démarré. Un exe nommé `Bruitage-0.10.28.exe` voit arriver
+  `Bruitage-0.10.29.exe` à côté de lui ; l'ancien fichier reste, à supprimer toi-même.
 
 ## 0.9 — 7 décembre 2026
 
