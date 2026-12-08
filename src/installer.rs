@@ -59,7 +59,13 @@ pub fn exe() -> Option<PathBuf> {
     places().map(|p| p.exe())
 }
 
+/// The same file, however each path is written: in upper or lower case, with long or short
+/// (`RUNNER~1`) names. Paths that do not exist are compared as written.
 fn same(a: &Path, b: &Path) -> bool {
+    let (a, b) = match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => (a, b),
+        _ => (a.to_path_buf(), b.to_path_buf()),
+    };
     a.to_string_lossy()
         .eq_ignore_ascii_case(&b.to_string_lossy())
 }
@@ -570,6 +576,31 @@ ZoneId=3
             !can_offer(true, false, false, true),
             "an older download must not replace it"
         );
+    }
+
+    /// A runner's temp folder is written `RUNNER~1`, and COM gives a path back in full: the same
+    /// file must still be the same file.
+    #[test]
+    fn a_short_name_and_a_long_name_are_the_same_file() {
+        use windows::Win32::Storage::FileSystem::GetShortPathNameW;
+        let dir = std::env::temp_dir().join(format!("bruitage-short-names-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let long = dir.join("a_file_with_a_long_name.exe");
+        fs::write(&long, b"MZ").unwrap();
+        let mut buf = [0u16; 520];
+        let n = unsafe { GetShortPathNameW(PCWSTR(wide_path(&long).as_ptr()), Some(&mut buf)) };
+        let short = PathBuf::from(String::from_utf16_lossy(&buf[..n as usize]));
+        assert!(
+            same(&long, &short),
+            "{} / {}",
+            long.display(),
+            short.display()
+        );
+        // Another file, however alike, is another file.
+        let other = dir.join("a_file_with_a_long_name2.exe");
+        fs::write(&other, b"MZ").unwrap();
+        assert!(!same(&long, &other));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
