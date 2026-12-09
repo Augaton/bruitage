@@ -45,3 +45,6 @@ windows-core = "0.62" # what #[implement] expands to
 lto = "thin"
 codegen-units = 4
 strip = true
+
+[build-dependencies]
+embed-resource = "3.0.12"

@@ -283,12 +283,28 @@ introuvables d'un coup.
 </details>
 
 <details>
-<summary><strong>Windows dit que l'appli n'est pas reconnue.</strong></summary>
+<summary><strong>Windows dit que l'appli n'est pas reconnue, ou Defender la prend pour un cheval de Troie.</strong></summary>
 
 L'exe n'est pas signé (un certificat de signature coûte cher pour un projet gratuit).
 « Informations complémentaires », puis « Exécuter quand même ». Le code est entièrement dans ce
 dépôt, et chaque exe publié est construit par la CI GitHub. Cet avertissement ne revient pas à
 chaque mise à jour faite depuis l'appli : le fichier qu'elle écrit n'est pas marqué « téléchargé ».
+
+Si Defender affiche `Trojan:Win32/…!ml` et retire le fichier, c'est un **faux positif** : le `!ml`
+désigne une détection par apprentissage automatique, qui juge un fichier neuf, non signé et peu
+téléchargé, sans l'avoir jamais vu. Bruitage fait en plus des gestes que font aussi les logiciels
+malveillants : il contient le filtre micro (une DLL qu'il installe dans le système quand tu le
+demandes), lance PowerShell, peut se lancer avec Windows si tu l'actives et se met à jour quand
+tu cliques. Chaque nouvelle version, étant un fichier neuf, peut le déclencher de nouveau.
+
+- **Vérifier le fichier** : la Release donne sa somme SHA-256 ; `Get-FileHash .\Bruitage-<version>.exe`
+  (PowerShell) doit donner la même. Tu peux aussi le [compiler toi-même](#compiler-depuis-les-sources).
+- **Le récupérer** : Sécurité Windows, Protection contre les virus et menaces, Historique de
+  protection, l'élément, Actions, « Autoriser sur l'appareil » ; puis télécharge-le de nouveau.
+  Après une mise à jour depuis l'appli, si Bruitage ne démarre plus, l'ancien exe est resté à côté
+  du nouveau sous le nom `Bruitage.exe.old` : renomme-le en `Bruitage.exe`.
+- **Le signaler à Microsoft** : [le portail d'envoi](https://www.microsoft.com/wdsi/filesubmission)
+  (« développeur de logiciels », avec le fichier) peut faire retirer la détection pour ce fichier.
 </details>
 
 ## Désinstaller
@@ -359,6 +375,7 @@ Bruitage est écrit en Rust : [egui](https://github.com/emilk/egui) pour l'inter
 | `src/model.rs`, `src/keys.rs`, `src/soundpad.rs`, `src/store.rs` | La bibliothèque, les noms de touches, l'import Soundpad, les fichiers |
 | `native/apo.cpp` | Le filtre : un APO d'effet de point de terminaison chargé par `audiodg.exe`. Il réduit le bruit de la voix si l'appli le demande (`native/rnnoise/`), puis ajoute au micro le son lu dans la mémoire partagée, avec un rééchantillonnage qui suit la dérive entre l'horloge de l'appli et celle du micro |
 | `native/mic-filter.ps1` | État, installation et retrait du filtre (registre du micro, sauvegarde de l'effet d'origine) |
+| `build.rs`, `res/` | Embarque le filtre dans l'exe, et lui donne son nom, sa version, son éditeur, son icône (celle de `docs/logo.png`) et son manifeste |
 
 **Sécurité du filtre.** PowerShell est pris dans System32 par son chemin complet. Il n'exécute le
 script que s'il a l'empreinte SHA-256 de celui de l'exe. La DLL est vérifiée une fois copiée dans

@@ -4,6 +4,7 @@
 // digest, and it installs nothing whose digest is missing.
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -160,6 +161,29 @@ fn put(current: &Path, target: &Path, staged: &Path) -> Result<PathBuf, String> 
     put.map(|()| target.to_path_buf())
 }
 
+/// How long the new exe is watched after it was put in place.
+const SETTLE: Duration = Duration::from_secs(3);
+
+/// An antivirus that dislikes the new exe often removes it a moment after it was written, after
+/// the rename has gone through. Watches `target` for `wait`; if it vanished or changed, puts the
+/// running exe back (when the new one took its name) rather than closing the window on nothing.
+fn confirm(current: &Path, target: &Path, size: usize, wait: Duration) -> Result<(), String> {
+    let end = Instant::now() + wait;
+    loop {
+        if !fs::metadata(target).is_ok_and(|m| m.len() == size as u64) {
+            if target == current {
+                let _ = fs::remove_file(target);
+                let _ = rename(&beside(current, ".old"), current);
+            }
+            return Err("le nouvel exe a été retiré juste après son écriture (un antivirus ?), la version actuelle reste en place".into());
+        }
+        if Instant::now() >= end {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
 /// Downloads, checks and puts the new exe in place, and arranges its start once this instance
 /// has closed. The caller closes the window when this returns Ok; an Err is a sentence for the
 /// user. The exe that was running is left alone, so that whatever happens to the new one (an
@@ -172,7 +196,9 @@ pub fn install(release: &Release) -> Result<(), String> {
             .ok_or("version sans fichier vérifiable")?;
         let current = std::env::current_exe().map_err(|e| e.to_string())?;
         let bytes = asset.fetch()?;
-        swap(&current, &target(&current, &release.version), &bytes)
+        let start = swap(&current, &target(&current, &release.version), &bytes)?;
+        confirm(&current, &start, bytes.len(), SETTLE)?;
+        Ok::<_, String>(start)
     };
     let start = put().map_err(|e| format!("Mise à jour impossible : {e}"))?;
     relaunch::into(&start).map_err(|e| {
@@ -398,6 +424,41 @@ mod tests {
         assert!(put(&current, &current, &lost).is_err());
         assert_eq!(fs::read(&current).unwrap(), b"MZ old");
         assert!(!beside(&current, ".old").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_exe_removed_by_an_antivirus_brings_the_old_one_back() {
+        let wait = Duration::from_millis(300);
+        let dir = scratch("removed");
+        let current = dir.join("Bruitage.exe");
+        fs::write(&current, b"MZ old").unwrap();
+        swap(&current, &current, b"MZ new").unwrap();
+        // Still there, whole: the update stands, and the old exe waits for the new one to clear it.
+        confirm(&current, &current, 6, wait).unwrap();
+        assert_eq!(fs::read(&current).unwrap(), b"MZ new");
+        assert_eq!(fs::read(beside(&current, ".old")).unwrap(), b"MZ old");
+        // Gone a moment later, as an antivirus does: the old one is put back under its name.
+        fs::remove_file(&current).unwrap();
+        assert!(confirm(&current, &current, 6, wait).is_err());
+        assert_eq!(fs::read(&current).unwrap(), b"MZ old");
+        assert!(!beside(&current, ".old").exists());
+        // Emptied rather than removed (a quarantine can leave a stub): same.
+        swap(&current, &current, b"MZ new").unwrap();
+        fs::write(&current, b"").unwrap();
+        assert!(confirm(&current, &current, 6, wait).is_err());
+        assert_eq!(fs::read(&current).unwrap(), b"MZ old");
+        let _ = fs::remove_dir_all(&dir);
+
+        // A versioned exe keeps itself: nothing to put back, only the refusal.
+        let dir = scratch("removed-versioned");
+        let current = dir.join("Bruitage-0.10.28.exe");
+        fs::write(&current, b"MZ old").unwrap();
+        let new = target(&current, "0.10.29");
+        swap(&current, &new, b"MZ new").unwrap();
+        fs::remove_file(&new).unwrap();
+        assert!(confirm(&current, &new, 6, wait).is_err());
+        assert_eq!(fs::read(&current).unwrap(), b"MZ old");
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -56,6 +56,15 @@ jobs:
           SPI_VERSION: ${{ steps.version.outputs.version }}
         run: cargo build --release
 
+      # Name, version, publisher and icon in the exe (build.rs): a build whose resource compiler
+      # was missing would publish an anonymous exe, which is what the antivirus likes least.
+      - name: Métadonnées de l'exe
+        run: |
+          $i = (Get-Item target/release/bruitage.exe).VersionInfo
+          if ($i.ProductName -ne 'Bruitage' -or $i.FileVersion -ne '${{ steps.version.outputs.version }}') {
+            throw "Métadonnées absentes ou fausses : '$($i.ProductName)' '$($i.FileVersion)'"
+          }
+
       - uses: actions/upload-artifact@v4
         with:
           name: exe
@@ -108,4 +117,7 @@ jobs:
         run: |
           $v = "${{ needs.build.outputs.version }}"
           Move-Item bruitage.exe "Bruitage-$v.exe"
-          gh release create "v$v" "Bruitage-$v.exe" bruitage-server-linux-x86_64 --target "${{ github.sha }}" --title "Bruitage $v" --generate-notes
+          # The SHA-256 in the notes lets anyone check a download, whatever the antivirus says of it.
+          $hash = (Get-FileHash "Bruitage-$v.exe" -Algorithm SHA256).Hash.ToLower()
+          $notes = "SHA-256 de ``Bruitage-$v.exe`` : ``$hash``"
+          gh release create "v$v" "Bruitage-$v.exe" bruitage-server-linux-x86_64 --target "${{ github.sha }}" --title "Bruitage $v" --notes $notes --generate-notes

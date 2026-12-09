@@ -5,6 +5,13 @@ huitième exécution de la CI pour la 0.3.
 
 ## 0.10 — 8 décembre 2026
 
+- **Moins anonyme pour Windows** : l'exe porte maintenant son nom, sa version, son éditeur, son icône et
+  un manifeste (Détails des propriétés, Gestionnaire des tâches). Windows Defender le prend encore
+  parfois pour un cheval de Troie (`Trojan:Win32/…!ml`, une détection automatique d'un fichier neuf
+  et non signé : un faux positif) ; la FAQ dit comment vérifier le fichier (la somme SHA-256 est
+  maintenant dans les notes de chaque Release) et le récupérer.
+- **Mise à jour : si un antivirus retire le nouvel exe juste après son écriture**, l'ancien revient
+  et Bruitage reste ouvert avec un message, au lieu de se fermer sur rien.
 - **Une fenêtre plus simple**, déjà publiée dans la 0.9.27 : à gauche, où sont les sons ; au centre, les tuiles, plus grandes, avec
   leur image, leur raccourci et leur étoile ; à droite, qui t'entend (« Les autres t'entendent » ou
   « Toi seul entends les sons », avec le bouton qui règle le problème), les sons en cours, les
