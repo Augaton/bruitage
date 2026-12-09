@@ -245,29 +245,32 @@ pub struct Settings {
 
 impl Settings {
     /// Cuts every microphone that Bruitage mixes in, or brings them all back if none was live:
-    /// your voice with a virtual cable, and the added ones. Returns whether they are cut now.
-    /// With the filter your voice is Windows' own microphone, out of reach: only the added ones.
-    pub fn toggle_mics(&mut self) -> Result<bool, &'static str> {
-        let sending = match self.cable_device {
+    /// your voice with a virtual cable, and the added ones. Returns whether they are cut now,
+    /// and whether your voice is one of them: with the filter it is Windows' own microphone,
+    /// out of reach, and only the added ones change.
+    pub fn toggle_mics(&mut self) -> Result<(bool, bool), &'static str> {
+        let voice = match self.cable_device {
             Cable::Off | Cable::Unset => {
                 return Err("Rien à couper : aucun envoi aux autres n’est réglé");
             }
             Cable::Filter => false,
             Cable::Device(_) => self.mic_enabled,
         };
-        if !sending && self.extra_mics.is_empty() {
-            return Err(
-                "Rien à couper : avec le filtre, ton micro ne passe pas par Bruitage (coupe-le dans Windows ou dans ton appli)",
-            );
+        if !voice && self.extra_mics.is_empty() {
+            return Err(if self.cable_device == Cable::Filter {
+                "Rien à couper : avec le filtre, ton micro ne passe pas par Bruitage (coupe-le dans Windows ou dans ton appli)"
+            } else {
+                "Rien à couper : ta voix n’est pas mélangée par Bruitage, et aucun micro n’est ajouté"
+            });
         }
-        let live = (sending && !self.mic_muted) || self.extra_mics.iter().any(|m| !m.muted);
-        if sending {
+        let live = (voice && !self.mic_muted) || self.extra_mics.iter().any(|m| !m.muted);
+        if voice {
             self.mic_muted = live;
         }
         for m in &mut self.extra_mics {
             m.muted = live;
         }
-        Ok(live)
+        Ok((live, voice))
     }
 }
 
@@ -1349,22 +1352,25 @@ mod tests {
             extra_mics: vec![ExtraMic::new("Scène"), ExtraMic::new("Invité")],
             ..Settings::default()
         };
-        assert_eq!(s.toggle_mics(), Ok(true));
+        assert_eq!(s.toggle_mics(), Ok((true, true)));
         assert!(s.mic_muted && s.extra_mics.iter().all(|m| m.muted));
-        assert_eq!(s.toggle_mics(), Ok(false));
+        assert_eq!(s.toggle_mics(), Ok((false, true)));
         assert!(!s.mic_muted && s.extra_mics.iter().all(|m| !m.muted));
         // One still live: the key cuts it, rather than bringing back the others.
         s.extra_mics[0].muted = true;
-        assert_eq!(s.toggle_mics(), Ok(true));
+        assert_eq!(s.toggle_mics(), Ok((true, true)));
         assert!(s.mic_muted && s.extra_mics.iter().all(|m| m.muted));
-        // Your voice is not mixed in (a cable, voice off): only the added ones.
+        // Your voice is not mixed in (a cable, voice off): only the added ones, and it is told.
         s.mic_enabled = false;
         s.mic_muted = false;
-        assert_eq!(s.toggle_mics(), Ok(false));
+        assert_eq!(s.toggle_mics(), Ok((false, false)));
         assert!(!s.mic_muted, "your voice is not Bruitage's to cut");
-        // With the filter: the added ones only, and nothing to cut without them.
+        s.extra_mics.clear();
+        assert!(s.toggle_mics().unwrap_err().contains("n’est pas mélangée"));
+        // With the filter: the added ones only, and it is told, since your voice goes on.
         s.cable_device = Cable::Filter;
-        assert_eq!(s.toggle_mics(), Ok(true));
+        s.extra_mics.push(ExtraMic::new("Scène"));
+        assert_eq!(s.toggle_mics(), Ok((true, false)));
         s.extra_mics.clear();
         assert!(s.toggle_mics().unwrap_err().contains("filtre"));
         s.cable_device = Cable::Off;

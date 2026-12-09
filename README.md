@@ -70,7 +70,8 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 
 - **Un raccourci global par son**, plus « tout arrêter », « pause / reprise de tout », « monter » et
   « baisser le volume des sons en cours », « couper / reprendre l'appli rejouée » et « couper /
-  reprendre mes micros » (un bip le confirme au casque). Toutes les touches marchent, Pause et F13 à F24 comprises.
+  reprendre mes micros » (un bip le confirme au casque ; avec le filtre, ta voix reste celle de
+  Windows : seuls les micros ajoutés se coupent). Toutes les touches marchent, Pause et F13 à F24 comprises.
 - **Un raccourci par catégorie** qui joue un de ses sons au hasard, jamais deux fois le même de suite.
 
 **Envoyer aux autres**

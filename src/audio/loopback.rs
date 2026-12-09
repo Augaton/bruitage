@@ -83,11 +83,12 @@ pub fn label(exe: &str) -> String {
 
 type Processes = HashMap<u32, (u32, String)>; // pid -> (parent pid, exe)
 
-/// Programs that play from a helper of another name: the helper is the program, so the two are
-/// one tile, not two.
+/// Programs that play from a helper of another name: the two are one tile, not two. The tile is
+/// the helper's, which is what gets captured: the program's own tree would hold the games it
+/// started as well.
 const HELPERS: [(&str, &str); 1] = [("steamwebhelper.exe", "steam.exe")];
 
-/// The exe a process counts as, in lower case.
+/// The exe a tile is counted under, in lower case.
 fn family(exe: &str) -> String {
     let lower = exe.to_ascii_lowercase();
     match HELPERS.iter().find(|(helper, _)| *helper == lower) {
@@ -105,7 +106,7 @@ fn tree_root(processes: &Processes, mut pid: u32) -> u32 {
             break;
         };
         match processes.get(parent) {
-            Some((_, p)) if family(p) == family(exe) => pid = *parent,
+            Some((_, p)) if p.eq_ignore_ascii_case(exe) => pid = *parent,
             _ => break,
         }
     }
@@ -301,11 +302,11 @@ fn gather(
         )
         .collect();
     // One tile per name: of two instances, the one that can be captured is the one kept.
-    apps.sort_by_key(|a| (a.exe.to_lowercase(), a.launcher, !a.heard, a.pid));
+    apps.sort_by_key(|a| (family(&a.exe), a.launcher, !a.heard, a.pid));
     // The entry kept is the one that played, which has no window of its own: it takes the title
     // of the first window of the name (the topmost: the sort is stable).
     apps.dedup_by(|dup, kept| {
-        let same = dup.exe.eq_ignore_ascii_case(&kept.exe);
+        let same = family(&dup.exe) == family(&kept.exe);
         if same && kept.title.is_empty() {
             kept.title = std::mem::take(&mut dup.title);
         }
@@ -672,24 +673,32 @@ mod tests {
     }
 
     #[test]
-    fn a_program_and_its_helper_are_one_tile() {
-        // Steam plays from steamwebhelper, a child of steam.exe that has children of its own;
-        // its windows belong to steam.exe.
+    fn a_program_and_its_helper_are_one_tile_that_captures_the_helper() {
+        // Steam plays from steamwebhelper, a child of steam.exe that has children of its own; its
+        // windows belong to steam.exe, which also started a game.
         let processes: Processes = [
             (1, (0, "explorer.exe")),
             (2, (1, "steam.exe")),
             (3, (2, "steamwebhelper.exe")),
             (4, (3, "steamwebhelper.exe")),
+            (5, (2, "game.exe")),
         ]
         .map(|(pid, (parent, exe))| (pid, (parent, exe.to_string())))
         .into();
-        assert_eq!(tree_root(&processes, 4), 2);
         let apps = gather(&processes, &[4], &[(2, "Steam".to_string())], &[]);
         let seen: Vec<_> = apps
             .iter()
             .map(|a| (a.exe.as_str(), a.pid, a.heard))
             .collect();
-        assert_eq!(seen, [("steam.exe", 2, true)]);
+        // One tile, titled by the window of steam.exe; the capture is the helper's tree (3), which
+        // holds neither steam.exe nor the game.
+        assert_eq!(seen, [("steamwebhelper.exe", 3, true)]);
+        assert_eq!(apps[0].title, "Steam");
+        assert_eq!(playing(&apps, "steamwebhelper.exe"), Some(3));
+        // Silent, only its window shows: steam.exe, which cannot be captured yet.
+        let silent = gather(&processes, &[], &[(2, "Steam".to_string())], &[]);
+        assert_eq!(silent.len(), 1);
+        assert_eq!(playing(&silent, "steam.exe"), None);
     }
 
     #[test]

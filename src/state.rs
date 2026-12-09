@@ -234,6 +234,17 @@ impl Core {
         self.engine.set_max_voices(max_voices as usize);
         self.configure_audio();
         self.apply_hotkeys();
+        // A mute is kept from one run to the next: say so, or "on ne t'entend pas" is a mystery.
+        if self.read(|l| {
+            let s = &l.settings;
+            (matches!(s.cable_device, Cable::Device(_)) && s.mic_enabled && s.mic_muted)
+                || s.extra_mics.iter().any(|m| m.muted)
+        }) {
+            self.toast(
+                "Un micro est coupé : colonne de droite, « Mon micro »",
+                false,
+            );
+        }
         let core = self.clone();
         thread::spawn(move || {
             // The auditions of the last run.
@@ -616,10 +627,22 @@ impl Core {
     /// game the window is out of sight.
     fn toggle_mics(&self) {
         match self.edit(|lib| lib.settings.toggle_mics()) {
-            Ok(cut) => {
+            Ok((cut, voice)) => {
                 self.save();
                 self.refresh_voice_volumes();
-                self.engine.chime(!cut);
+                if voice {
+                    self.engine.chime(!cut);
+                } else {
+                    // Your voice goes on: a sound that says "cut" would be a lie.
+                    self.toast(
+                        if cut {
+                            "Micros ajoutés coupés. Ta voix passe toujours : avec le filtre, coupe-la dans Windows ou dans ton appli."
+                        } else {
+                            "Micros ajoutés remis."
+                        },
+                        false,
+                    );
+                }
             }
             Err(reason) => self.toast(reason, false),
         }

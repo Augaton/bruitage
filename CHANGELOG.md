@@ -54,11 +54,14 @@ huitième exécution de la CI pour la 0.3.
 - **Ta voix a sa bande, avec un bouton pour la couper**, avec un câble virtuel : volume (il quitte
   « Volume des sons »), niveau et coupure, comme les micros ajoutés. Avec le filtre, ta voix est le
   micro de Windows : Bruitage ne peut pas la couper.
-- **Un raccourci « Couper / reprendre mes micros »** (Réglages) coupe ta voix et tous les micros
-  ajoutés d'un coup, ou les rend s'ils étaient tous coupés ; un bip le confirme au casque. Sans rien à
-  couper (le filtre sans micro ajouté, ou aucun envoi réglé), il le dit.
+- **Un raccourci « Couper / reprendre mes micros »** (Réglages) coupe d'un coup tous les micros ajoutés
+  et, avec un câble virtuel, ta voix ; il les rend s'ils étaient tous coupés. Un bip le confirme au
+  casque. Avec le filtre, ta voix est le micro de Windows : le raccourci ne coupe que les micros
+  ajoutés, et le dit par un message au lieu du bip (ta voix passe toujours). Sans rien à couper, il
+  le dit aussi. Un micro coupé le reste au lancement suivant, avec un message pour le rappeler.
 - **Le choix d'une appli à rejouer, plus lisible** : Teams, Edge, OBS Studio et VLC portent leur vrai
-  nom, Steam et son processus de son ne font plus qu'une tuile, et les titres de fenêtre perdent les
+  nom, Steam et son processus de son ne font plus qu'une tuile (c'est le processus de son qui est
+  capté, pas les jeux que Steam a lancés), et les titres de fenêtre perdent les
   caractères que la police ne sait pas dessiner (marques invisibles, icônes parasites, cases vides).
 - **Les restes de la version Electron disparaissent** du dossier de données (`Cache`, `GPUCache`,
   `Local Storage`, `Network`, `Preferences`… : une liste de noms précise, rien d'autre) au premier
