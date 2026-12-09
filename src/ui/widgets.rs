@@ -1075,6 +1075,16 @@ pub fn meter(ui: &mut Ui, level: f32, label: &str) -> Response {
     resp
 }
 
+/// `text` without the characters no font here has: they would show as empty boxes.
+pub fn drawable(ui: &Ui, text: &str) -> String {
+    let font = FontId::proportional(12.0);
+    ui.ctx().fonts_mut(|fonts| {
+        text.chars()
+            .filter(|&c| fonts.has_glyph(&font, c))
+            .collect()
+    })
+}
+
 /// A label in a fixed width, left-aligned, so the controls after it line up.
 pub fn fixed_label(ui: &mut Ui, width: f32, text: RichText) -> Response {
     ui.allocate_ui_with_layout(

@@ -97,6 +97,7 @@ pub struct App {
     capture: Option<Capture>,
     toasts: Vec<Toast>,
     meter: f32,
+    mic_meter: f32,                      // your voice, with a virtual cable
     extra_meters: [f32; MAX_EXTRA_MICS], // the added microphones
     apps: Vec<AppSource>,                // the open applications, read while the picker is open
     apps_read: f64,                      // when (egui time)
@@ -179,6 +180,7 @@ impl App {
             capture: None,
             toasts: Vec::new(),
             meter: 0.0,
+            mic_meter: 0.0,
             extra_meters: [0.0; MAX_EXTRA_MICS],
             apps: Vec::new(),
             apps_read: 0.0,
@@ -1577,10 +1579,10 @@ impl eframe::App for App {
         self.toasts_ui(&ctx);
         // Paused voices do not move: a pause or a stop from elsewhere asks for a repaint itself.
         let moving = voices.iter().any(|v| !v.paused);
-        let speaking = self.extra_meters.iter().any(|&m| m > 0.0);
+        let speaking = self.mic_meter > 0.0 || self.extra_meters.iter().any(|&m| m > 0.0);
         if moving || self.meter > 0.0 || speaking || self.capture.is_some() {
             ctx.request_repaint_after(Duration::from_millis(33));
-        } else if status.app || !snap.lib.settings.extra_mics.is_empty() {
+        } else if status.app || status.mic || !snap.lib.settings.extra_mics.is_empty() {
             // A captured application or an added microphone may make sound at any time: look
             // now and then.
             ctx.request_repaint_after(Duration::from_millis(200));

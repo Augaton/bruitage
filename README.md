@@ -69,8 +69,8 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 **Au clavier, même en jeu**
 
 - **Un raccourci global par son**, plus « tout arrêter », « pause / reprise de tout », « monter » et
-  « baisser le volume des sons en cours », et « couper / reprendre l'appli rejouée » (un bip le
-  confirme au casque). Toutes les touches marchent, Pause et F13 à F24 comprises.
+  « baisser le volume des sons en cours », « couper / reprendre l'appli rejouée » et « couper /
+  reprendre mes micros » (un bip le confirme au casque). Toutes les touches marchent, Pause et F13 à F24 comprises.
 - **Un raccourci par catégorie** qui joue un de ses sons au hasard, jamais deux fois le même de suite.
 
 **Envoyer aux autres**
@@ -90,8 +90,9 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
   contrairement à la suppression de bruit de Discord.
 - **Plusieurs micros** : jusqu'à quatre micros de plus (un invité, un instrument) se mélangent à ce
   que les autres entendent, chacun avec son volume, son bouton pour le couper et son niveau. Avec le
-  filtre, ils s'ajoutent à côté des sons ; avec un câble virtuel, à côté de ta voix. Ils passent
-  bruts, sans réduction de bruit.
+  filtre, ils s'ajoutent à côté des sons ; avec un câble virtuel, à côté de ta voix, qui a sa bande
+  aussi (volume, niveau, coupure). Ils passent bruts ; un interrupteur par micro les débarrasse du
+  bruit, pour une voix.
 - **Baisse automatique** des sons et de l'appli rejouée pendant que tu parles, toi ou l'un des micros
   ajoutés.
 - **Un vumètre** montre ce que les autres entendent, et **« M'écouter »** te le fait entendre au

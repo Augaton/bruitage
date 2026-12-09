@@ -47,9 +47,22 @@ huitième exécution de la CI pour la 0.3.
 - **Plusieurs micros** : « Ajouter un micro… », dans la colonne de droite, mélange jusqu'à quatre
   autres micros (un invité, un instrument) à ce que les autres entendent, comme les entrées d'une
   table de mixage. Chacun a son volume, son bouton pour le couper et son niveau, et baisse les sons
-  quand il parle, comme ta voix. Ils passent bruts, sans réduction de bruit. Avec le filtre, un micro
-  qui l'a n'est pas proposé (il rebouclerait les sons) ; avec un câble virtuel, ton micro principal
-  non plus (il est déjà mélangé). Un micro débranché se rouvre dès qu'il revient.
+  quand il parle, comme ta voix. Ils passent bruts ; un interrupteur « Réduire le bruit » par micro
+  les nettoie comme une voix (à éviter sur un instrument : il serait coupé aussi). Avec le filtre, un
+  micro qui l'a n'est pas proposé (il rebouclerait les sons) ; avec un câble virtuel, ton micro
+  principal non plus (il est déjà mélangé). Un micro débranché se rouvre dès qu'il revient.
+- **Ta voix a sa bande, avec un bouton pour la couper**, avec un câble virtuel : volume (il quitte
+  « Volume des sons »), niveau et coupure, comme les micros ajoutés. Avec le filtre, ta voix est le
+  micro de Windows : Bruitage ne peut pas la couper.
+- **Un raccourci « Couper / reprendre mes micros »** (Réglages) coupe ta voix et tous les micros
+  ajoutés d'un coup, ou les rend s'ils étaient tous coupés ; un bip le confirme au casque. Sans rien à
+  couper (le filtre sans micro ajouté, ou aucun envoi réglé), il le dit.
+- **Le choix d'une appli à rejouer, plus lisible** : Teams, Edge, OBS Studio et VLC portent leur vrai
+  nom, Steam et son processus de son ne font plus qu'une tuile, et les titres de fenêtre perdent les
+  caractères que la police ne sait pas dessiner (marques invisibles, icônes parasites, cases vides).
+- **Les restes de la version Electron disparaissent** du dossier de données (`Cache`, `GPUCache`,
+  `Local Storage`, `Network`, `Preferences`… : une liste de noms précise, rien d'autre) au premier
+  lancement. Ta bibliothèque, tes sons et leur cache restent.
 
 ## 0.9 — 7 décembre 2026
 

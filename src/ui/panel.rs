@@ -373,10 +373,9 @@ impl App {
         );
     }
 
-    /// How loud the sounds are for you, for the others and, with a virtual cable, your voice.
+    /// How loud the sounds are for you and for the others.
     fn volumes(&mut self, ui: &mut Ui, lib: &Library) {
         let s = &lib.settings;
-        let filter = s.cable_device == Cable::Filter;
         ui.add_space(12.0);
         heading(ui, "Volume des sons");
         let row = |ui: &mut Ui, label: &str, value: f64, hint: &str| -> Option<f32> {
@@ -403,23 +402,11 @@ impl App {
             s.cable_volume,
             "Le volume des sons dans ton micro",
         );
-        // With the filter, the voice goes through the real microphone untouched: no slider.
-        let voice = if filter {
-            None
-        } else {
-            row(
-                ui,
-                "Ma voix",
-                s.mic_volume,
-                "Ta voix, mélangée dans le micro virtuel",
-            )
-        };
-        if monitor.is_some() || cable.is_some() || voice.is_some() {
+        if monitor.is_some() || cable.is_some() {
             self.core.edit(|lib| {
                 let s = &mut lib.settings;
                 s.monitor_volume = monitor.map_or(s.monitor_volume, f64::from);
                 s.cable_volume = cable.map_or(s.cable_volume, f64::from);
-                s.mic_volume = voice.map_or(s.mic_volume, f64::from);
             });
             if let Some(v) = monitor {
                 self.core.engine.set_bus_volume(MONITOR, v);
@@ -427,37 +414,64 @@ impl App {
             if let Some(v) = cable {
                 self.core.engine.set_bus_volume(CABLE, v);
             }
-            if let Some(v) = voice {
-                self.core.engine.set_mic_volume(v);
-            }
             self.core.save();
         }
     }
 
-    /// Your voice, and another application's sound sent along with it.
+    /// Your voice, the other microphones, and another application's sound.
     fn my_micro(&mut self, ui: &mut Ui, lib: &Library, status: &Status) {
         ui.add_space(12.0);
         heading(ui, "Mon micro");
         self.noise_row(ui, lib);
         ui.add_space(4.0);
-        self.extra_mics(ui, lib, status);
+        self.mics(ui, lib, status);
         self.replay_card(ui, lib, status);
     }
 
-    /// Other microphones mixed in with yours: a guest, an instrument. One strip each, with its
-    /// mute, its volume and its level; a menu adds the next. Only where there is a way to send them.
-    fn extra_mics(&mut self, ui: &mut Ui, lib: &Library, status: &Status) {
+    /// The microphones mixed into what the others hear: your voice (with a virtual cable; with
+    /// the filter it is Windows' own) and the added ones, a guest or an instrument. One strip
+    /// each, with its mute, its volume and its level; a menu adds the next. Only where there is
+    /// a way to send them.
+    fn mics(&mut self, ui: &mut Ui, lib: &Library, status: &Status) {
         let s = &lib.settings;
         if matches!(s.cable_device, Cable::Off | Cable::Unset) {
             return;
         }
-        let levels = self.core.engine.take_extra_levels();
-        for (meter, level) in self.extra_meters.iter_mut().zip(levels) {
+        let smooth = |meter: &mut f32, level: f32| {
             *meter = level.max(*meter * 0.82);
             if *meter < 1e-3 {
                 *meter = 0.0;
             }
+        };
+        smooth(&mut self.mic_meter, self.core.engine.take_mic_level());
+        let levels = self.core.engine.take_extra_levels();
+        for (meter, level) in self.extra_meters.iter_mut().zip(levels) {
+            smooth(meter, level);
         }
+
+        // Your voice, as the cable mixes it in.
+        let (mut muted, mut volume) = (s.mic_muted, s.mic_volume);
+        if matches!(s.cable_device, Cable::Device(_)) && s.mic_enabled {
+            let device = if s.mic_device.label.is_empty() {
+                "Micro par défaut de Windows"
+            } else {
+                &s.mic_device.label
+            };
+            mic_strip(
+                ui,
+                Strip {
+                    name: "Ma voix",
+                    hover: device,
+                    muted: &mut muted,
+                    volume: &mut volume,
+                    noise: None,
+                    level: self.mic_meter,
+                    problem: None,
+                    removable: false,
+                },
+            );
+        }
+
         let mut mics = s.extra_mics.clone();
         let (mut remove, mut added) = (None, false);
         if mics.is_empty() {
@@ -484,54 +498,22 @@ impl App {
             } else {
                 None
             };
-            Frame::new()
-                .fill(SURFACE_2)
-                .stroke(Stroke::new(1.0, LINE))
-                .corner_radius(RADIUS)
-                .inner_margin(Margin::same(10))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.spacing_mut().item_spacing.y = 6.0;
-                    ui.horizontal(|ui| {
-                        let label = if m.muted {
-                            "Remettre ce micro"
-                        } else {
-                            "Couper ce micro"
-                        };
-                        if icon_button(ui, if m.muted { I_MIC_OFF } else { I_MIC }, label, m.muted)
-                            .clicked()
-                        {
-                            m.muted = !m.muted;
-                        }
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if icon_button(ui, I_CLOSE, "Retirer ce micro", false).clicked() {
-                                remove = Some(i);
-                            }
-                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                                let color = if problem.is_some() { TEXT_3 } else { TEXT };
-                                ui.add(Label::new(RichText::new(name).color(color)).truncate());
-                            });
-                        });
-                    });
-                    ui.horizontal(|ui| {
-                        let mut v = m.volume as f32;
-                        let width = ui.available_width() - 46.0;
-                        if slider(ui, &mut v, 0.0..=2.0, width, "Volume de ce micro").changed() {
-                            m.volume = f64::from((v * 100.0).round() / 100.0);
-                        }
-                        fixed_label(
-                            ui,
-                            38.0,
-                            RichText::new(pct(m.volume as f32)).color(TEXT_3).size(12.0),
-                        );
-                    });
-                    match problem {
-                        Some(reason) => hint(ui, reason),
-                        None => {
-                            meter(ui, self.extra_meters[i], "Niveau de ce micro");
-                        }
-                    }
-                });
+            let removed = mic_strip(
+                ui,
+                Strip {
+                    name,
+                    hover: name,
+                    muted: &mut m.muted,
+                    volume: &mut m.volume,
+                    noise: Some(&mut m.noise),
+                    level: self.extra_meters[i],
+                    problem,
+                    removable: true,
+                },
+            );
+            if removed {
+                remove = Some(i);
+            }
         }
         if mics.len() >= MAX_EXTRA_MICS {
             hint(ui, &format!("{MAX_EXTRA_MICS} micros ajoutés au maximum."));
@@ -562,20 +544,31 @@ impl App {
             }
         }
         ui.add_space(4.0);
-        let rebuild = added || remove.is_some();
+        // A microphone to open or to close, or a noise reduction to start: the streams are
+        // rebuilt. A volume or a mute rebuilds nothing.
+        let rebuild = added
+            || remove.is_some()
+            || mics
+                .iter()
+                .zip(&s.extra_mics)
+                .any(|(now, before)| now.noise != before.noise);
         if let Some(i) = remove {
             mics.remove(i);
         }
-        if mics == s.extra_mics {
+        if mics == s.extra_mics && (muted, volume) == (s.mic_muted, s.mic_volume) {
             return;
         }
-        self.core.edit(|lib| lib.settings.extra_mics = mics.clone());
+        let volume = (volume * 100.0).round() / 100.0;
+        self.core.edit(|lib| {
+            lib.settings.mic_muted = muted;
+            lib.settings.mic_volume = volume;
+            lib.settings.extra_mics = mics;
+        });
         self.core.save();
         if rebuild {
-            // A microphone to open or to close; a volume or a mute rebuilds nothing.
             self.core.configure_audio();
         } else {
-            self.core.set_extra_volumes(&mics);
+            self.core.refresh_voice_volumes();
         }
     }
 
@@ -743,6 +736,94 @@ impl App {
         self.apps = loopback::list();
         self.apps_read = ctx.input(|i| i.time);
     }
+}
+
+/// One microphone, as a strip: its mute, its name, its volume, and its level, or what is wrong
+/// with it.
+struct Strip<'a> {
+    name: &'a str,
+    hover: &'a str,
+    muted: &'a mut bool,
+    volume: &'a mut f64,
+    /// The noise reduction of an added microphone; yours has its own switch, above.
+    noise: Option<&'a mut bool>,
+    level: f32,
+    problem: Option<&'a str>,
+    removable: bool,
+}
+
+/// Draws the strip; true when its remove button was clicked.
+fn mic_strip(ui: &mut Ui, strip: Strip) -> bool {
+    let Strip {
+        name,
+        hover,
+        muted,
+        volume,
+        noise,
+        level,
+        problem,
+        removable,
+    } = strip;
+    let mut removed = false;
+    Frame::new()
+        .fill(SURFACE_2)
+        .stroke(Stroke::new(1.0, LINE))
+        .corner_radius(RADIUS)
+        .inner_margin(Margin::same(10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 6.0;
+            ui.horizontal(|ui| {
+                let label = if *muted {
+                    "Remettre ce micro"
+                } else {
+                    "Couper ce micro"
+                };
+                if icon_button(ui, if *muted { I_MIC_OFF } else { I_MIC }, label, *muted).clicked()
+                {
+                    *muted = !*muted;
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if removable && icon_button(ui, I_CLOSE, "Retirer ce micro", false).clicked() {
+                        removed = true;
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        let color = if problem.is_some() { TEXT_3 } else { TEXT };
+                        ui.add(Label::new(RichText::new(name).color(color)).truncate())
+                            .on_hover_text(hover);
+                    });
+                });
+            });
+            ui.horizontal(|ui| {
+                let mut v = *volume as f32;
+                let width = ui.available_width() - 46.0;
+                if slider(ui, &mut v, 0.0..=2.0, width, "Volume de ce micro").changed() {
+                    *volume = f64::from(v);
+                }
+                fixed_label(
+                    ui,
+                    38.0,
+                    RichText::new(pct(*volume as f32)).color(TEXT_3).size(12.0),
+                );
+            });
+            match problem {
+                Some(reason) => hint(ui, reason),
+                None => {
+                    meter(ui, level, "Niveau de ce micro");
+                }
+            }
+            if let Some(noise) = noise {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Réduire le bruit").color(TEXT_2).size(12.5));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        switch(ui, noise, "Réduire le bruit de ce micro").on_hover_text(
+                            "Pour une voix : le micro se ferme quand personne ne parle. Sur un instrument, il couperait le son.",
+                        );
+                    });
+                });
+            }
+        });
+    removed
 }
 
 #[cfg(test)]

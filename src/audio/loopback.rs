@@ -56,12 +56,25 @@ impl AppSource {
     }
 }
 
-/// "chrome.exe" -> "Chrome".
+/// Programs whose exe is not what they are called.
+const NAMES: [(&str, &str); 6] = [
+    ("ms-teams", "Teams"),
+    ("msedge", "Edge"),
+    ("msedgewebview2", "Edge WebView2"),
+    ("obs64", "OBS Studio"),
+    ("steamwebhelper", "Steam"),
+    ("vlc", "VLC"),
+];
+
+/// "chrome.exe" -> "Chrome", "ms-teams.exe" -> "Teams".
 pub fn label(exe: &str) -> String {
     let stem = match exe.len().checked_sub(4).and_then(|i| exe.get(i..)) {
         Some(ext) if ext.eq_ignore_ascii_case(".exe") => &exe[..exe.len() - 4],
         _ => exe,
     };
+    if let Some((_, name)) = NAMES.iter().find(|(s, _)| s.eq_ignore_ascii_case(stem)) {
+        return (*name).to_string();
+    }
     let mut chars = stem.chars();
     chars.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(chars).collect()
@@ -69,6 +82,19 @@ pub fn label(exe: &str) -> String {
 }
 
 type Processes = HashMap<u32, (u32, String)>; // pid -> (parent pid, exe)
+
+/// Programs that play from a helper of another name: the helper is the program, so the two are
+/// one tile, not two.
+const HELPERS: [(&str, &str); 1] = [("steamwebhelper.exe", "steam.exe")];
+
+/// The exe a process counts as, in lower case.
+fn family(exe: &str) -> String {
+    let lower = exe.to_ascii_lowercase();
+    match HELPERS.iter().find(|(helper, _)| *helper == lower) {
+        Some((_, program)) => (*program).to_string(),
+        None => lower,
+    }
+}
 
 /// Browsers play from a child process: climbs to the oldest ancestor with the same exe, whose
 /// tree holds every one of them.
@@ -79,7 +105,7 @@ fn tree_root(processes: &Processes, mut pid: u32) -> u32 {
             break;
         };
         match processes.get(parent) {
-            Some((_, p)) if p.eq_ignore_ascii_case(exe) => pid = *parent,
+            Some((_, p)) if family(p) == family(exe) => pid = *parent,
             _ => break,
         }
     }
@@ -170,6 +196,34 @@ pub fn is_running(exe: &str, pid: u32) -> bool {
         .is_some_and(|(_, e)| e.eq_ignore_ascii_case(exe))
 }
 
+/// A window title as it can be shown: without control characters, invisible ones (the marks
+/// that set the direction of the text, a zero-width space), those of the private use areas
+/// (the icon font would draw an icon) and the replacement mark; blanks collapsed.
+pub fn clean_title(raw: &str) -> String {
+    let shown = |c: &char| {
+        !c.is_control()
+            && !matches!(
+                *c,
+                '\u{AD}'
+                    | '\u{200B}'..='\u{200F}'
+                    | '\u{202A}'..='\u{202E}'
+                    | '\u{2060}'..='\u{206F}'
+                    | '\u{E000}'..='\u{F8FF}'
+                    | '\u{FE00}'..='\u{FE0F}'
+                    | '\u{FEFF}'
+                    | '\u{FFF9}'..='\u{FFFD}'
+                    | '\u{E0000}'..='\u{E007F}'
+                    | '\u{F0000}'..='\u{10FFFF}'
+            )
+    };
+    raw.chars()
+        .filter(shown)
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// The windows in the taskbar, with the process of each and its title: applications that have
 /// not played anything yet, and what to tell several of the same name apart by.
 fn open_windows() -> Vec<(u32, String)> {
@@ -195,7 +249,7 @@ fn open_windows() -> Vec<(u32, String)> {
                 // Titles can change between the two calls: the text read is what counts.
                 let mut text = vec![0u16; length as usize + 1];
                 let read = GetWindowTextW(window, &mut text).max(0) as usize;
-                let title = String::from_utf16_lossy(&text[..read]);
+                let title = clean_title(&String::from_utf16_lossy(&text[..read]));
                 (*(found.0 as *mut Vec<(u32, String)>)).push((pid, title));
             }
         }
@@ -615,5 +669,44 @@ mod tests {
         assert_eq!(label("chrome.exe"), "Chrome");
         assert_eq!(label("VLC.EXE"), "VLC");
         assert_eq!(label("é"), "é".to_uppercase());
+    }
+
+    #[test]
+    fn a_program_and_its_helper_are_one_tile() {
+        // Steam plays from steamwebhelper, a child of steam.exe that has children of its own;
+        // its windows belong to steam.exe.
+        let processes: Processes = [
+            (1, (0, "explorer.exe")),
+            (2, (1, "steam.exe")),
+            (3, (2, "steamwebhelper.exe")),
+            (4, (3, "steamwebhelper.exe")),
+        ]
+        .map(|(pid, (parent, exe))| (pid, (parent, exe.to_string())))
+        .into();
+        assert_eq!(tree_root(&processes, 4), 2);
+        let apps = gather(&processes, &[4], &[(2, "Steam".to_string())], &[]);
+        let seen: Vec<_> = apps
+            .iter()
+            .map(|a| (a.exe.as_str(), a.pid, a.heard))
+            .collect();
+        assert_eq!(seen, [("steam.exe", 2, true)]);
+    }
+
+    #[test]
+    fn programs_are_called_by_their_name() {
+        assert_eq!(label("ms-teams.exe"), "Teams");
+        assert_eq!(label("MSEDGE.EXE"), "Edge");
+        assert_eq!(label("chrome.exe"), "Chrome");
+        assert_eq!(label("some-tool"), "Some-tool");
+    }
+
+    #[test]
+    fn a_window_title_loses_what_cannot_be_drawn() {
+        assert_eq!(
+            clean_title("\u{200E}Film \u{200B}en  cours\u{0}\n"),
+            "Film en cours"
+        );
+        assert_eq!(clean_title("\u{E700} Réglages \u{FFFD}"), "Réglages");
+        assert_eq!(clean_title("日本語 – player ♪"), "日本語 – player ♪");
     }
 }

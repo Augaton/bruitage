@@ -109,6 +109,7 @@ pub struct ExtraMic {
     pub device: Device, // always a named one: "the default" is the main microphone
     pub volume: f64,    // 0 to 2
     pub muted: bool,
+    pub noise: bool, // cleaned of the noise around it, as a voice (off: an instrument would go too)
 }
 
 impl ExtraMic {
@@ -117,6 +118,7 @@ impl ExtraMic {
             device: Device::named(name),
             volume: 1.0,
             muted: false,
+            noise: false,
         }
     }
 }
@@ -152,6 +154,7 @@ pub struct GlobalHotkeys {
     pub vol_up: Option<String>,
     pub vol_down: Option<String>,
     pub toggle_app: Option<String>,
+    pub toggle_mic: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -161,15 +164,17 @@ pub enum GlobalAction {
     VolUp,
     VolDown,
     ToggleApp,
+    ToggleMic,
 }
 
 impl GlobalAction {
-    pub const ALL: [GlobalAction; 5] = [
+    pub const ALL: [GlobalAction; 6] = [
         GlobalAction::StopAll,
         GlobalAction::PauseAll,
         GlobalAction::VolUp,
         GlobalAction::VolDown,
         GlobalAction::ToggleApp,
+        GlobalAction::ToggleMic,
     ];
 
     pub fn label(self) -> &'static str {
@@ -179,6 +184,7 @@ impl GlobalAction {
             GlobalAction::VolUp => "Monter le volume des sons en cours",
             GlobalAction::VolDown => "Baisser le volume des sons en cours",
             GlobalAction::ToggleApp => "Couper / reprendre l’appli rejouée",
+            GlobalAction::ToggleMic => "Couper / reprendre mes micros",
         }
     }
 }
@@ -191,6 +197,7 @@ impl GlobalHotkeys {
             GlobalAction::VolUp => &self.vol_up,
             GlobalAction::VolDown => &self.vol_down,
             GlobalAction::ToggleApp => &self.toggle_app,
+            GlobalAction::ToggleMic => &self.toggle_mic,
         }
     }
 
@@ -201,6 +208,7 @@ impl GlobalHotkeys {
             GlobalAction::VolUp => &mut self.vol_up,
             GlobalAction::VolDown => &mut self.vol_down,
             GlobalAction::ToggleApp => &mut self.toggle_app,
+            GlobalAction::ToggleMic => &mut self.toggle_mic,
         }
     }
 }
@@ -213,6 +221,7 @@ pub struct Settings {
     pub cable_device: Cable,
     pub mic_device: Device,
     pub mic_enabled: bool,
+    pub mic_muted: bool, // with a virtual cable: your voice is not sent
     pub mic_noise_suppression: bool,
     pub noise_strength: u8, // of that reduction: 0 soft, 1 medium, 2 strong
     pub ducking: bool,      // lower what the others hear while you speak
@@ -234,6 +243,34 @@ pub struct Settings {
     pub library_code: String, // the invitation code for it
 }
 
+impl Settings {
+    /// Cuts every microphone that Bruitage mixes in, or brings them all back if none was live:
+    /// your voice with a virtual cable, and the added ones. Returns whether they are cut now.
+    /// With the filter your voice is Windows' own microphone, out of reach: only the added ones.
+    pub fn toggle_mics(&mut self) -> Result<bool, &'static str> {
+        let sending = match self.cable_device {
+            Cable::Off | Cable::Unset => {
+                return Err("Rien à couper : aucun envoi aux autres n’est réglé");
+            }
+            Cable::Filter => false,
+            Cable::Device(_) => self.mic_enabled,
+        };
+        if !sending && self.extra_mics.is_empty() {
+            return Err(
+                "Rien à couper : avec le filtre, ton micro ne passe pas par Bruitage (coupe-le dans Windows ou dans ton appli)",
+            );
+        }
+        let live = (sending && !self.mic_muted) || self.extra_mics.iter().any(|m| !m.muted);
+        if sending {
+            self.mic_muted = live;
+        }
+        for m in &mut self.extra_mics {
+            m.muted = live;
+        }
+        Ok(live)
+    }
+}
+
 fn is_unset(c: &Cable) -> bool {
     *c == Cable::Unset
 }
@@ -245,6 +282,7 @@ impl Default for Settings {
             cable_device: Cable::Unset,
             mic_device: Device::default(),
             mic_enabled: true,
+            mic_muted: false,
             mic_noise_suppression: false,
             noise_strength: 2,
             ducking: false,
@@ -406,6 +444,7 @@ fn extra_mics(v: Option<&Value>) -> Vec<ExtraMic> {
             device,
             volume: num(m.get("volume"), 0.0, 2.0).unwrap_or(1.0),
             muted: boolean(m.get("muted")) == Some(true),
+            noise: boolean(m.get("noise")) == Some(true),
         });
     }
     mics
@@ -493,6 +532,7 @@ pub fn normalize_library(raw: &Value) -> Library {
         cable_device,
         mic_device: device(s.get("micDevice")).unwrap_or(d.mic_device),
         mic_enabled: boolean(s.get("micEnabled")).unwrap_or(d.mic_enabled),
+        mic_muted: boolean(s.get("micMuted")) == Some(true),
         mic_noise_suppression: boolean(s.get("micNoiseSuppression")) == Some(true),
         noise_strength: num(s.get("noiseStrength"), 0.0, 2.0)
             .map_or(d.noise_strength, |n| n.round() as u8),
@@ -512,6 +552,7 @@ pub fn normalize_library(raw: &Value) -> Library {
             vol_up: string(hk.get("volUp")),
             vol_down: string(hk.get("volDown")),
             toggle_app: string(hk.get("toggleApp")),
+            toggle_mic: string(hk.get("toggleMic")),
         },
         close_to_tray: boolean(s.get("closeToTray")).unwrap_or(d.close_to_tray),
         tray_tip_shown: boolean(s.get("trayTipShown")) == Some(true),
@@ -1280,6 +1321,14 @@ mod tests {
         assert_eq!(lib.settings.extra_mics[0].volume, 2.0);
         assert!(lib.settings.extra_mics[0].muted);
         assert_eq!(lib.settings.extra_mics[1].volume, 0.5);
+        // The noise reduction is per microphone, off unless asked; the main voice's mute is saved.
+        assert!(lib.settings.extra_mics.iter().all(|m| !m.noise));
+        let with_noise = normalize_library(&json!({ "settings": {
+            "micMuted": true,
+            "extraMics": [{ "device": { "id": "Scène", "label": "Scène" }, "noise": true }],
+        } }));
+        assert!(with_noise.settings.extra_mics[0].noise && with_noise.settings.mic_muted);
+        assert!(!normalize_library(&json!({})).settings.mic_muted);
         // Written only when there is one, and read back as it was.
         assert!(
             serde_json::to_value(Library::default()).unwrap()["settings"]
@@ -1291,5 +1340,34 @@ mod tests {
             normalize_library(&serde_json::from_str(&text).unwrap()),
             lib
         );
+    }
+
+    #[test]
+    fn one_key_cuts_every_microphone_and_brings_them_back() {
+        let mut s = Settings {
+            cable_device: Cable::Device(Device::named("CABLE Input")),
+            extra_mics: vec![ExtraMic::new("Scène"), ExtraMic::new("Invité")],
+            ..Settings::default()
+        };
+        assert_eq!(s.toggle_mics(), Ok(true));
+        assert!(s.mic_muted && s.extra_mics.iter().all(|m| m.muted));
+        assert_eq!(s.toggle_mics(), Ok(false));
+        assert!(!s.mic_muted && s.extra_mics.iter().all(|m| !m.muted));
+        // One still live: the key cuts it, rather than bringing back the others.
+        s.extra_mics[0].muted = true;
+        assert_eq!(s.toggle_mics(), Ok(true));
+        assert!(s.mic_muted && s.extra_mics.iter().all(|m| m.muted));
+        // Your voice is not mixed in (a cable, voice off): only the added ones.
+        s.mic_enabled = false;
+        s.mic_muted = false;
+        assert_eq!(s.toggle_mics(), Ok(false));
+        assert!(!s.mic_muted, "your voice is not Bruitage's to cut");
+        // With the filter: the added ones only, and nothing to cut without them.
+        s.cable_device = Cable::Filter;
+        assert_eq!(s.toggle_mics(), Ok(true));
+        s.extra_mics.clear();
+        assert!(s.toggle_mics().unwrap_err().contains("filtre"));
+        s.cable_device = Cable::Off;
+        assert!(s.toggle_mics().unwrap_err().contains("envoi"));
     }
 }

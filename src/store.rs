@@ -64,6 +64,67 @@ pub fn is_in(path: &str, dir: &Path) -> bool {
     Path::new(path).parent() == Some(dir)
 }
 
+/// What the Electron version left in the data folder: Chromium's caches and its profile. None of
+/// it is read by this app; the library, the sounds and the settings are elsewhere. "Local State"
+/// is last: it is the mark of an old profile, so a clean-up cut short starts again.
+const ELECTRON_LEFTOVERS: [&str; 33] = [
+    "Cache",
+    "Code Cache",
+    "GPUCache",
+    "DawnGraphiteCache",
+    "DawnWebGPUCache",
+    "GPUPersistentCache",
+    "GrShaderCache",
+    "ShaderCache",
+    "Shared Dictionary",
+    "SharedStorage",
+    "Network",
+    "blob_storage",
+    "Local Storage",
+    "Session Storage",
+    "Service Worker",
+    "IndexedDB",
+    "WebStorage",
+    "Dictionaries",
+    "Crashpad",
+    "DIPS",
+    "DIPS-wal",
+    "DIPS-shm",
+    "Cookies",
+    "Cookies-journal",
+    "Network Persistent State",
+    "TransportSecurity",
+    "Trust Tokens",
+    "Trust Tokens-journal",
+    "declarative_performance_observer.db",
+    "declarative_performance_observer.db-journal",
+    "Preferences",
+    "Variations",
+    "Local State",
+];
+
+/// Removes those, by those names only, from a folder that has Chromium's "Local State" file:
+/// any other folder is left as it is. A link is not followed, nor removed.
+pub fn remove_electron_leftovers(dir: &Path) {
+    if !dir.join("Local State").is_file() {
+        return;
+    }
+    for name in ELECTRON_LEFTOVERS {
+        let path = dir.join(name);
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        let _ = if meta.is_dir() {
+            fs::remove_dir_all(&path)
+        } else {
+            fs::remove_file(&path)
+        };
+    }
+}
+
 fn library_file() -> PathBuf {
     data_dir().join("library.json")
 }
@@ -257,5 +318,54 @@ mod tests {
             assert!(!is_audio_path(Path::new(refused)), "{refused}");
         }
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_electron_leftovers_go_and_nothing_else() {
+        let dir = std::env::temp_dir().join(format!("spi-electron-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let make = |files: &[&str]| {
+            for f in files {
+                let path = dir.join(f);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, "x").unwrap();
+            }
+        };
+        let ours = [
+            "library.json",
+            "library.json.bak",
+            "sons/a.mp3",
+            "sons/clips/b.wav",
+            "cache-en-ligne/c.png",
+        ];
+        // Not an old profile (no "Local State"): left whole, even a folder named like a cache.
+        make(&ours);
+        make(&["Cache/f", "Preferences"]);
+        remove_electron_leftovers(&dir);
+        assert!(dir.join("Cache/f").is_file() && dir.join("Preferences").is_file());
+        // An old profile: its caches and files go, with the mark.
+        make(&[
+            "Local State",
+            "Code Cache/js/g",
+            "Local Storage/leveldb/h",
+            "Network/Cookies",
+            "DIPS",
+        ]);
+        remove_electron_leftovers(&dir);
+        for gone in [
+            "Cache",
+            "Code Cache",
+            "Local Storage",
+            "Network",
+            "DIPS",
+            "Preferences",
+            "Local State",
+        ] {
+            assert!(!dir.join(gone).exists(), "{gone}");
+        }
+        for kept in ours {
+            assert!(dir.join(kept).is_file(), "{kept}");
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 }

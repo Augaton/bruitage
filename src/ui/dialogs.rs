@@ -306,7 +306,8 @@ impl App {
                             let on = chosen.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(&a.exe));
                             let clicked = ui
                                 .add_enabled_ui(!a.launcher, |ui| {
-                                    app_tile(ui, &a.label(), &a.title, icon.as_ref(), on).clicked()
+                                    let title = drawable(ui, &a.title);
+                                    app_tile(ui, &a.label(), &title, icon.as_ref(), on).clicked()
                                 })
                                 .inner;
                             if clicked {

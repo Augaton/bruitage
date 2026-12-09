@@ -39,6 +39,13 @@ pub enum Event {
 
 pub type Events = Arc<dyn Fn(Event) + Send + Sync>;
 
+/// A microphone mixed in beside the main one.
+#[derive(Clone, PartialEq, Debug)]
+pub struct ExtraInput {
+    pub device: Device,
+    pub noise: Option<u8>, // cleaned of noise as a voice, with this strength (0 to 2)
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct AudioConfig {
     pub monitor: Device,
@@ -49,7 +56,7 @@ pub struct AudioConfig {
     pub app: Option<String>,           // the application sent to the others, by its exe
     pub listen: bool,                  // hear what the others receive, instead of your sounds
     pub filtered: Vec<String>,         // the microphones that have the filter
-    pub extra_mics: Vec<Device>,       // microphones mixed in beside the main one
+    pub extra_mics: Vec<ExtraInput>,   // microphones mixed in beside the main one
 }
 
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -138,10 +145,11 @@ struct Shared {
     status: Arc<Mutex<Status>>,
     failed: [Arc<AtomicBool>; 4], // monitor, cable, microphone, application stream errors
     mic: Arc<MicPipe>,
+    mic_level: Arc<AtomicU32>, // the main microphone's level since last read, as f32 bits
     extras: [Arc<MicPipe>; MAX_EXTRA_MICS], // the added microphones
     extra_levels: Arc<[AtomicU32; MAX_EXTRA_MICS]>, // each one's level since last read, as f32 bits
-    app: Arc<MicPipe>,                      // the captured application, mixed down like your voice
-    listen: Arc<MicPipe>, // what the others receive, recorded back for your headphones
+    app: Arc<MicPipe>,         // the captured application, mixed down like your voice
+    listen: Arc<MicPipe>,      // what the others receive, recorded back for your headphones
     history: Arc<Mutex<VecDeque<f32>>>, // the captured application's last seconds, stereo
     events: Events,
 }
@@ -155,6 +163,7 @@ impl Shared {
             status: Arc::default(),
             failed: Default::default(),
             mic: Arc::default(),
+            mic_level: Arc::default(),
             // With the filter they are read in bursts of 10 ms, like the application: same margin.
             extras: std::array::from_fn(|_| Arc::new(MicPipe::new(APP_TARGET))),
             extra_levels: Arc::default(),
@@ -410,6 +419,11 @@ impl Engine {
         }
     }
 
+    /// The main microphone's level (0..1) since the last call.
+    pub fn take_mic_level(&self) -> f32 {
+        f32::from_bits(self.shared.mic_level.swap(0, Ordering::Relaxed))
+    }
+
     /// Each added microphone's level (0..1) since the last call.
     pub fn take_extra_levels(&self) -> [f32; MAX_EXTRA_MICS] {
         std::array::from_fn(|i| {
@@ -518,7 +532,7 @@ struct Outputs {
     listen: Option<String>,            // the device recorded back
     listen_stream: Option<cpal::Stream>,
     mic_stream: Option<cpal::Stream>,
-    extras: [Option<String>; MAX_EXTRA_MICS], // the devices opened beside it
+    extras: [Option<(String, Option<u8>)>; MAX_EXTRA_MICS], // opened beside it, and their noise reduction
     extra_streams: [Option<cpal::Stream>; MAX_EXTRA_MICS],
     app: Option<(String, u32)>, // exe, process id (0: not running), captured or not
     app_capture: Option<loopback::Capture>,
@@ -692,14 +706,14 @@ fn apply(host: &cpal::Host, c: &AudioConfig, l: &Lists, out: &mut Outputs, sh: &
     } else {
         Default::default()
     };
-    for (i, name) in wanted.into_iter().enumerate() {
-        if out.extras[i] == name {
+    for (i, input) in wanted.into_iter().enumerate() {
+        if out.extras[i] == input {
             continue;
         }
         out.extra_streams[i] = None;
         sh.extras[i].reset(false);
-        if let Some(n) = &name {
-            match open_mic(host, n, None, &sh.extras[i], sh) {
+        if let Some((n, noise)) = &input {
+            match open_mic(host, n, *noise, &sh.extras[i], sh) {
                 Ok(s) => {
                     out.extra_streams[i] = Some(s);
                     sh.extras[i].reset(true);
@@ -707,7 +721,7 @@ fn apply(host: &cpal::Host, c: &AudioConfig, l: &Lists, out: &mut Outputs, sh: &
                 Err(e) => sh.error(format!("Micro « {n} » inaccessible : {e}")),
             }
         }
-        out.extras[i] = name;
+        out.extras[i] = input;
     }
 
     // What the others receive is what an application recording the microphone gets: with the
@@ -802,22 +816,26 @@ fn extra_candidates(
         .collect()
 }
 
-/// The added microphones to open, slot by slot: those chosen and available, each once.
+/// The added microphones to open, slot by slot, with their noise reduction: those chosen and
+/// available, each once.
 fn extra_inputs(
     c: &AudioConfig,
     l: &Lists,
     filter_mode: bool,
     main: Option<&str>,
-) -> [Option<String>; MAX_EXTRA_MICS] {
+) -> [Option<(String, Option<u8>)>; MAX_EXTRA_MICS] {
     let candidates = extra_candidates(c, l, filter_mode, main);
-    let mut names: [Option<String>; MAX_EXTRA_MICS] = Default::default();
-    for (i, device) in c.extra_mics.iter().take(MAX_EXTRA_MICS).enumerate() {
-        let name = resolve_device(&candidates, device).filter(|n| !n.is_empty());
-        if !names.contains(&name) {
-            names[i] = name;
+    let mut inputs: [Option<(String, Option<u8>)>; MAX_EXTRA_MICS] = Default::default();
+    for (i, extra) in c.extra_mics.iter().take(MAX_EXTRA_MICS).enumerate() {
+        let Some(name) = resolve_device(&candidates, &extra.device).filter(|n| !n.is_empty())
+        else {
+            continue;
+        };
+        if !inputs.iter().flatten().any(|(n, _)| *n == name) {
+            inputs[i] = Some((name, extra.noise));
         }
     }
-    names
+    inputs
 }
 
 /// The microphone to listen back with the filter: Windows' default one if it has the filter,
@@ -974,6 +992,7 @@ struct BusDsp {
     mixer: Arc<Mutex<Mixer>>,
     levels: Arc<[AtomicU32; BUSES]>,
     mic: Option<Feed>,
+    mic_level: Arc<AtomicU32>,
     extras: Vec<Feed>, // the added microphones (cable only)
     extra_levels: Arc<[AtomicU32; MAX_EXTRA_MICS]>,
     app: Option<Feed>,
@@ -1073,6 +1092,7 @@ impl BusDsp {
             mixer: sh.mixer.clone(),
             levels: sh.levels.clone(),
             mic: mic.map(Feed::new),
+            mic_level: sh.mic_level.clone(),
             extras: if bus == CABLE {
                 sh.extras.iter().cloned().map(Feed::new).collect()
             } else {
@@ -1121,7 +1141,12 @@ impl BusDsp {
         // Your voice: from the cable's microphone, or as the filter hears it. Added after the
         // lowering, which it never undergoes.
         let mut voice = match &mut self.mic {
-            Some(feed) => feed.pull(frames, self.rate),
+            Some(feed) => {
+                let level = feed.pull(frames, self.rate);
+                self.mic_level.fetch_max(level.to_bits(), Ordering::Relaxed);
+                // Muted (or turned down to nothing), it does not lower the sounds either.
+                if mic_volume > 0.0 { level } else { 0.0 }
+            }
             None => filter_voice,
         };
         // Whoever speaks lowers the sounds, unless muted: the level is read before the volume.
@@ -1692,7 +1717,13 @@ mod tests {
             app: None,
             listen: false,
             filtered: filtered.iter().map(|n| n.to_string()).collect(),
-            extra_mics: extra.iter().map(|n| Device::named(n)).collect(),
+            extra_mics: extra
+                .iter()
+                .map(|n| ExtraInput {
+                    device: Device::named(n),
+                    noise: None,
+                })
+                .collect(),
         }
     }
 
@@ -1707,7 +1738,7 @@ mod tests {
     fn the_added_microphones_are_those_chosen_and_usable() {
         let l = inputs(&["Principal", "Scène", "Invité", "Filtré"]);
         let slots = |c: &AudioConfig, filter: bool, main: Option<&str>| {
-            extra_inputs(c, &l, filter, main).map(|n| n.unwrap_or_default())
+            extra_inputs(c, &l, filter, main).map(|n| n.map(|(name, _)| name).unwrap_or_default())
         };
         // Chosen and plugged in, in their slots; one unplugged leaves its slot empty.
         let c = config(&["Scène", "Absent", "Invité"], &[]);
@@ -1723,8 +1754,23 @@ mod tests {
         assert_eq!(slots(&looped, false, None), ["Filtré", "Scène", "", ""]);
         // The Windows default is the main microphone, not an added one.
         let mut default = config(&[], &[]);
-        default.extra_mics.push(Device::default());
+        default.extra_mics.push(ExtraInput {
+            device: Device::default(),
+            noise: None,
+        });
         assert_eq!(slots(&default, false, None), ["", "", "", ""]);
+        // Each keeps its own noise reduction, so one voice can be cleaned and an instrument not.
+        let mut mixed = config(&["Scène", "Invité"], &[]);
+        mixed.extra_mics[1].noise = Some(1);
+        assert_eq!(
+            extra_inputs(&mixed, &l, false, None),
+            [
+                Some(("Scène".to_string(), None)),
+                Some(("Invité".to_string(), Some(1))),
+                None,
+                None
+            ]
+        );
         // What the menu offers: all but the main one (and, with the filter, those that have it).
         assert_eq!(
             extra_candidates(&looped, &l, true, Some("Principal")),
@@ -1821,5 +1867,41 @@ mod tests {
         lock(&sh.mixer).extra_volume = [0.0, 0.0, 1.0, 1.0];
         let silent = feed_blocks(&[(&sh.extras[0], 0.2)], &mut dsp, 300); // the hold, then the release
         assert!((silent[958] - 0.4).abs() < 1e-2, "{}", silent[958]);
+    }
+
+    #[test]
+    fn a_muted_voice_does_not_lower_the_sounds_and_is_still_measured() {
+        let sh = Shared::new(Arc::new(|_| {}));
+        {
+            let mut m = lock(&sh.mixer);
+            m.running = [false, true];
+            m.master = [1.0, 1.0];
+            m.normalize = false;
+            m.ducking = true;
+            m.mic_volume = 0.0; // muted
+            m.start(
+                "s",
+                "t",
+                Arc::new(Pcm::new(&[0.4; 480_000], 1.0)),
+                1.0,
+                1.0,
+                0,
+            )
+            .unwrap();
+        }
+        primed(&sh.mic, 0.2);
+        let mut dsp = BusDsp::new(CABLE, RATE, &sh, Some(sh.mic.clone()));
+        let out = feed_blocks(&[(&sh.mic, 0.2)], &mut dsp, 40);
+        assert!((out[958] - 0.4).abs() < 1e-2, "sounds whole: {}", out[958]);
+        let level = f32::from_bits(sh.mic_level.load(Ordering::Relaxed));
+        assert!((level - 0.2).abs() < 1e-3, "the meter still moves: {level}");
+        // Back on, it speaks over them again.
+        lock(&sh.mixer).mic_volume = 1.0;
+        let out = feed_blocks(&[(&sh.mic, 0.2)], &mut dsp, 40);
+        assert!(
+            (out[958] - (0.4 * DUCK_GAIN + 0.2)).abs() < 1e-2,
+            "{}",
+            out[958]
+        );
     }
 }
