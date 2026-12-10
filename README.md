@@ -60,6 +60,10 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 - **Réglage en direct de chaque son en cours** : volume, vitesse (et hauteur), position, boucle, pause.
 - **Comportement par son** quand on le relance : le superposer, le redémarrer, ou l'arrêter
   (bascule). L'option « un seul son à la fois » reproduit le fonctionnement de Soundpad.
+- **Des fondus** : « Tout arrêter » (bouton ou raccourci) fait descendre les sons en un tiers de
+  seconde au lieu de les couper net, et chaque son a son fondu d'entrée et de sortie (jusqu'à 5 s),
+  réglés dans « Modifier le son ». Un son en boucle ne monte qu'à son premier tour et ne s'estompe
+  pas à la fin (il dessinerait un trémolo) ; un fondu fait aussi partie du son partagé avec tes amis.
 - **Volumes égalisés** : les sons trop forts sont baissés, les faibles remontés.
 - **Découpe sur la forme d'onde** : tu glisses le début et la fin, le résultat se relance aussitôt
   dans ton casque, et le fichier n'est pas touché.
@@ -294,11 +298,13 @@ Si Defender affiche `Trojan:Win32/…!ml` et retire le fichier, c'est un **faux 
 désigne une détection par apprentissage automatique, qui juge un fichier neuf, non signé et peu
 téléchargé, sans l'avoir jamais vu. Bruitage fait en plus des gestes que font aussi les logiciels
 malveillants : il contient le filtre micro (une DLL qu'il installe dans le système quand tu le
-demandes), lance PowerShell, peut se lancer avec Windows si tu l'actives et se met à jour quand
+demandes), lance PowerShell (pour le filtre et la désinstallation), peut se lancer avec Windows si tu l'actives et se met à jour quand
 tu cliques. Chaque nouvelle version, étant un fichier neuf, peut le déclencher de nouveau.
 
 - **Vérifier le fichier** : la Release donne sa somme SHA-256 ; `Get-FileHash .\Bruitage-<version>.exe`
-  (PowerShell) doit donner la même. Tu peux aussi le [compiler toi-même](#compiler-depuis-les-sources).
+  (PowerShell) doit donner la même. `gh attestation verify .\Bruitage-<version>.exe -R Augaton/bruitage`
+  prouve en plus qu'il sort de la CI de ce dépôt. Tu peux aussi le
+  [compiler toi-même](#compiler-depuis-les-sources).
 - **Le récupérer** : Sécurité Windows, Protection contre les virus et menaces, Historique de
   protection, l'élément, Actions, « Autoriser sur l'appareil » ; puis télécharge-le de nouveau.
   Après une mise à jour depuis l'appli, si Bruitage ne démarre plus, l'ancien exe est resté à côté
@@ -371,7 +377,7 @@ Bruitage est écrit en Rust : [egui](https://github.com/emilk/egui) pour l'inter
 | `src/autostart.rs` | Le lancement avec Windows (clé `Run` de l'utilisateur) |
 | `src/installer.rs` | L'installation pour l'utilisateur (copie dans `%LOCALAPPDATA%\Programs\Bruitage`, raccourci du menu Démarrer, entrée de « Applications installées ») et `--uninstall` |
 | `src/update.rs` | La mise à jour : lecture de la dernière Release, vérification de la somme SHA-256, remplacement de l'exe (celui qui tourne passe en `.old`, Windows le permet) |
-| `src/relaunch.rs` | Relancer l'exe par l'Explorateur une fois l'instance fermée (mise à jour, ou « Relancer Bruitage à part ») |
+| `src/relaunch.rs` | Relancer l'exe par l'Explorateur (mise à jour, ou « Relancer Bruitage à part ») : l'instance qui ferme laisse une note, le nouvel exe attend sa fermeture avant de prendre la place. Sans PowerShell ; seul le retrait du dossier à la désinstallation en utilise un |
 | `src/model.rs`, `src/keys.rs`, `src/soundpad.rs`, `src/store.rs` | La bibliothèque, les noms de touches, l'import Soundpad, les fichiers |
 | `native/apo.cpp` | Le filtre : un APO d'effet de point de terminaison chargé par `audiodg.exe`. Il réduit le bruit de la voix si l'appli le demande (`native/rnnoise/`), puis ajoute au micro le son lu dans la mémoire partagée, avec un rééchantillonnage qui suit la dérive entre l'horloge de l'appli et celle du micro |
 | `native/mic-filter.ps1` | État, installation et retrait du filtre (registre du micro, sauvegarde de l'effet d'origine) |

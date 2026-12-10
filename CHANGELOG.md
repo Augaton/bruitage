@@ -1,7 +1,27 @@
 # Changements
 
-Chaque version mineure est publiée en plusieurs Releases, une par push sur `main` : 0.3.8 est la
-huitième exécution de la CI pour la 0.3.
+Jusqu'à la 0.10.35, chaque push sur `main` publiait une Release : 0.3.8 était la huitième exécution
+de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un tag `v<version>`.
+
+## 0.11 — 10 décembre 2026
+
+- **Les Releases se publient sur tag** (`v0.11.0`), plus à chaque push : un nouvel exe à chaque push
+  n'avait aucune réputation auprès de l'antivirus, et l'appli le proposait à tout le monde. Un push
+  sur une branche compile et teste seulement. L'exe porte le numéro du tag, c'est lui que l'appli
+  compare pour proposer une mise à jour.
+- **Une chaîne de build plus sûre** : actions de la CI épinglées à un commit, `--locked` partout,
+  Dependabot (actions et crates, sans les versions majeures), et une attestation de provenance :
+  `gh attestation verify Bruitage-<version>.exe -R Augaton/bruitage` prouve que l'exe sort de la CI
+  de ce dépôt.
+- **Relance sans PowerShell** (mise à jour, installation, « Relancer Bruitage à part ») : l'instance
+  qui ferme laisse une note, Explorateur ouvre le nouvel exe tout de suite, et celui-ci attend la
+  fermeture de l'ancien (30 s au plus) avant de prendre sa place. Une note de plus d'une minute est
+  ignorée : un double-clic ordinaire n'attend jamais. Le filtre micro et le retrait du dossier à la
+  désinstallation gardent PowerShell.
+- **Des fondus** : « Tout arrêter » descend en 0,3 s au lieu de couper net (un son en pause ou en
+  boucle disparaît aussi). Chaque son a un fondu d'entrée et un fondu de sortie, jusqu'à 5 s, dans
+  « Modifier le son » ; ils comptent dans l'aperçu et dans le son partagé. Une boucle ne monte qu'à
+  son premier tour et ne s'estompe pas : le fondu de sortie ne joue que si le son se termine.
 
 ## 0.10 — 8 décembre 2026
 

@@ -14,6 +14,15 @@ pub fn pct(v: f32) -> String {
     format!("{} %", (v * 100.0).round())
 }
 
+/// A fade length: "Aucun", or "0,4 s".
+pub fn fade_label(seconds: f32) -> String {
+    if seconds <= 0.0 {
+        "Aucun".into()
+    } else {
+        format!("{seconds:.1} s").replace('.', ",")
+    }
+}
+
 pub fn rate_label(r: f32) -> String {
     format!("{r:.2}×").replace('.', ",")
 }

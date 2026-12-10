@@ -12,6 +12,8 @@ pub const BUSES: usize = 2;
 const SMOOTH_S: f32 = 0.01; // gain changes, fades in and out
 const SILENT: f32 = 1e-4;
 const CUT_FADE: f64 = 240.0; // frames (5 ms): a cut in the middle of a sound does not click
+/// How long "stop everything" takes to bring the sounds down (seconds).
+pub const STOP_FADE: f32 = 0.3;
 
 #[derive(Clone, Debug)]
 pub struct VoiceInfo {
@@ -33,6 +35,8 @@ struct Cursor {
     gain: f32,
     live: bool, // the bus was running when the voice started
     done: bool,
+    looped: bool, // went back to the start once: the fade-in was for the first pass only
+    ramp: f32,    // 1 down to 0 over a long stop; 1 otherwise
 }
 
 struct Voice {
@@ -45,6 +49,9 @@ struct Voice {
     looping: bool,
     paused: bool,
     stopping: bool, // fading out, then removed
+    stop_fade: f32, // seconds a stop takes: 0, the short smoothing every gain change has
+    fade_in: f64,   // frames, from the start of the part played
+    fade_out: f64,  // frames, to its end; neither is heard while the voice loops (see render)
     local: bool,    // an audition: your ears only
     first: f64,     // the part to play, in frames
     last: f64,
@@ -170,6 +177,8 @@ impl Mixer {
             gain,
             live,
             done: false,
+            looped: false,
+            ramp: 1.0,
         });
         let last = pcm.frames() as f64;
         self.voices.push(Voice {
@@ -183,6 +192,9 @@ impl Mixer {
             local: false,
             paused: false,
             stopping: false,
+            stop_fade: 0.0,
+            fade_in: 0.0,
+            fade_out: 0.0,
             first: 0.0,
             last,
             cursors,
@@ -238,6 +250,17 @@ impl Mixer {
         }
     }
 
+    /// The fades of a sound, in seconds, which the sound asks for: in from the start of the part
+    /// played, out to its end. Cut to fit it: together they never exceed the part.
+    pub fn set_fades(&mut self, id: u64, fade_in: f64, fade_out: f64) {
+        if let Some(v) = self.find(id) {
+            let rate = f64::from(RATE);
+            let length = (v.last - v.first).max(0.0);
+            v.fade_in = (fade_in * rate).clamp(0.0, length);
+            v.fade_out = (fade_out * rate).clamp(0.0, length - v.fade_in);
+        }
+    }
+
     /// Takes a voice that just started off what the others hear.
     pub fn make_local(&mut self, id: u64) {
         if let Some(v) = self.find(id) {
@@ -273,10 +296,15 @@ impl Mixer {
         self.sweep();
     }
 
-    pub fn stop_all(&mut self) {
+    /// Stops everything, the sounds going down over `seconds` (0: as quickly as a stop does).
+    /// A pending start is cancelled all the same.
+    pub fn fade_out_all(&mut self, seconds: f32) {
         self.generation += 1;
         for v in &mut self.voices {
-            v.stopping = true;
+            if !v.stopping {
+                v.stopping = true;
+                v.stop_fade = seconds.max(0.0);
+            }
         }
         self.sweep();
     }
@@ -302,6 +330,7 @@ impl Mixer {
             for c in &mut v.cursors {
                 c.pos = pos;
                 c.done = false;
+                c.looped = false;
             }
         }
     }
@@ -366,10 +395,18 @@ impl Mixer {
         let step_base = f64::from(RATE) / f64::from(out_rate);
         let normalize = self.normalize;
         for v in &mut self.voices {
-            let target = if v.stopping || v.paused {
+            // A long stop keeps the gain and brings the voice down along a straight line (`ramp`);
+            // a short one lets the gain smoothing do it.
+            let fading = v.stopping && v.stop_fade > 0.0;
+            let target = if (v.stopping && !fading) || v.paused {
                 0.0
             } else {
                 v.volume * if normalize { v.pcm.gain } else { 1.0 }
+            };
+            let ramp_step = if fading {
+                1.0 / (v.stop_fade * out_rate as f32)
+            } else {
+                0.0
             };
             let step = step_base * f64::from(v.rate);
             let pcm = &v.pcm;
@@ -381,6 +418,14 @@ impl Mixer {
                 continue;
             }
             for frame in out.as_chunks_mut::<2>().0 {
+                if fading {
+                    c.ramp -= ramp_step;
+                    if c.ramp <= 0.0 {
+                        c.ramp = 0.0;
+                        c.done = true;
+                        break;
+                    }
+                }
                 c.gain += (target - c.gain) * smooth;
                 if target == 0.0 && c.gain <= SILENT {
                     c.gain = 0.0;
@@ -396,12 +441,26 @@ impl Mixer {
                 } else {
                     i0
                 };
-                let mut gain = c.gain;
-                if cut_in {
-                    gain *= ((c.pos - first) / CUT_FADE).clamp(0.0, 1.0) as f32;
+                let mut gain = c.gain * c.ramp;
+                // The sound's own fades: in once, on the first pass; out only if it ends (a loop
+                // fading at every turn would be a tremolo). A cut always gets its short fade.
+                let user_in = if c.looped { 0.0 } else { v.fade_in };
+                let user_out = if v.looping { 0.0 } else { v.fade_out };
+                let fade_in = if cut_in {
+                    user_in.max(CUT_FADE)
+                } else {
+                    user_in
+                };
+                let fade_out = if cut_out {
+                    user_out.max(CUT_FADE)
+                } else {
+                    user_out
+                };
+                if fade_in > 0.0 {
+                    gain *= ((c.pos - first) / fade_in).clamp(0.0, 1.0) as f32;
                 }
-                if cut_out {
-                    gain *= ((last - c.pos) / CUT_FADE).clamp(0.0, 1.0) as f32;
+                if fade_out > 0.0 {
+                    gain *= ((last - c.pos) / fade_out).clamp(0.0, 1.0) as f32;
                 }
                 let (a, b) = (pcm.frame(i0), pcm.frame(i1));
                 for ch in 0..2 {
@@ -411,6 +470,7 @@ impl Mixer {
                 if c.pos >= last {
                     if v.looping {
                         c.pos = first + (c.pos - last) % (last - first);
+                        c.looped = true;
                     } else {
                         c.done = true;
                         break;
@@ -549,7 +609,7 @@ mod tests {
         let ids: Vec<String> = m.voices().into_iter().map(|v| v.sound_id).collect();
         assert_eq!(ids, ["b", "c"], "the oldest made room");
         assert!(m.voices().iter().all(|v| v.id != a));
-        m.stop_all();
+        m.fade_out_all(0.0);
         assert!(m.voices().is_empty());
         let mut out = vec![0f32; 4800 * 2];
         m.render(MONITOR, &mut out, RATE);
@@ -560,6 +620,125 @@ mod tests {
             Ok(None),
             "stop_all cancels pending starts"
         );
+    }
+
+    #[test]
+    fn stopping_everything_brings_the_sounds_down_over_a_third_of_a_second() {
+        let mut m = mixer();
+        let playing = m
+            .start("a", "a", pcm(96000, 0.4), 1.0, 1.0, 0)
+            .unwrap()
+            .unwrap();
+        let looping = m
+            .start("b", "b", pcm(96000, 0.4), 1.0, 1.0, 0)
+            .unwrap()
+            .unwrap();
+        m.set_loop(looping, true);
+        let paused = m
+            .start("c", "c", pcm(96000, 0.4), 1.0, 1.0, 0)
+            .unwrap()
+            .unwrap();
+        m.set_paused(paused, true);
+        let _ = playing;
+        // A moment of playing: the paused voice has gone quiet, the other two are heard.
+        m.render(MONITOR, &mut vec![0f32; 4800 * 2], RATE);
+        m.fade_out_all(STOP_FADE);
+        assert!(m.voices().is_empty(), "gone from the list at once");
+        // 0.1 s in: two thirds of the way left, on a straight line (two voices at 0.2 each).
+        let mut out = vec![0f32; 4800 * 2];
+        m.render(MONITOR, &mut out, RATE);
+        let line = |frame: usize| 0.4 * (1.0 - frame as f32 / 14400.0);
+        for frame in [0usize, 2400, 4799] {
+            let heard = out[2 * frame];
+            assert!(
+                (heard - line(frame)).abs() < 0.02,
+                "frame {frame}: {heard} against {}",
+                line(frame)
+            );
+        }
+        // Still there, going down: no cut, no click.
+        assert!(m.voices.len() >= 2);
+        let mut last = out[2 * 4799];
+        for _ in 0..2 {
+            out.fill(0.0);
+            m.render(MONITOR, &mut out, RATE);
+            assert!(out[0] <= last + 1e-4 && out[0] > 0.0 || m.voices.is_empty());
+            last = out[2 * 4799];
+        }
+        // After 0.3 s every voice is removed: the playing one, the looping one, the paused one.
+        out.fill(0.0);
+        m.render(MONITOR, &mut out, RATE);
+        assert!(m.voices.is_empty(), "removed once down");
+        assert_eq!(m.take_retired().len(), 3);
+        // And a sound still decoding does not start afterwards.
+        assert_eq!(m.start("d", "d", pcm(10, 0.5), 1.0, 1.0, 0), Ok(None));
+    }
+
+    #[test]
+    fn a_single_stop_stays_short() {
+        let mut m = mixer();
+        let id = m
+            .start("a", "a", pcm(96000, 0.4), 1.0, 1.0, 0)
+            .unwrap()
+            .unwrap();
+        m.stop(id);
+        let mut out = vec![0f32; 4800 * 2];
+        m.render(MONITOR, &mut out, RATE);
+        assert!(m.voices.is_empty(), "down within 0.1 s");
+        assert!(out[2 * 4799].abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_sound_fades_in_and_out_at_its_ends() {
+        let mut m = mixer();
+        let id = m
+            .start("s", "t", pcm(48000, 0.4), 1.0, 1.0, 0)
+            .unwrap()
+            .unwrap();
+        m.set_fades(id, 0.2, 0.2);
+        let mut out = vec![0f32; 48000 * 2];
+        m.render(MONITOR, &mut out, RATE);
+        let at = |t: f32| out[2 * (t * 48000.0) as usize];
+        assert!(at(0.0).abs() < 1e-3, "starts silent");
+        assert!((at(0.1) - 0.1).abs() < 0.005, "half way up: {}", at(0.1));
+        assert!((at(0.2) - 0.2).abs() < 0.005 && (at(0.5) - 0.2).abs() < 1e-3);
+        assert!((at(0.9) - 0.1).abs() < 0.005, "half way down: {}", at(0.9));
+        assert!(at(0.999) < 0.01, "ends silent");
+        // Fades that together are longer than the part shrink to fit it.
+        let id = m
+            .start("s", "t", pcm(4800, 0.4), 1.0, 1.0, 0)
+            .unwrap()
+            .unwrap();
+        m.set_fades(id, 5.0, 5.0);
+        out.fill(0.0);
+        m.render(MONITOR, &mut out[..4800 * 2], RATE);
+        assert!(out[..4800 * 2].iter().all(|s| s.abs() <= 0.2 + 1e-3));
+        assert!(out[2 * 2400] > 0.0 && out[2 * 2400] < 0.2);
+    }
+
+    #[test]
+    fn a_looping_sound_fades_in_once_and_never_fades_out() {
+        let mut m = mixer();
+        let id = m
+            .start("s", "t", pcm(4800, 0.4), 1.0, 1.0, 0)
+            .unwrap()
+            .unwrap();
+        m.set_fades(id, 0.05, 0.05);
+        m.set_loop(id, true);
+        let mut out = vec![0f32; 4800 * 2];
+        m.render(MONITOR, &mut out, RATE);
+        assert!(out[0].abs() < 1e-3, "first pass: fades in");
+        // The end of the first pass is not faded, and the second pass is at full volume at once:
+        // a loop that dipped at every turn would be a tremolo.
+        assert!((out[2 * 4799] - 0.2).abs() < 0.01, "no fade-out in a loop");
+        out.fill(0.0);
+        m.render(MONITOR, &mut out, RATE);
+        assert!((out[0] - 0.2).abs() < 0.01, "second pass: {}", out[0]);
+        // Without the loop, the same sound fades out at its end.
+        m.set_loop(id, false);
+        out.fill(0.0);
+        m.render(MONITOR, &mut out, RATE);
+        assert!(out[2 * 4700] < 0.01 || m.voices.is_empty());
     }
 
     #[test]

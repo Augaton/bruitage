@@ -83,9 +83,16 @@ impl Pcm {
         peaks
     }
 
-    /// The part from `start` to `end` seconds as a WAV file, faded over 5 ms where it was cut.
-    /// A part that does not fit the sound gives all of it, as when playing.
-    pub fn wav_between(&self, start: f64, end: Option<f64>) -> Vec<u8> {
+    /// The part from `start` to `end` seconds as a WAV file, faded over 5 ms where it was cut,
+    /// and over `fade_in` and `fade_out` seconds at its ends, as the sound plays. A part that
+    /// does not fit the sound gives all of it, as when playing.
+    pub fn wav_between(
+        &self,
+        start: f64,
+        end: Option<f64>,
+        fade_in: f64,
+        fade_out: f64,
+    ) -> Vec<u8> {
         const FADE: usize = RATE as usize / 200;
         let frames = self.frames();
         let at = |t: f64| ((t * f64::from(RATE)).max(0.0) as usize).min(frames);
@@ -93,14 +100,30 @@ impl Pcm {
         if last <= first {
             (first, last) = (0, frames);
         }
-        let mut stereo = Vec::with_capacity((last - first) * 2);
+        let length = last - first;
+        let seconds = |s: f64| ((s * f64::from(RATE)).max(0.0) as usize).min(length);
+        let fade_in = seconds(fade_in);
+        let fade_out = seconds(fade_out).min(length - fade_in);
+        let (in_len, out_len) = (
+            if first > 0 {
+                fade_in.max(FADE)
+            } else {
+                fade_in
+            },
+            if last < frames {
+                fade_out.max(FADE)
+            } else {
+                fade_out
+            },
+        );
+        let mut stereo = Vec::with_capacity(length * 2);
         for i in first..last {
             let mut gain = 1.0;
-            if first > 0 {
-                gain *= ((i - first) as f32 / FADE as f32).min(1.0);
+            if in_len > 0 {
+                gain *= ((i - first) as f32 / in_len as f32).min(1.0);
             }
-            if last < frames {
-                gain *= ((last - i) as f32 / FADE as f32).min(1.0);
+            if out_len > 0 {
+                gain *= ((last - i) as f32 / out_len as f32).min(1.0);
             }
             stereo.extend(self.frame(i).map(|s| s * gain));
         }
@@ -280,12 +303,30 @@ mod tests {
     #[test]
     fn only_the_part_kept_is_written() {
         let pcm = Pcm::new(&vec![0.5; 96000], 1.0); // 1 s
-        let part = pcm.wav_between(0.25, Some(0.75));
+        let part = pcm.wav_between(0.25, Some(0.75), 0.0, 0.0);
         assert_eq!(part.len(), 44 + 24000 * 4);
         let sample = |i: usize| i16::from_le_bytes([part[44 + 4 * i], part[45 + 4 * i]]);
         assert_eq!(sample(0), 0); // faded in
         assert!((sample(12000) - 16384).abs() <= 2);
-        assert_eq!(pcm.wav_between(5.0, None).len(), 44 + 48000 * 4); // does not fit: all
+        assert_eq!(pcm.wav_between(5.0, None, 0.0, 0.0).len(), 44 + 48000 * 4); // does not fit: all
+    }
+
+    #[test]
+    fn the_fades_of_a_sound_are_in_what_is_written() {
+        let pcm = Pcm::new(&vec![0.5; 96000], 1.0); // 1 s, whole
+        let part = pcm.wav_between(0.0, None, 0.25, 0.25);
+        assert_eq!(part.len(), 44 + 48000 * 4);
+        let sample = |i: usize| i16::from_le_bytes([part[44 + 4 * i], part[45 + 4 * i]]);
+        assert_eq!(sample(0), 0);
+        assert!(
+            (sample(6000) - 8192).abs() <= 4,
+            "half way up a 0.25 s fade"
+        );
+        assert!((sample(24000) - 16384).abs() <= 2, "full in the middle");
+        assert!((sample(42000) - 8192).abs() <= 4, "half way down");
+        // Fades longer than the sound shrink to fit it.
+        let part = pcm.wav_between(0.0, None, 9.0, 9.0);
+        assert!(part.len() == 44 + 48000 * 4);
     }
 
     #[test]

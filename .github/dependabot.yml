@@ -1,0 +1,33 @@
+# Proposes the newer versions of the actions (pinned to a commit in ci.yml) and of the crates.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+
+  # The crates: patches and minor versions only, grouped. A new major version of egui or cpal
+  # changes the app, and is taken on purpose.
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      crates:
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: cargo
+    directory: /server
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      crates:
+        update-types: ["minor", "patch"]

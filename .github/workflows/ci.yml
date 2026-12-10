@@ -2,30 +2,42 @@ name: CI
 
 on:
   push:
+    # Branches are built and tested; a tag v<major>.<minor>.<patch> also publishes a Release.
+    branches: ["**"]
+    tags: ["v*"]
   pull_request:
 
 # Lecture seule partout ; seul le job « release » demande à écrire.
 permissions:
   contents: read
 
+# The actions are pinned to a commit, not to a tag that its author can move: a Release made here
+# is installed by the app itself on every user's machine. Dependabot proposes the newer ones.
 jobs:
   build:
     runs-on: windows-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      # <major>.<minor> of Cargo.toml, then the CI run number: 0.2.12, 0.2.13...
-      # The exe knows it, to tell when a newer release is out.
+      # A tag v0.11.0 gives 0.11.0: the exe knows its version, to tell when a newer Release is out,
+      # so the one it carries must be the tag's. Otherwise <major>.<minor> of Cargo.toml, then the
+      # CI run number (0.11.7), for builds that are only tested.
       - name: Version
         id: version
         run: |
-          $base = (Select-String -Path Cargo.toml -Pattern '^version = "(\d+\.\d+)').Matches[0].Groups[1].Value
-          "version=$base.${{ github.run_number }}" >> $env:GITHUB_OUTPUT
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            if ($env:GITHUB_REF_NAME -notmatch '^v(\d+\.\d+\.\d+)$') { throw "Tag invalide : $env:GITHUB_REF_NAME (attendu : v1.2.3)" }
+            $version = $Matches[1]
+          } else {
+            $base = (Select-String -Path Cargo.toml -Pattern '^version = "(\d+\.\d+)').Matches[0].Groups[1].Value
+            $version = "$base.${{ github.run_number }}"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
 
       # The microphone filter first: the app embeds the DLL when it is built.
-      - uses: msys2/setup-msys2@v2
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2
         id: msys2
         with:
           msystem: UCRT64
@@ -40,21 +52,21 @@ jobs:
       - name: Test du filtre micro de bout en bout
         run: native\bin\test_apo.exe native\bin
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Mise en forme
         run: cargo fmt --check
 
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: Tests Rust
-        run: cargo test
+        run: cargo test --locked
 
       - name: Exe
         env:
           SPI_VERSION: ${{ steps.version.outputs.version }}
-        run: cargo build --release
+        run: cargo build --locked --release
 
       # Name, version, publisher and icon in the exe (build.rs): a build whose resource compiler
       # was missing would publish an anonymous exe, which is what the antivirus likes least.
@@ -65,7 +77,7 @@ jobs:
             throw "Métadonnées absentes ou fausses : '$($i.ProductName)' '$($i.FileVersion)'"
           }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: exe
           path: target/release/bruitage.exe
@@ -74,7 +86,7 @@ jobs:
   server:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - run: sudo apt-get update && sudo apt-get install -y musl-tools
       - run: rustup target add x86_64-unknown-linux-musl
@@ -83,41 +95,54 @@ jobs:
         working-directory: server
         run: |
           cargo fmt --check
-          cargo clippy --all-targets -- -D warnings
-          cargo test
-          cargo build --release --target x86_64-unknown-linux-musl
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --locked --release --target x86_64-unknown-linux-musl
           cp target/x86_64-unknown-linux-musl/release/bruitage-server bruitage-server-linux-x86_64
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: server
           path: server/bruitage-server-linux-x86_64
 
-  # Every green push on main publishes the exe as a GitHub Release, under the build's version.
+  # A tag v<major>.<minor>.<patch> publishes the exe as a GitHub Release, once everything is green.
+  # A push to a branch only builds and tests: a new file for every push would have no reputation
+  # with the antivirus, and the app offers each Release to everyone.
   release:
     needs: [build, server]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: windows-latest
     permissions:
       contents: write
+      id-token: write # the signed attestation of where the exe was built
+      attestations: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: exe
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: server
+
+      - name: Nom de l'exe
+        run: Move-Item bruitage.exe "Bruitage-${{ needs.build.outputs.version }}.exe"
+
+      # Anyone can check, with `gh attestation verify`, that the exe comes from this repository's CI.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: |
+            Bruitage-${{ needs.build.outputs.version }}.exe
+            bruitage-server-linux-x86_64
 
       - name: Release GitHub
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $v = "${{ needs.build.outputs.version }}"
-          Move-Item bruitage.exe "Bruitage-$v.exe"
           # The SHA-256 in the notes lets anyone check a download, whatever the antivirus says of it.
           $hash = (Get-FileHash "Bruitage-$v.exe" -Algorithm SHA256).Hash.ToLower()
           $notes = "SHA-256 de ``Bruitage-$v.exe`` : ``$hash``"
-          gh release create "v$v" "Bruitage-$v.exe" bruitage-server-linux-x86_64 --target "${{ github.sha }}" --title "Bruitage $v" --notes $notes --generate-notes
+          gh release create "v$v" "Bruitage-$v.exe" bruitage-server-linux-x86_64 --verify-tag --title "Bruitage $v" --notes $notes --generate-notes

@@ -114,11 +114,11 @@ fn shared_audio(sound: &Sound) -> Result<Vec<u8>, String> {
     if !store::is_audio_path(Path::new(&sound.path)) {
         return Err("ce fichier ne peut pas être partagé".into());
     }
-    if sound.start > 0.0 || sound.end.is_some() {
-        // What was cut away never leaves the computer.
+    if sound.altered() {
+        // What was cut away never leaves the computer, and the fades are part of what is heard.
         let pcm = std::panic::catch_unwind(|| decode::decode(&sound.path))
             .unwrap_or_else(|_| Err("fichier illisible".into()))?;
-        let audio = pcm.wav_between(sound.start, sound.end);
+        let audio = pcm.wav_between(sound.start, sound.end, sound.fade_in, sound.fade_out);
         if audio.len() > link::MAX_SOUND_BYTES {
             return Err("la partie gardée est trop longue".into());
         }
@@ -135,7 +135,7 @@ fn shared_audio(sound: &Sound) -> Result<Vec<u8>, String> {
 
 fn upload(server: &Server, sound: &Sound, audio: &[u8]) -> Result<(), String> {
     let id = server.upload(&sound.title, audio).map_err(|e| {
-        if e == "fichier trop gros" && (sound.start > 0.0 || sound.end.is_some()) {
+        if e == "fichier trop gros" && sound.altered() {
             "la partie gardée est trop longue pour le serveur (environ 50 s au plus)".into()
         } else {
             e
@@ -466,6 +466,8 @@ impl Core {
                 local,
                 start: sound.start,
                 end: sound.end,
+                fade_in: sound.fade_in,
+                fade_out: sound.fade_out,
             });
         }
     }
@@ -1140,6 +1142,8 @@ impl Core {
                 local: true,
                 start: 0.0,
                 end: None,
+                fade_in: 0.0,
+                fade_out: 0.0,
             });
         });
     }

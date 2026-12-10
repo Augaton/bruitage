@@ -72,9 +72,15 @@ Raccourci par catégorie, sons introuvables retrouvés
 
 ## Publication
 
-Chaque push sur `main` dont la CI passe publie une Release, numérotée `<majeur>.<mineur>` de
-`Cargo.toml`, puis le numéro d'exécution de la CI. Pour une nouvelle version mineure, change la
-version dans `Cargo.toml` et note-la dans le [CHANGELOG](CHANGELOG.md).
+Un push sur une branche compile et teste, sans rien publier. Une Release se publie en poussant un tag
+`v<majeur>.<mineur>.<correctif>` (`git tag v0.11.1 && git push origin v0.11.1`) : la CI refuse un
+autre format, compile l'exe avec le numéro du tag (c'est lui que l'appli compare pour proposer la mise
+à jour, donc le tag doit dépasser la dernière Release), puis publie l'exe, le serveur, la somme SHA-256
+et une attestation de provenance. Avant un tag, mets `version` de `Cargo.toml` au même
+`<majeur>.<mineur>`, avec `Cargo.lock`, et note les changements dans le [CHANGELOG](CHANGELOG.md).
+
+Les actions de la CI sont épinglées à un commit (Dependabot propose les nouvelles) et cargo tourne
+avec `--locked` : le `Cargo.lock` fait foi.
 
 ## Licence
 

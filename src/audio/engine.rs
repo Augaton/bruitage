@@ -16,7 +16,7 @@ use nnnoiseless::DenoiseState;
 
 use super::decode::{self, Pcm, RATE};
 use super::loopback;
-use super::mixer::{BUSES, CABLE, MONITOR, Mixer, VoiceInfo};
+use super::mixer::{BUSES, CABLE, MONITOR, Mixer, STOP_FADE, VoiceInfo};
 use super::ring::{self, Ring};
 use crate::model::{Cable, Device, FilterLive, MAX_EXTRA_MICS, is_cable_capture, resolve_device};
 
@@ -78,6 +78,8 @@ pub struct PlayRequest {
     pub local: bool, // for your ears only: an audition
     pub start: f64,  // the part to play, in seconds
     pub end: Option<f64>,
+    pub fade_in: f64, // seconds, 0: none
+    pub fade_out: f64,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -293,6 +295,7 @@ impl Engine {
                 );
                 if let Ok(Some(id)) = id {
                     m.trim(id, req.start, req.end);
+                    m.set_fades(id, req.fade_in, req.fade_out);
                     if req.local {
                         m.make_local(id);
                     }
@@ -363,8 +366,9 @@ impl Engine {
         self.mixer().stop(id);
     }
 
+    /// "Stop everything", asked by the user: the sounds go down over a third of a second.
     pub fn stop_all(&self) {
-        self.mixer().stop_all();
+        self.mixer().fade_out_all(STOP_FADE);
     }
 
     pub fn set_paused(&self, id: u64, paused: bool) {

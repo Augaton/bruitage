@@ -48,7 +48,7 @@ pub fn open_url(url: &str) {
 /// A second instance would fight the first one over the hotkeys: it brings the first one up,
 /// through its notification-area icon (the window may be hidden there).
 /// A test profile (SPI_USER_DATA) runs beside the everyday one.
-fn already_running() -> bool {
+fn instance_name() -> Vec<u16> {
     let mut name = "Local\\BruitageInstance".to_string();
     if let Some(dir) = std::env::var_os("SPI_USER_DATA") {
         use std::hash::{BuildHasher, BuildHasherDefault};
@@ -56,7 +56,11 @@ fn already_running() -> bool {
             .hash_one(dir);
         name += &format!("-{hash:x}");
     }
-    let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    name.encode_utf16().chain([0]).collect()
+}
+
+fn already_running() -> bool {
+    let name = instance_name();
     let mutex = unsafe { CreateMutexW(None, false, PCWSTR(name.as_ptr())) };
     if mutex.is_err() || unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
         std::mem::forget(mutex); // held until the process exits
@@ -110,7 +114,13 @@ fn main() -> eframe::Result {
         installer::uninstall();
         return Ok(());
     }
-    if former_running() || already_running() {
+    if former_running() {
+        return Ok(());
+    }
+    // Started again by an instance that is closing (an update, an installation): let it close
+    // first, or it would be woken instead of replaced.
+    relaunch::wait_for_previous(&instance_name());
+    if already_running() {
         return Ok(());
     }
     let hidden = std::env::args().any(|a| a == autostart::HIDDEN);

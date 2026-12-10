@@ -51,9 +51,25 @@ pub struct Sound {
     pub image: bool, // it has a picture (images.rs)
     pub start: f64,  // the part to play, in seconds; the file stays whole
     pub end: Option<f64>,
+    #[serde(skip_serializing_if = "no_fade")]
+    pub fade_in: f64, // seconds the part takes to come up; 0: it starts at full volume
+    #[serde(skip_serializing_if = "no_fade")]
+    pub fade_out: f64, // seconds it takes to go down before its end
 }
 
+fn no_fade(seconds: &f64) -> bool {
+    *seconds == 0.0
+}
+
+/// The longest fade a sound can ask for, in seconds.
+pub const MAX_FADE: f64 = 5.0;
+
 impl Sound {
+    /// Whether what is played, or shared, differs from the whole file: cut, or faded.
+    pub fn altered(&self) -> bool {
+        self.start > 0.0 || self.end.is_some() || self.fade_in > 0.0 || self.fade_out > 0.0
+    }
+
     pub fn new(path: &str) -> Sound {
         Sound {
             id: new_id(),
@@ -69,6 +85,8 @@ impl Sound {
             image: false,
             start: 0.0,
             end: None,
+            fade_in: 0.0,
+            fade_out: 0.0,
         }
     }
 }
@@ -481,6 +499,8 @@ pub fn normalize_library(raw: &Value) -> Library {
                 image: boolean(s.get("image")) == Some(true),
                 start: num(s.get("start"), 0.0, 86400.0).unwrap_or(0.0),
                 end: num(s.get("end"), 0.0, 86400.0),
+                fade_in: num(s.get("fadeIn"), 0.0, MAX_FADE).unwrap_or(0.0),
+                fade_out: num(s.get("fadeOut"), 0.0, MAX_FADE).unwrap_or(0.0),
             })
         })
         .collect();
@@ -1230,6 +1250,24 @@ mod tests {
         assert!(filter_message(Some(&on), FilterLive::NoMap).contains("dès qu’une appli"));
         assert!(filter_error("not-built").contains("build.cmd"));
         assert_eq!(filter_error("weird"), "weird");
+    }
+
+    #[test]
+    fn the_fades_of_a_sound_are_read_bounded_and_written_only_when_there_are_any() {
+        let lib = normalize_library(&json!({ "sounds": [
+            { "id": "a", "path": "C:\\a.mp3", "fadeIn": 99, "fadeOut": -3 },
+            { "id": "b", "path": "C:\\b.mp3", "fadeIn": 0.5, "fadeOut": "x" },
+            { "id": "c", "path": "C:\\c.mp3" },
+        ] }));
+        let fades: Vec<(f64, f64)> = lib.sounds.iter().map(|s| (s.fade_in, s.fade_out)).collect();
+        assert_eq!(fades, [(MAX_FADE, 0.0), (0.5, 0.0), (0.0, 0.0)]);
+        let written = serde_json::to_value(&lib).unwrap();
+        let sounds = written["sounds"].as_array().unwrap();
+        assert_eq!(sounds[1]["fadeIn"], 0.5);
+        assert!(sounds[1].get("fadeOut").is_none() && sounds[2].get("fadeIn").is_none());
+        // What is read back is what was written.
+        assert_eq!(normalize_library(&written).sounds, lib.sounds);
+        assert!(lib.sounds[0].altered() && !lib.sounds[2].altered());
     }
 
     #[test]

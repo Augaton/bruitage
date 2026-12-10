@@ -18,8 +18,8 @@ use crate::filter::FilterAction;
 use crate::images;
 use crate::keys::format_accelerator;
 use crate::model::{
-    Action, Cable, Device, GlobalAction, Library, Mode, Sound, filter_message, is_virtual_cable,
-    resolve_device,
+    Action, Cable, Device, GlobalAction, Library, MAX_FADE, Mode, Sound, filter_message,
+    is_virtual_cable, resolve_device,
 };
 use crate::state::{Snapshot, lock};
 
@@ -30,6 +30,8 @@ pub struct Editor {
     rate: f32,
     start: f32,
     end: f32, // the whole length: not cut
+    fade_in: f32,
+    fade_out: f32,
     mode: Mode,
     favorite: bool,
     hotkey: Option<String>,
@@ -50,6 +52,11 @@ impl Editor {
         (f64::from(self.start), cut.then_some(end))
     }
 
+    /// The fades as the library stores them, in seconds.
+    fn fades(&self) -> (f64, f64) {
+        (f64::from(self.fade_in), f64::from(self.fade_out))
+    }
+
     /// The decoded length, once known.
     fn total(&self) -> Option<f64> {
         match &self.wave {
@@ -67,6 +74,8 @@ impl Editor {
             start: sound.start as f32,
             // 0: the whole sound, set from the decoded length. `duration` may be rounded.
             end: sound.end.unwrap_or(0.0) as f32,
+            fade_in: sound.fade_in as f32,
+            fade_out: sound.fade_out as f32,
             mode: sound.mode,
             favorite: sound.favorite,
             hotkey: sound.hotkey.clone(),
@@ -593,6 +602,23 @@ impl App {
                                         ed.end - ed.start
                                     ),
                                 );
+                                ui.add_space(6.0);
+                                ui.columns(2, |cols| {
+                                    for (col, label, value) in [
+                                        (0, "Fondu d’entrée", &mut ed.fade_in),
+                                        (1, "Fondu de sortie", &mut ed.fade_out),
+                                    ] {
+                                        let ui = &mut cols[col];
+                                        field_label(ui, &format!("{label}   {}", fade_label(*value)));
+                                        let w = ui.available_width() - if col == 0 { 8.0 } else { 0.0 };
+                                        let r = slider(ui, value, 0.0..=MAX_FADE as f32, w, label);
+                                        if r.changed() {
+                                            *value = (*value * 10.0).round() / 10.0;
+                                        }
+                                        // Heard again once let go, like the cut.
+                                        preview |= r.drag_stopped() || (r.changed() && !r.dragged());
+                                    }
+                                });
                                 if listening {
                                     hint(ui, "« M’écouter » est actif : coupe-le pour entendre cet aperçu.");
                                 }
@@ -700,6 +726,7 @@ impl App {
                 s.title = title.to_string();
             }
             (s.start, s.end) = ed.cut(ed.total().or(sound.duration));
+            (s.fade_in, s.fade_out) = ed.fades();
             self.core.share(s);
         }
         if capture {
@@ -720,6 +747,7 @@ impl App {
             s.volume = f64::from(ed.volume);
             s.rate = f64::from(ed.rate);
             (s.start, s.end) = ed.cut(ed.total().or(sound.duration));
+            (s.fade_in, s.fade_out) = ed.fades();
             self.core.preview(&s);
         }
         if save {
@@ -750,6 +778,7 @@ impl App {
             s.rate = f64::from(ed.rate);
             s.duration = ed.total().or(s.duration);
             (s.start, s.end) = ed.cut(s.duration);
+            (s.fade_in, s.fade_out) = ed.fades();
             s.mode = ed.mode;
             s.favorite = ed.favorite;
             let changed = s.hotkey != ed.hotkey;
