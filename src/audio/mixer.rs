@@ -3,11 +3,20 @@
 use std::sync::Arc;
 
 use super::decode::{Pcm, RATE};
-use crate::model::MAX_EXTRA_MICS;
+use crate::model::{HEADPHONES, MAX_EXTRA_MICS, OTHERS, OUTPUTS, Routes};
 
-pub const MONITOR: usize = 0; // what you hear
-pub const CABLE: usize = 1; // what the others hear
-pub const BUSES: usize = 2;
+pub const MONITOR: usize = HEADPHONES; // what you hear
+pub const CABLE: usize = OTHERS; // what the others hear
+/// The first output added beside those two; the others follow.
+pub const FIRST_ADDED: usize = 2;
+pub const BUSES: usize = OUTPUTS;
+
+/// The sources, for the solo: the sounds, your voice, each added microphone, the application.
+pub const STRIP_SOUNDS: usize = 0;
+pub const STRIP_VOICE: usize = 1;
+pub const STRIP_EXTRA: usize = 2;
+pub const STRIP_APP: usize = STRIP_EXTRA + MAX_EXTRA_MICS;
+pub const STRIPS: usize = STRIP_APP + 1;
 
 const SMOOTH_S: f32 = 0.01; // gain changes, fades in and out
 const SILENT: f32 = 1e-4;
@@ -71,6 +80,20 @@ impl Voice {
     }
 }
 
+/// What one output takes from each source: a volume, 0 for none.
+pub struct Targets {
+    pub sounds: f32,
+    /// The sounds' volume here, sent or not: the chime and what you listen back follow it.
+    pub level: f32,
+    pub voice: f32,
+    pub extras: [f32; MAX_EXTRA_MICS],
+    pub app: f32,
+    /// The output as a whole, 0 when it is muted.
+    pub bus: f32,
+    pub ducking: bool,
+    pub filter_voice: f32, // your voice's level, as the filter reports it
+}
+
 pub struct Mixer {
     voices: Vec<Voice>,  // oldest first
     retired: Vec<Voice>, // removed by a callback: freed on the control side, not in real time
@@ -79,15 +102,21 @@ pub struct Mixer {
     pub normalize: bool,
     pub max_voices: usize,
     pub running: [bool; BUSES],
-    pub master: [f32; BUSES],
+    pub master: [f32; BUSES],     // the sounds, in each output
+    pub routes: Routes,           // where each source goes
+    pub bus_volume: [f32; BUSES], // each output as a whole
+    pub bus_muted: [bool; BUSES],
+    /// Sources heard alone in your headphones. Never the others' mix: a solo must not cut what
+    /// the others hear.
+    pub solo: [bool; STRIPS],
     pub mic_volume: f32,
     pub extra_volume: [f32; MAX_EXTRA_MICS], // of each added microphone; 0 when muted
-    pub app_volume: f32,
-    pub denoise: bool,          // asked of the microphone filter
-    pub strength: u8,           // of that reduction: 0 soft, 1 medium, 2 strong
-    chime: Option<(bool, u32)>, // rising or falling, frames already played
-    pub ducking: bool,          // lower what the others hear while you speak
-    pub voice: f32,             // your voice's level, as the filter reports it
+    pub app_volume: f32,                     // 0 when muted
+    pub denoise: bool,                       // asked of the microphone filter
+    pub strength: u8,                        // of that reduction: 0 soft, 1 medium, 2 strong
+    chime: Option<(bool, u32)>,              // rising or falling, frames already played
+    pub ducking: bool,                       // lower what the others hear while you speak
+    pub voice: f32,                          // your voice's level, as the filter reports it
 }
 
 impl Default for Mixer {
@@ -100,7 +129,11 @@ impl Default for Mixer {
             normalize: true,
             max_voices: 16,
             running: [false; BUSES],
-            master: [0.8, 1.0],
+            master: [0.8, 1.0, 1.0, 1.0],
+            routes: Routes::default(),
+            bus_volume: [1.0; BUSES],
+            bus_muted: [false; BUSES],
+            solo: [false; STRIPS],
             mic_volume: 1.0,
             extra_volume: [1.0; MAX_EXTRA_MICS],
             app_volume: 1.0,
@@ -261,13 +294,48 @@ impl Mixer {
         }
     }
 
-    /// Takes a voice that just started off what the others hear.
+    /// Takes a voice that just started off every output but your headphones: an audition is for
+    /// your ears, not for the others, nor for a stream.
     pub fn make_local(&mut self, id: u64) {
         if let Some(v) = self.find(id) {
-            v.cursors[CABLE].live = false;
+            for (bus, c) in v.cursors.iter_mut().enumerate() {
+                c.live &= bus == MONITOR;
+            }
             v.local = true;
         }
         self.sweep();
+    }
+
+    /// What one output takes from each source, read once per block, under one lock. 0 for a
+    /// source that is not sent there, or that a solo leaves out of your headphones.
+    pub fn targets(&self, bus: usize) -> Targets {
+        // A solo is a pre-fader listen: a soloed source is heard in your headphones whether or
+        // not it is sent there, and the rest is not.
+        let solo = bus == MONITOR && self.solo.iter().any(|&s| s);
+        let take = |strip: usize, sent: crate::model::Sends, volume: f32| {
+            let heard = if solo {
+                self.solo[strip]
+            } else {
+                sent.has(bus)
+            };
+            if heard { volume } else { 0.0 }
+        };
+        Targets {
+            sounds: take(STRIP_SOUNDS, self.routes.sounds, self.master[bus]),
+            level: self.master[bus],
+            voice: take(STRIP_VOICE, self.routes.voice, self.mic_volume),
+            extras: std::array::from_fn(|i| {
+                take(STRIP_EXTRA + i, self.routes.extras[i], self.extra_volume[i])
+            }),
+            app: take(STRIP_APP, self.routes.app, self.app_volume),
+            bus: if self.bus_muted[bus] {
+                0.0
+            } else {
+                self.bus_volume[bus]
+            },
+            ducking: self.ducking,
+            filter_voice: self.voice,
+        }
     }
 
     pub fn stop_local(&mut self, sound_id: &str) {
@@ -390,11 +458,21 @@ impl Mixer {
     }
 
     /// Adds every voice to `out` (interleaved stereo at `out_rate`), for one bus.
+    #[cfg(test)]
     pub fn render(&mut self, bus: usize, out: &mut [f32], out_rate: u32) {
+        self.render_part(bus, out, out_rate, None);
+    }
+
+    /// The same, for the auditions only (`Some(true)`), for the sounds only (`Some(false)`), or
+    /// for all (`None`). The two are mixed apart: an audition is heard whatever is sent where.
+    pub fn render_part(&mut self, bus: usize, out: &mut [f32], out_rate: u32, local: Option<bool>) {
         let smooth = 1.0 - (-1.0 / (SMOOTH_S * out_rate as f32)).exp();
         let step_base = f64::from(RATE) / f64::from(out_rate);
         let normalize = self.normalize;
         for v in &mut self.voices {
+            if local.is_some_and(|only| v.local != only) {
+                continue;
+            }
             // A long stop keeps the gain and brings the voice down along a straight line (`ramp`);
             // a short one lets the gain smoothing do it.
             let fading = v.stopping && v.stop_fade > 0.0;
@@ -492,7 +570,7 @@ mod tests {
 
     fn mixer() -> Mixer {
         Mixer {
-            running: [true, false],
+            running: [true, false, false, false],
             ..Mixer::default()
         }
     }
@@ -500,16 +578,66 @@ mod tests {
     #[test]
     fn an_audition_never_reaches_the_others() {
         let mut m = Mixer {
-            running: [true, true],
+            running: [true; BUSES],
             ..Default::default()
         };
         let id = m.start("s", "t", pcm(4800, 0.5), 1.0, 1.0, 0).unwrap();
         m.make_local(id.unwrap());
-        let (mut mine, mut theirs) = ([0f32; 960], [0f32; 960]);
-        m.render(MONITOR, &mut mine, RATE);
-        m.render(CABLE, &mut theirs, RATE);
-        assert!(mine.iter().any(|&s| s != 0.0));
-        assert!(theirs.iter().all(|&s| s == 0.0));
+        let mut heard = [[0f32; 960]; BUSES];
+        for (bus, out) in heard.iter_mut().enumerate() {
+            m.render(bus, out, RATE);
+        }
+        assert!(heard[MONITOR].iter().any(|&s| s != 0.0));
+        // Not the others, and not an output added beside them (a stream, speakers).
+        for out in &heard[CABLE..] {
+            assert!(out.iter().all(|&s| s == 0.0));
+        }
+    }
+
+    #[test]
+    fn a_source_is_taken_only_where_it_is_sent() {
+        use crate::model::Sends;
+        let mut m = Mixer::default();
+        m.routes.voice = Sends::OTHERS;
+        let mut both = Sends::OTHERS;
+        both.set(FIRST_ADDED, true);
+        m.routes.app = both;
+        m.routes.sounds = Sends::NONE;
+        // Your voice goes to the others only; the application to them and to the first added one.
+        assert_eq!(m.targets(MONITOR).voice, 0.0);
+        assert_eq!(m.targets(CABLE).voice, 1.0);
+        assert_eq!(m.targets(FIRST_ADDED).voice, 0.0);
+        assert_eq!(m.targets(FIRST_ADDED).app, 1.0);
+        assert_eq!(m.targets(FIRST_ADDED + 1).app, 0.0);
+        // The sounds are sent nowhere; their volume is still known, for the chime.
+        assert_eq!(m.targets(MONITOR).sounds, 0.0);
+        assert_eq!(m.targets(MONITOR).level, 0.8);
+    }
+
+    #[test]
+    fn a_solo_changes_your_headphones_only() {
+        // The default routes: your voice goes to the others, not to your headphones.
+        let mut m = Mixer::default();
+        m.solo[STRIP_VOICE] = true;
+        // In your headphones the voice alone, though it is not sent there; what the others hear
+        // is untouched.
+        assert_eq!(m.targets(MONITOR).voice, 1.0);
+        assert_eq!(m.targets(MONITOR).sounds, 0.0);
+        assert_eq!(m.targets(CABLE).sounds, 1.0);
+        assert_eq!(m.targets(CABLE).voice, 1.0);
+        m.solo = [false; STRIPS];
+        assert_eq!(m.targets(MONITOR).sounds, 0.8);
+    }
+
+    #[test]
+    fn a_muted_output_takes_nothing_but_keeps_its_volume() {
+        let mut m = Mixer::default();
+        m.bus_volume[CABLE] = 0.5;
+        assert_eq!(m.targets(CABLE).bus, 0.5);
+        m.bus_muted[CABLE] = true;
+        assert_eq!(m.targets(CABLE).bus, 0.0);
+        m.bus_muted[CABLE] = false;
+        assert_eq!(m.targets(CABLE).bus, 0.5);
     }
 
     #[test]

@@ -127,6 +127,70 @@ pub const MIC_FILTER_ID: &str = "mic-filter";
 /// Microphones that can be mixed in beside the main one.
 pub const MAX_EXTRA_MICS: usize = 4;
 
+/// The outputs: 0 is your headphones, 1 what the others hear, then the ones added beside them.
+pub const OUTPUTS: usize = 4;
+pub const HEADPHONES: usize = 0;
+pub const OTHERS: usize = 1;
+pub const MAX_OUTPUTS: usize = OUTPUTS - 2;
+
+/// A set of outputs, one bit each: where a source is sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct Sends(u8);
+
+impl Sends {
+    const VALID: u8 = (1 << OUTPUTS) - 1;
+    pub const NONE: Sends = Sends(0);
+    /// Your headphones and the others: where the sounds go unless told otherwise.
+    pub const BOTH: Sends = Sends(0b11);
+    /// What the others hear: where a microphone or an application goes unless told otherwise.
+    pub const OTHERS: Sends = Sends(0b10);
+
+    /// Bits that name no output are dropped.
+    pub fn from_bits(bits: u8) -> Sends {
+        Sends(bits & Sends::VALID)
+    }
+
+    pub fn has(self, output: usize) -> bool {
+        output < OUTPUTS && self.0 & (1 << output) != 0
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub fn set(&mut self, output: usize, on: bool) {
+        if output < OUTPUTS {
+            self.0 = (self.0 & !(1 << output)) | (u8::from(on) << output);
+        }
+    }
+
+    pub fn and(self, other: Sends) -> Sends {
+        Sends(self.0 & other.0)
+    }
+}
+
+/// Where each source goes. What is captured is only opened when it goes to an output that exists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Routes {
+    pub sounds: Sends,
+    pub voice: Sends,
+    pub extras: [Sends; MAX_EXTRA_MICS],
+    pub app: Sends,
+}
+
+impl Default for Routes {
+    /// What Bruitage always did: the sounds to both, all the rest to the others only.
+    fn default() -> Routes {
+        Routes {
+            sounds: Sends::BOTH,
+            voice: Sends::OTHERS,
+            extras: [Sends::OTHERS; MAX_EXTRA_MICS],
+            app: Sends::OTHERS,
+        }
+    }
+}
+
 /// A microphone mixed into what the others hear, with its own volume and mute.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -135,6 +199,7 @@ pub struct ExtraMic {
     pub volume: f64,    // 0 to 2
     pub muted: bool,
     pub noise: bool, // cleaned of the noise around it, as a voice (off: an instrument would go too)
+    pub sends: Sends,
 }
 
 impl ExtraMic {
@@ -144,6 +209,7 @@ impl ExtraMic {
             volume: 1.0,
             muted: false,
             noise: false,
+            sends: Sends::OTHERS,
         }
     }
 }
@@ -259,9 +325,21 @@ pub struct Settings {
     pub mic_volume: f64,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub extra_mics: Vec<ExtraMic>, // at most MAX_EXTRA_MICS, each device once
-    pub monitor_volume: f64,
-    pub cable_volume: f64,
+    pub monitor_volume: f64, // the sounds, in your headphones
+    pub cable_volume: f64,   // the sounds, in what the others hear
+    /// The sounds, in each added output.
+    pub out_volume: [f64; MAX_OUTPUTS],
+    /// Each output as a whole, whatever goes to it. 1 is untouched.
+    pub bus_volume: [f64; OUTPUTS],
+    /// The outputs added beside the headphones and the others, as devices: a slot stays where it
+    /// is when the other one is removed, so what is sent to it keeps its meaning.
+    #[serde(skip_serializing_if = "no_outputs")]
+    pub extra_outputs: [Option<Device>; MAX_OUTPUTS],
+    pub sounds_sends: Sends,
+    pub mic_sends: Sends,
+    pub app_sends: Sends,
     pub app_volume: f64, // the captured application, for the others
+    pub app_muted: bool,
     pub normalize: bool,
     pub default_mode: Mode,
     pub exclusive: bool,
@@ -277,34 +355,92 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// Whether there are microphones Bruitage mixes in (your voice with a virtual cable, the
-    /// added ones), and none of them is live.
+    /// The outputs that exist: the headphones always, the others once there is a filter or a
+    /// cable, and the added ones that have a device.
+    pub fn outputs(&self) -> Sends {
+        let mut set = Sends::NONE;
+        set.set(HEADPHONES, true);
+        set.set(
+            OTHERS,
+            matches!(self.cable_device, Cable::Filter | Cable::Device(_)),
+        );
+        for (i, device) in self.extra_outputs.iter().enumerate() {
+            set.set(2 + i, device.is_some());
+        }
+        set
+    }
+
+    /// Puts a device in an added output's slot, or empties it. An emptied slot is forgotten by
+    /// everything that was sent to it: a device chosen for it later must not inherit them.
+    pub fn set_output(&mut self, slot: usize, device: Option<Device>) {
+        if slot >= MAX_OUTPUTS {
+            return;
+        }
+        if device.is_none() {
+            let mut mix = Mix::of(self);
+            mix.forget_output(2 + slot);
+            mix.apply(self);
+        }
+        self.extra_outputs[slot] = device;
+    }
+
+    /// Where your voice goes, when Bruitage mixes it in. Never with the filter: it is Windows' own
+    /// microphone then, and capturing it would loop the sounds.
+    pub fn voice_sends(&self) -> Sends {
+        if !self.mic_enabled || self.cable_device == Cable::Filter {
+            return Sends::NONE;
+        }
+        self.mic_sends.and(self.outputs())
+    }
+
+    /// Where each source goes, for the audio side.
+    pub fn routes(&self) -> Routes {
+        let mut extras = [Sends::NONE; MAX_EXTRA_MICS];
+        for (slot, m) in extras.iter_mut().zip(&self.extra_mics) {
+            *slot = m.sends;
+        }
+        Routes {
+            sounds: self.sounds_sends,
+            voice: self.voice_sends(),
+            extras,
+            app: self.app_sends,
+        }
+    }
+
+    /// The added microphones that go somewhere: the others are not even opened.
+    fn mixed_mics(&self) -> impl Iterator<Item = &ExtraMic> {
+        let outputs = self.outputs();
+        self.extra_mics
+            .iter()
+            .filter(move |m| !m.sends.and(outputs).is_empty())
+    }
+
+    /// Whether there are microphones Bruitage mixes in (your voice, the added ones), and none of
+    /// them is live.
     pub fn mics_cut(&self) -> bool {
-        let voice = matches!(self.cable_device, Cable::Device(_)) && self.mic_enabled;
-        let live = (voice && !self.mic_muted) || self.extra_mics.iter().any(|m| !m.muted);
-        (voice || !self.extra_mics.is_empty()) && !live
+        let voice = !self.voice_sends().is_empty();
+        let live = (voice && !self.mic_muted) || self.mixed_mics().any(|m| !m.muted);
+        (voice || self.mixed_mics().next().is_some()) && !live
     }
 
     /// Cuts every microphone that Bruitage mixes in, or brings them all back if none was live:
-    /// your voice with a virtual cable, and the added ones. Returns whether they are cut now,
-    /// and whether your voice is one of them: with the filter it is Windows' own microphone,
+    /// your voice (unless it is the filter's), and the added ones. Returns whether they are cut
+    /// now, and whether your voice is one of them: with the filter it is Windows' own microphone,
     /// out of reach, and only the added ones change.
     pub fn toggle_mics(&mut self) -> Result<(bool, bool), &'static str> {
-        let voice = match self.cable_device {
-            Cable::Off | Cable::Unset => {
-                return Err("Rien à couper : aucun envoi aux autres n’est réglé");
-            }
-            Cable::Filter => false,
-            Cable::Device(_) => self.mic_enabled,
-        };
-        if !voice && self.extra_mics.is_empty() {
-            return Err(if self.cable_device == Cable::Filter {
-                "Rien à couper : avec le filtre, ton micro ne passe pas par Bruitage (coupe-le dans Windows ou dans ton appli)"
-            } else {
-                "Rien à couper : ta voix n’est pas mélangée par Bruitage, et aucun micro n’est ajouté"
+        let voice = !self.voice_sends().is_empty();
+        if !voice && self.mixed_mics().next().is_none() {
+            return Err(match self.cable_device {
+                Cable::Off | Cable::Unset => "Rien à couper : aucun envoi aux autres n’est réglé",
+                Cable::Filter => {
+                    "Rien à couper : avec le filtre, ton micro ne passe pas par Bruitage (coupe-le dans Windows ou dans ton appli)"
+                }
+                Cable::Device(_) => {
+                    "Rien à couper : ta voix n’est pas mélangée par Bruitage, et aucun micro n’est ajouté"
+                }
             });
         }
-        let live = (voice && !self.mic_muted) || self.extra_mics.iter().any(|m| !m.muted);
+        let live = (voice && !self.mic_muted) || self.mixed_mics().any(|m| !m.muted);
         if voice {
             self.mic_muted = live;
         }
@@ -317,6 +453,10 @@ impl Settings {
 
 fn is_unset(c: &Cable) -> bool {
     *c == Cable::Unset
+}
+
+fn no_outputs(outputs: &[Option<Device>; MAX_OUTPUTS]) -> bool {
+    outputs.iter().all(Option::is_none)
 }
 
 impl Default for Settings {
@@ -334,7 +474,14 @@ impl Default for Settings {
             extra_mics: Vec::new(),
             monitor_volume: 0.8,
             cable_volume: 1.0,
+            out_volume: [1.0; MAX_OUTPUTS],
+            bus_volume: [1.0; OUTPUTS],
+            extra_outputs: Default::default(),
+            sounds_sends: Sends::BOTH,
+            mic_sends: Sends::OTHERS,
+            app_sends: Sends::OTHERS,
             app_volume: 1.0,
+            app_muted: false,
             normalize: true,
             default_mode: Mode::Overlap,
             exclusive: false,
@@ -350,13 +497,19 @@ impl Default for Settings {
     }
 }
 
-/// What a profile keeps of the mix: how loud each thing is, which microphones are added and how
-/// the voice is cleaned. Never a device (those are the machine's), nor the application replayed.
+/// What a profile keeps of the mix: how loud each thing is, where it goes, which microphones are
+/// added and how the voice is cleaned. Never a device (those are the machine's), nor the
+/// application replayed.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Mix {
     pub monitor_volume: f64,
     pub cable_volume: f64,
+    pub out_volume: [f64; MAX_OUTPUTS],
+    pub bus_volume: [f64; OUTPUTS],
+    pub sounds_sends: Sends,
+    pub mic_sends: Sends,
+    pub app_sends: Sends,
     pub mic_volume: f64,
     pub app_volume: f64,
     pub mic_noise_suppression: bool,
@@ -370,6 +523,11 @@ impl Mix {
         Mix {
             monitor_volume: s.monitor_volume,
             cable_volume: s.cable_volume,
+            out_volume: s.out_volume,
+            bus_volume: s.bus_volume,
+            sounds_sends: s.sounds_sends,
+            mic_sends: s.mic_sends,
+            app_sends: s.app_sends,
             mic_volume: s.mic_volume,
             app_volume: s.app_volume,
             mic_noise_suppression: s.mic_noise_suppression,
@@ -379,9 +537,28 @@ impl Mix {
         }
     }
 
+    /// Stops sending anything to output `bus`.
+    fn forget_output(&mut self, bus: usize) {
+        for sends in [
+            &mut self.sounds_sends,
+            &mut self.mic_sends,
+            &mut self.app_sends,
+        ]
+        .into_iter()
+        .chain(self.extra_mics.iter_mut().map(|m| &mut m.sends))
+        {
+            sends.set(bus, false);
+        }
+    }
+
     pub fn apply(&self, s: &mut Settings) {
         s.monitor_volume = self.monitor_volume;
         s.cable_volume = self.cable_volume;
+        s.out_volume = self.out_volume;
+        s.bus_volume = self.bus_volume;
+        s.sounds_sends = self.sounds_sends;
+        s.mic_sends = self.mic_sends;
+        s.app_sends = self.app_sends;
         s.mic_volume = self.mic_volume;
         s.app_volume = self.app_volume;
         s.mic_noise_suppression = self.mic_noise_suppression;
@@ -438,6 +615,19 @@ impl Library {
 
     pub fn sound_mut(&mut self, id: &str) -> Option<&mut Sound> {
         self.sounds.iter_mut().find(|s| s.id == id)
+    }
+
+    /// Puts a device in an added output's slot, or empties it. An emptied slot is forgotten by
+    /// every profile too: switching to one later must not send anything to a device chosen for
+    /// that slot since.
+    pub fn set_output(&mut self, slot: usize, device: Option<Device>) {
+        let removed = device.is_none();
+        self.settings.set_output(slot, device);
+        if removed {
+            for p in &mut self.profiles {
+                p.mix.forget_output(2 + slot);
+            }
+        }
     }
 
     // ---------- Profiles ----------
@@ -721,9 +911,38 @@ fn extra_mics(v: Option<&Value>) -> Vec<ExtraMic> {
             volume: num(m.get("volume"), 0.0, 2.0).unwrap_or(1.0),
             muted: boolean(m.get("muted")) == Some(true),
             noise: boolean(m.get("noise")) == Some(true),
+            sends: sends(m.get("sends"), Sends::OTHERS),
         });
     }
     mics
+}
+
+/// Where a source goes: a number of bits, one per output. Anything else is `default`.
+fn sends(v: Option<&Value>, default: Sends) -> Sends {
+    v.and_then(Value::as_u64)
+        .and_then(|n| u8::try_from(n).ok())
+        .map_or(default, Sends::from_bits)
+}
+
+/// One number per output, each from 0 to 2: what is missing or wrong is `default`'s.
+fn levels<const N: usize>(v: Option<&Value>, default: [f64; N]) -> [f64; N] {
+    let list = v.and_then(Value::as_array);
+    std::array::from_fn(|i| num(list.and_then(|l| l.get(i)), 0.0, 2.0).unwrap_or(default[i]))
+}
+
+/// The added outputs: named devices only, each once. A slot that is not a device stays empty.
+fn extra_outputs(v: Option<&Value>) -> [Option<Device>; MAX_OUTPUTS] {
+    let list = v.and_then(Value::as_array);
+    let mut outputs: [Option<Device>; MAX_OUTPUTS] = Default::default();
+    for i in 0..MAX_OUTPUTS {
+        let Some(d) = device(list.and_then(|l| l.get(i))).filter(|d| !d.id.is_empty()) else {
+            continue;
+        };
+        if !outputs.iter().flatten().any(|x| x.id == d.id) {
+            outputs[i] = Some(d);
+        }
+    }
+    outputs
 }
 
 /// The mix as stored (in the settings, or in a profile): what is missing or wrong is `d`'s.
@@ -731,6 +950,11 @@ fn mix(m: &serde_json::Map<String, Value>, d: &Mix) -> Mix {
     Mix {
         monitor_volume: num(m.get("monitorVolume"), 0.0, 2.0).unwrap_or(d.monitor_volume),
         cable_volume: num(m.get("cableVolume"), 0.0, 2.0).unwrap_or(d.cable_volume),
+        out_volume: levels(m.get("outVolume"), d.out_volume),
+        bus_volume: levels(m.get("busVolume"), d.bus_volume),
+        sounds_sends: sends(m.get("soundsSends"), d.sounds_sends),
+        mic_sends: sends(m.get("micSends"), d.mic_sends),
+        app_sends: sends(m.get("appSends"), d.app_sends),
         mic_volume: num(m.get("micVolume"), 0.0, 2.0).unwrap_or(d.mic_volume),
         app_volume: num(m.get("appVolume"), 0.0, 2.0).unwrap_or(d.app_volume),
         mic_noise_suppression: boolean(m.get("micNoiseSuppression")) == Some(true),
@@ -834,7 +1058,14 @@ pub fn normalize_library(raw: &Value) -> Library {
         extra_mics: board.extra_mics,
         monitor_volume: board.monitor_volume,
         cable_volume: board.cable_volume,
+        out_volume: board.out_volume,
+        bus_volume: board.bus_volume,
+        extra_outputs: extra_outputs(s.get("extraOutputs")),
+        sounds_sends: board.sounds_sends,
+        mic_sends: board.mic_sends,
+        app_sends: board.app_sends,
         app_volume: board.app_volume,
+        app_muted: boolean(s.get("appMuted")) == Some(true),
         normalize: boolean(s.get("normalize")).unwrap_or(d.normalize),
         default_mode: mode.unwrap_or(d.default_mode),
         exclusive: boolean(s.get("exclusive")) == Some(true),
@@ -1768,6 +1999,175 @@ mod tests {
                 { "id": "two", "name": "Deux", "soundIds": ["b", "c"], "hotkey": "F18" },
             ],
         }))
+    }
+
+    #[test]
+    fn an_old_file_keeps_the_routing_it_always_had() {
+        let lib = normalize_library(&json!({ "settings": {
+            "cableDevice": { "id": "CABLE Input", "label": "CABLE Input" },
+            "extraMics": [{ "device": { "id": "Scène", "label": "Scène" } }],
+        } }));
+        let s = &lib.settings;
+        // The sounds to both, all the rest to the others only, and nothing added.
+        assert_eq!(s.sounds_sends, Sends::BOTH);
+        assert_eq!((s.mic_sends, s.app_sends), (Sends::OTHERS, Sends::OTHERS));
+        assert_eq!(s.extra_mics[0].sends, Sends::OTHERS);
+        assert_eq!(s.routes().voice, Sends::OTHERS);
+        assert_eq!(s.bus_volume, [1.0; OUTPUTS]);
+        assert_eq!(s.out_volume, [1.0; MAX_OUTPUTS]);
+        assert!(s.extra_outputs.iter().all(Option::is_none) && !s.app_muted);
+        // Written back, a file without added outputs stays free of them.
+        let text = serde_json::to_value(&lib).unwrap();
+        assert!(text["settings"].get("extraOutputs").is_none());
+    }
+
+    #[test]
+    fn routes_and_added_outputs_are_cleaned_when_read_and_read_back_as_they_were() {
+        let read = |settings: Value| normalize_library(&json!({ "settings": settings })).settings;
+        let s = read(json!({
+            "soundsSends": "junk",             // not a number: what it always was
+            "micSends": 300,                   // not a set of outputs
+            "appSends": 255,                   // bits that name no output are dropped
+            "busVolume": [9, "x", 0.5],        // clamped, junk, kept; the missing one is 1
+            "outVolume": "junk",
+            "appMuted": true,
+            "extraOutputs": [
+                { "id": "Enceintes", "label": "Enceintes" },
+                { "id": "Enceintes", "label": "Enceintes" }, // each device once
+            ],
+        }));
+        assert_eq!(s.sounds_sends, Sends::BOTH);
+        assert_eq!(s.mic_sends, Sends::OTHERS);
+        assert_eq!(s.app_sends, Sends::from_bits(0b1111));
+        assert_eq!(s.bus_volume, [2.0, 1.0, 0.5, 1.0]);
+        assert_eq!(s.out_volume, [1.0; MAX_OUTPUTS]);
+        assert!(s.app_muted);
+        assert_eq!(s.extra_outputs[0], Some(Device::named("Enceintes")));
+        assert_eq!(s.extra_outputs[1], None);
+        // A slot keeps its place: the first empty, the second a device.
+        let s = read(
+            json!({ "extraOutputs": [null, { "id": "Stream", "label": "Stream" }, { "id": "x" }] }),
+        );
+        assert_eq!(s.extra_outputs, [None, Some(Device::named("Stream"))]);
+        // Written and read again, it is the same library.
+        let mut lib = normalize_library(&json!({}));
+        lib.settings.sounds_sends = Sends::from_bits(0b0101);
+        lib.settings.mic_sends = Sends::from_bits(0b0011);
+        lib.settings.app_muted = true;
+        lib.settings.bus_volume = [1.0, 0.5, 1.5, 0.0];
+        lib.settings.out_volume = [0.25, 2.0];
+        lib.settings.extra_outputs = [None, Some(Device::named("Stream"))];
+        lib.settings.extra_mics = vec![ExtraMic {
+            sends: Sends::from_bits(0b1010),
+            ..ExtraMic::new("Scène")
+        }];
+        let text = serde_json::to_string(&lib).unwrap();
+        assert_eq!(
+            normalize_library(&serde_json::from_str(&text).unwrap()),
+            lib
+        );
+    }
+
+    #[test]
+    fn a_profile_keeps_where_things_go_but_not_the_devices() {
+        let mut lib = library_with_categories();
+        lib.settings.cable_device = Cable::Device(Device::named("CABLE Input"));
+        lib.settings.extra_outputs[0] = Some(Device::named("Stream"));
+        let game = lib.add_profile("Jeu", vec![]).unwrap();
+        // In the game: the sounds and your voice to the stream too, the application nowhere.
+        lib.settings.sounds_sends = Sends::from_bits(0b0111);
+        lib.settings.mic_sends = Sends::from_bits(0b0110);
+        lib.settings.app_sends = Sends::NONE;
+        lib.settings.bus_volume[OTHERS] = 0.6;
+        lib.switch_profile(DEFAULT_PROFILE);
+        assert_eq!(lib.settings.sounds_sends, Sends::BOTH);
+        assert_eq!(lib.settings.mic_sends, Sends::OTHERS);
+        assert_eq!(lib.settings.app_sends, Sends::OTHERS);
+        assert_eq!(lib.settings.bus_volume[OTHERS], 1.0);
+        lib.switch_profile(&game);
+        assert_eq!(lib.settings.sounds_sends, Sends::from_bits(0b0111));
+        assert_eq!(lib.settings.app_sends, Sends::NONE);
+        assert_eq!(lib.settings.bus_volume[OTHERS], 0.6);
+        // The machine's own: the outputs' devices, and a muted application.
+        assert_eq!(lib.settings.extra_outputs[0], Some(Device::named("Stream")));
+    }
+
+    #[test]
+    fn an_emptied_output_is_forgotten_by_everything_sent_to_it() {
+        let mut s = Settings {
+            extra_mics: vec![ExtraMic::new("Scène")],
+            ..Settings::default()
+        };
+        s.set_output(1, Some(Device::named("Stream")));
+        let everywhere = Sends::from_bits(0b1111);
+        (s.sounds_sends, s.mic_sends, s.app_sends) = (everywhere, everywhere, everywhere);
+        s.extra_mics[0].sends = everywhere;
+        s.set_output(1, None);
+        let without = Sends::from_bits(0b0111);
+        assert_eq!(
+            (
+                s.sounds_sends,
+                s.mic_sends,
+                s.app_sends,
+                s.extra_mics[0].sends
+            ),
+            (without, without, without, without)
+        );
+        assert_eq!(s.extra_outputs, [None, None]);
+        s.set_output(9, Some(Device::named("x"))); // no such slot: nothing happens
+        assert_eq!(s.extra_outputs, [None, None]);
+    }
+
+    #[test]
+    fn a_removed_output_is_forgotten_by_the_profiles_too() {
+        let mut lib = library_with_categories();
+        lib.settings.cable_device = Cable::Device(Device::named("CABLE Input"));
+        lib.set_output(0, Some(Device::named("Stream")));
+        let game = lib.add_profile("Jeu", vec![]).unwrap();
+        // In the game, the sounds and the voice go to the stream.
+        lib.settings.sounds_sends = Sends::from_bits(0b0111);
+        lib.settings.mic_sends = Sends::from_bits(0b0110);
+        lib.switch_profile(DEFAULT_PROFILE);
+        // The stream is removed while another profile is in use, then another device takes its slot.
+        lib.set_output(0, None);
+        lib.set_output(0, Some(Device::named("Enceintes")));
+        lib.switch_profile(&game);
+        assert_eq!(lib.settings.sounds_sends, Sends::BOTH);
+        assert_eq!(lib.settings.mic_sends, Sends::OTHERS);
+        assert_eq!(
+            lib.settings.extra_outputs[0],
+            Some(Device::named("Enceintes"))
+        );
+    }
+
+    #[test]
+    fn your_voice_goes_only_where_bruitage_mixes_it() {
+        let mut s = Settings {
+            mic_sends: Sends::from_bits(0b0111),
+            ..Settings::default()
+        };
+        // No cable, no added output: only your headphones exist.
+        assert_eq!(s.voice_sends(), Sends::from_bits(0b0001));
+        s.cable_device = Cable::Device(Device::named("CABLE Input"));
+        assert_eq!(s.voice_sends(), Sends::from_bits(0b0011));
+        s.extra_outputs[0] = Some(Device::named("Stream"));
+        assert_eq!(s.voice_sends(), Sends::from_bits(0b0111));
+        // With the filter it is Windows' own microphone: never captured, so never routed.
+        s.cable_device = Cable::Filter;
+        assert!(s.voice_sends().is_empty());
+        s.cable_device = Cable::Device(Device::named("CABLE Input"));
+        s.mic_enabled = false;
+        assert!(s.voice_sends().is_empty());
+        // Added microphones that go nowhere that exists are not mixed in, so not cut either.
+        let mut s = Settings {
+            extra_mics: vec![ExtraMic::new("Scène")],
+            ..Settings::default()
+        };
+        assert!(!s.mics_cut());
+        assert!(s.toggle_mics().is_err(), "no cable: nothing to cut");
+        s.cable_device = Cable::Device(Device::named("CABLE Input"));
+        s.mic_enabled = false;
+        assert_eq!(s.toggle_mics(), Ok((true, false)));
     }
 
     #[test]

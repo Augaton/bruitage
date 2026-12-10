@@ -3,6 +3,7 @@
 // everything that goes into your microphone and the volumes.
 mod capture;
 mod dialogs;
+mod mixer;
 mod online;
 mod panel;
 mod theme;
@@ -24,7 +25,7 @@ use eframe::egui::{
 use crate::appicon;
 use crate::audio::engine::Status;
 use crate::audio::loopback::AppSource;
-use crate::audio::mixer::VoiceInfo;
+use crate::audio::mixer::{BUSES, VoiceInfo};
 use crate::filter::FilterAction;
 use crate::images;
 use crate::keys;
@@ -102,8 +103,11 @@ pub struct App {
     meter: f32,
     mic_meter: f32,                      // your voice, with a virtual cable
     extra_meters: [f32; MAX_EXTRA_MICS], // the added microphones
-    apps: Vec<AppSource>,                // the open applications, read while the picker is open
-    apps_read: f64,                      // when (egui time)
+    sounds_meter: f32,
+    app_meter: f32,
+    out_meters: [f32; BUSES], // what leaves each output
+    apps: Vec<AppSource>,     // the open applications, read while the picker is open
+    apps_read: f64,           // when (egui time)
     app_picker: bool,
     app_icons: HashMap<String, Option<TextureHandle>>, // by exe, lower case: None if unreadable
     app_choice: Option<String>,
@@ -186,6 +190,9 @@ impl App {
             meter: 0.0,
             mic_meter: 0.0,
             extra_meters: [0.0; MAX_EXTRA_MICS],
+            sounds_meter: 0.0,
+            app_meter: 0.0,
+            out_meters: [0.0; BUSES],
             apps: Vec::new(),
             apps_read: 0.0,
             app_picker: false,
@@ -1654,7 +1661,11 @@ impl eframe::App for App {
         self.toasts_ui(&ctx);
         // Paused voices do not move: a pause or a stop from elsewhere asks for a repaint itself.
         let moving = voices.iter().any(|v| !v.paused);
-        let speaking = self.mic_meter > 0.0 || self.extra_meters.iter().any(|&m| m > 0.0);
+        let speaking = self.mic_meter > 0.0
+            || self.sounds_meter > 0.0
+            || self.app_meter > 0.0
+            || self.extra_meters.iter().any(|&m| m > 0.0)
+            || self.out_meters.iter().any(|&m| m > 0.0);
         if moving || self.meter > 0.0 || speaking || self.capture.is_some() {
             ctx.request_repaint_after(Duration::from_millis(33));
         } else if status.app || status.mic || !snap.lib.settings.extra_mics.is_empty() {

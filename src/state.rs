@@ -14,7 +14,7 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 use crate::audio::decode::{self, RATE};
 use crate::audio::engine::{AudioConfig, Engine, Event, ExtraInput, PlayRequest};
 use crate::audio::loopback;
-use crate::audio::mixer::{CABLE, MONITOR};
+use crate::audio::mixer::{CABLE, FIRST_ADDED, MONITOR};
 use crate::filter::{self, FilterAction};
 use crate::hotkeys::Hotkeys;
 use crate::images;
@@ -585,10 +585,7 @@ impl Core {
 
     pub fn configure_audio(&self) {
         let s = self.read(|l| l.settings.clone());
-        self.engine.set_bus_volume(MONITOR, s.monitor_volume as f32);
-        self.engine.set_bus_volume(CABLE, s.cable_volume as f32);
-        self.apply_voice_volumes(&s);
-        self.engine.set_app_volume(s.app_volume as f32);
+        self.apply_levels(&s);
         let noise = s.mic_noise_suppression.then_some(s.noise_strength);
         self.engine.set_voice_options(noise, s.ducking);
         let (known, filtered) = {
@@ -613,6 +610,7 @@ impl Core {
                 })
                 .collect()
         };
+        let (outputs, routes) = (s.extra_outputs.clone(), s.routes());
         self.engine.configure(AudioConfig {
             monitor: s.monitor_device,
             cable: s.cable_device,
@@ -623,13 +621,22 @@ impl Core {
             listen: self.listening(),
             filtered,
             extra_mics,
+            outputs,
+            routes,
         });
     }
 
-    /// The volume of your voice and of each added microphone, 0 for a muted one: no stream to
-    /// rebuild.
-    fn apply_voice_volumes(&self, s: &Settings) {
+    /// Every volume, mute and route the mixer reads: nothing to rebuild, a change is heard at
+    /// once. A muted source has the volume 0.
+    fn apply_levels(&self, s: &Settings) {
         let live = |muted: bool, volume: f64| if muted { 0.0 } else { volume as f32 };
+        self.engine.set_bus_volume(MONITOR, s.monitor_volume as f32);
+        self.engine.set_bus_volume(CABLE, s.cable_volume as f32);
+        for (i, v) in s.out_volume.iter().enumerate() {
+            self.engine.set_bus_volume(FIRST_ADDED + i, *v as f32);
+        }
+        self.engine
+            .set_output_volumes(s.bus_volume.map(|v| v as f32));
         self.engine.set_mic_volume(live(s.mic_muted, s.mic_volume));
         let volumes: Vec<f32> = s
             .extra_mics
@@ -637,10 +644,21 @@ impl Core {
             .map(|m| live(m.muted, m.volume))
             .collect();
         self.engine.set_extra_volumes(&volumes);
+        self.engine.set_app_volume(live(s.app_muted, s.app_volume));
+        self.engine.set_routes(s.routes());
     }
 
-    pub fn refresh_voice_volumes(&self) {
-        self.apply_voice_volumes(&self.read(|l| l.settings.clone()));
+    /// Puts a device in an added output's slot, or empties it.
+    pub fn set_output(&self, slot: usize, device: Option<Device>) {
+        self.edit(|lib| lib.set_output(slot, device));
+        // A new output starts audible, whatever the last one in its slot was left as.
+        self.engine.set_output_muted(FIRST_ADDED + slot, false);
+        self.save();
+        self.configure_audio();
+    }
+
+    pub fn refresh_levels(&self) {
+        self.apply_levels(&self.read(|l| l.settings.clone()));
     }
 
     /// The key that cuts every microphone, or brings them back: told by a short sound, since in
@@ -649,7 +667,7 @@ impl Core {
         match self.edit(|lib| lib.settings.toggle_mics()) {
             Ok((cut, voice)) => {
                 self.save();
-                self.refresh_voice_volumes();
+                self.refresh_levels();
                 if voice {
                     self.engine.chime(!cut);
                 } else {

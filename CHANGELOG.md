@@ -3,6 +3,33 @@
 Jusqu'à la 0.10.35, chaque push sur `main` publiait une Release : 0.3.8 était la huitième exécution
 de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un tag `v<version>`.
 
+## 0.12 — à publier
+
+- **La carte du haut ne ment plus** : si tu retires « Autres » de la bande Sons, ou si tu coupes la
+  sortie « Les autres », elle le dit (« Tes sons restent chez toi », « Les autres ne t'entendent
+  pas ») avec un bouton pour revenir, au lieu de « Les autres t'entendent ».
+- **Une table de mixage**, dans la colonne de droite. Chaque source (les sons, ta voix, chacun des
+  micros ajoutés, l'appli rejouée) a sa bande : volume, vumètre, muet, solo, et des boutons « Moi »,
+  « Autres » (et « S3 », « S4 ») qui disent vers quelle sortie elle part. Rien ne change tant que tu
+  n'y touches pas : les sons vont au casque et aux autres, ta voix, les micros et l'appli aux
+  autres seulement. Les envois et les volumes font partie du mixage de chaque profil.
+- **Le solo** isole une source dans ton casque, même si elle n'y est pas envoyée (comme l'écoute
+  avant fader d'une console). Il ne touche jamais à ce que les autres entendent.
+  Il n'est pas enregistré, et un solo sur une bande qui disparaît (micro retiré, appli coupée) se
+  termine avec elle, pour que ton casque ne reste pas muet sans rien à l'écran pour le défaire.
+- **Des sorties en plus** : jusqu'à deux, sur n'importe quelle sortie audio (enceintes, câble virtuel
+  pour OBS). Chaque sortie a son volume, son muet et son vumètre, y compris le casque et les autres.
+  Un appareil déjà pris par une autre sortie est refusé, et l'écran le dit. Retirer une sortie
+  efface les envois qui y allaient. Une écoute (l'aperçu dans « Modifier le son », « écouter » dans la
+  bibliothèque en ligne) ne va jamais aux autres ni aux sorties ajoutées, et s'entend même si la
+  bande Sons n'envoie plus rien au casque.
+- **Sous le capot** : chaque sortie lit sa propre copie du son de chaque source, à son propre
+  rythme (les appareils n'ont pas la même horloge). Un micro ou l'appli ne sont ouverts que s'ils
+  vont vers une sortie ouverte : Windows n'affiche pas le micro « en cours d'utilisation » pour rien.
+  Les erreurs de flux ont chacune leur drapeau : une sortie qui tombe ne coupe plus les micros.
+  Le volume de la bande Sons pour « Autres » reste celui des sons seulement : ta voix n'en dépend
+  pas, comme avant.
+
 ## 0.11 — 10 décembre 2026
 
 - **Les Releases se publient sur tag** (`v0.11.0`), plus à chaque push : un nouvel exe à chaque push

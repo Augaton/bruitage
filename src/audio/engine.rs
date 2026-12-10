@@ -16,9 +16,12 @@ use nnnoiseless::DenoiseState;
 
 use super::decode::{self, Pcm, RATE};
 use super::loopback;
-use super::mixer::{BUSES, CABLE, MONITOR, Mixer, STOP_FADE, VoiceInfo};
+use super::mixer::{BUSES, CABLE, FIRST_ADDED, MONITOR, Mixer, STOP_FADE, Targets, VoiceInfo};
 use super::ring::{self, Ring};
-use crate::model::{Cable, Device, FilterLive, MAX_EXTRA_MICS, is_cable_capture, resolve_device};
+use crate::model::{
+    Cable, Device, FilterLive, MAX_EXTRA_MICS, MAX_OUTPUTS, Routes, Sends, is_cable_capture,
+    resolve_device,
+};
 
 const CACHE_LIMIT_BYTES: usize = 768 * 1024 * 1024; // decoded PCM is large: ~11 MB per minute
 const LIMIT: f32 = 0.708; // safety limiter threshold, -3 dBFS
@@ -57,11 +60,14 @@ pub struct AudioConfig {
     pub listen: bool,                  // hear what the others receive, instead of your sounds
     pub filtered: Vec<String>,         // the microphones that have the filter
     pub extra_mics: Vec<ExtraInput>,   // microphones mixed in beside the main one
+    pub outputs: [Option<Device>; MAX_OUTPUTS], // added beside the headphones and the others
+    pub routes: Routes, // what is captured is only opened when it goes to an output that runs
 }
 
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Status {
     pub outputs: Vec<String>,
+    pub default_output: String, // the one Windows uses: the headphones, unless one is chosen
     pub inputs: Vec<String>, // virtual cables' capture side left out: it would loop the sounds back
     pub running: [bool; BUSES],
     pub mic: bool,
@@ -139,19 +145,26 @@ enum Command {
     Quit,
 }
 
+/// Where a stream error is reported: one flag per output (by its number), then the inputs.
+const MIC_FAILED: usize = BUSES;
+const APP_FAILED: usize = BUSES + 1;
+const FAILURES: usize = BUSES + 2;
+
 #[derive(Clone)]
 struct Shared {
     mixer: Arc<Mutex<Mixer>>,
     levels: Arc<[AtomicU32; BUSES]>, // peak since last read, as f32 bits
     filter_live: Arc<AtomicU32>,     // 0 not loaded, 1 idle, else the microphone's rate
     status: Arc<Mutex<Status>>,
-    failed: [Arc<AtomicBool>; 4], // monitor, cable, microphone, application stream errors
-    mic: Arc<MicPipe>,
+    failed: [Arc<AtomicBool>; FAILURES], // each output's, the microphones', the application's
+    mic: Arc<Fan>,
     mic_level: Arc<AtomicU32>, // the main microphone's level since last read, as f32 bits
-    extras: [Arc<MicPipe>; MAX_EXTRA_MICS], // the added microphones
+    extras: [Arc<Fan>; MAX_EXTRA_MICS], // the added microphones
     extra_levels: Arc<[AtomicU32; MAX_EXTRA_MICS]>, // each one's level since last read, as f32 bits
-    app: Arc<MicPipe>,         // the captured application, mixed down like your voice
-    listen: Arc<MicPipe>,      // what the others receive, recorded back for your headphones
+    sounds_level: Arc<AtomicU32>, // the sounds' level since last read, as f32 bits
+    app: Arc<Fan>,             // the captured application, mixed down like your voice
+    app_level: Arc<AtomicU32>, // its level since last read, as f32 bits
+    listen: Arc<Fan>,          // what the others receive, recorded back for your headphones
     history: Arc<Mutex<VecDeque<f32>>>, // the captured application's last seconds, stereo
     events: Events,
 }
@@ -160,17 +173,19 @@ impl Shared {
     fn new(events: Events) -> Shared {
         Shared {
             mixer: Arc::default(),
-            levels: Arc::new([AtomicU32::new(0), AtomicU32::new(0)]),
+            levels: Arc::default(),
             filter_live: Arc::default(),
             status: Arc::default(),
             failed: Default::default(),
-            mic: Arc::default(),
+            mic: Arc::new(Fan::new(MIC_TARGET)),
             mic_level: Arc::default(),
             // With the filter they are read in bursts of 10 ms, like the application: same margin.
-            extras: std::array::from_fn(|_| Arc::new(MicPipe::new(APP_TARGET))),
+            extras: std::array::from_fn(|_| Arc::new(Fan::new(APP_TARGET))),
             extra_levels: Arc::default(),
-            app: Arc::new(MicPipe::new(APP_TARGET)),
-            listen: Arc::new(MicPipe::new(APP_TARGET)),
+            sounds_level: Arc::default(),
+            app: Arc::new(Fan::new(APP_TARGET)),
+            app_level: Arc::default(),
+            listen: Arc::new(Fan::new(APP_TARGET)),
             history: Arc::default(),
             events,
         }
@@ -446,8 +461,46 @@ impl Engine {
         self.mixer().ring_chime(rising);
     }
 
+    /// The application's volume, 0 when it is muted.
     pub fn set_app_volume(&self, volume: f32) {
         self.mixer().app_volume = volume;
+    }
+
+    /// Where each source goes.
+    pub fn set_routes(&self, routes: Routes) {
+        self.mixer().routes = routes;
+    }
+
+    /// Each output as a whole: its volume, and whether it is muted.
+    pub fn set_output_volumes(&self, volumes: [f32; BUSES]) {
+        self.mixer().bus_volume = volumes;
+    }
+
+    pub fn set_output_muted(&self, bus: usize, muted: bool) {
+        self.mixer().bus_muted[bus] = muted;
+    }
+
+    pub fn output_muted(&self) -> [bool; BUSES] {
+        self.mixer().bus_muted
+    }
+
+    /// Hears a source alone in the headphones (see `Mixer::solo`).
+    pub fn set_solo(&self, strip: usize, on: bool) {
+        self.mixer().solo[strip] = on;
+    }
+
+    pub fn solo(&self) -> [bool; super::mixer::STRIPS] {
+        self.mixer().solo
+    }
+
+    /// The sounds' level (0..1) since the last call.
+    pub fn take_sounds_level(&self) -> f32 {
+        f32::from_bits(self.shared.sounds_level.swap(0, Ordering::Relaxed))
+    }
+
+    /// The captured application's level (0..1) since the last call.
+    pub fn take_app_level(&self) -> f32 {
+        f32::from_bits(self.shared.app_level.swap(0, Ordering::Relaxed))
     }
 
     /// The last seconds of the captured application, 48 kHz stereo; empty when none is.
@@ -532,6 +585,8 @@ struct Outputs {
     monitor_stream: Option<cpal::Stream>,
     cable: Option<CableTarget>,
     cable_out: Option<CableOut>,
+    added: [Option<String>; MAX_OUTPUTS], // the outputs added beside them: device asked for
+    added_streams: [Option<cpal::Stream>; MAX_OUTPUTS],
     mic: Option<(String, Option<u8>)>, // device, noise suppression
     listen: Option<String>,            // the device recorded back
     listen_stream: Option<cpal::Stream>,
@@ -574,8 +629,9 @@ fn run(rx: Receiver<Command>, sh: Shared) {
             Ok(Command::Configure(c)) => config = Some(*c),
             Ok(Command::Reset) => {
                 out = Outputs::default();
-                sh.set_running(MONITOR, false);
-                sh.set_running(CABLE, false);
+                for bus in 0..BUSES {
+                    sh.set_running(bus, false);
+                }
             }
             Ok(Command::Quit) | Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {
@@ -586,26 +642,31 @@ fn run(rx: Receiver<Command>, sh: Shared) {
                     .iter()
                     .map(|f| f.swap(false, Ordering::Relaxed))
                     .collect();
-                if failed[0] {
+                if failed[MONITOR] {
                     out.monitor = None;
                 }
-                if failed[1] {
+                if failed[CABLE] {
                     out.cable = None;
                 }
-                if failed[2] {
+                for (i, added) in out.added.iter_mut().enumerate() {
+                    if failed[FIRST_ADDED + i] {
+                        *added = None;
+                    }
+                }
+                if failed[MIC_FAILED] {
                     out.listen = None;
                     out.mic = None;
                     out.extras = Default::default();
                     out.extra_streams = Default::default();
                     sh.extras.iter().for_each(|p| p.reset(false));
                 }
-                if failed[3] {
+                if failed[APP_FAILED] {
                     out.app = None;
                 }
                 // The application closed, or was started again.
-                let app_moved = config.as_ref().is_some_and(|c| c.app.is_some())
-                    && out.cable_out.is_some()
-                    && app_process(config.as_ref(), out.app.as_ref()) != out.app;
+                let app_moved = config.as_ref().is_some_and(|c| {
+                    c.app.is_some() && sends_to_a_running_output(&sh, c.routes.app)
+                }) && app_process(config.as_ref(), out.app.as_ref()) != out.app;
                 if lists == known && !failed.contains(&true) && !app_moved {
                     continue;
                 }
@@ -617,6 +678,7 @@ fn run(rx: Receiver<Command>, sh: Shared) {
         }
         let status = Status {
             outputs: known.outputs.clone(),
+            default_output: known.default_out.clone(),
             inputs: known.inputs.clone(),
             running: [false; BUSES],
             mic: out.mic_stream.is_some(),
@@ -629,8 +691,42 @@ fn run(rx: Receiver<Command>, sh: Shared) {
         (sh.events)(Event::Changed);
     }
     drop(out);
-    sh.set_running(MONITOR, false);
-    sh.set_running(CABLE, false);
+    for bus in 0..BUSES {
+        sh.set_running(bus, false);
+    }
+}
+
+/// Whether a source sent to `sends` reaches an output that is open now.
+fn sends_to_a_running_output(sh: &Shared, sends: Sends) -> bool {
+    let running = lock(&sh.mixer).running;
+    (0..BUSES).any(|bus| sends.has(bus) && running[bus])
+}
+
+/// The outputs to add beside the headphones and the others: those chosen and available, each
+/// once and never one already used (the same device twice would play everything twice).
+fn added_outputs(
+    c: &AudioConfig,
+    l: &Lists,
+    monitor: &str,
+    cable: &CableTarget,
+) -> [Option<String>; MAX_OUTPUTS] {
+    let mut used = vec![monitor.to_string()];
+    if let CableTarget::Device(name) = cable {
+        used.push(name.clone());
+    }
+    let mut outputs: [Option<String>; MAX_OUTPUTS] = Default::default();
+    for (slot, device) in outputs.iter_mut().zip(&c.outputs) {
+        let Some(name) = device
+            .as_ref()
+            .and_then(|d| resolve_device(&l.outputs, d))
+            .filter(|n| !n.is_empty() && !used.contains(n))
+        else {
+            continue;
+        };
+        used.push(name.clone());
+        *slot = Some(name);
+    }
+    outputs
 }
 
 fn apply(host: &cpal::Host, c: &AudioConfig, l: &Lists, out: &mut Outputs, sh: &Shared) {
@@ -648,7 +744,7 @@ fn apply(host: &cpal::Host, c: &AudioConfig, l: &Lists, out: &mut Outputs, sh: &
             }
             Err(e) => sh.error(format!("Sortie casque inaccessible : {e}")),
         }
-        out.monitor = Some(monitor);
+        out.monitor = Some(monitor.clone());
     }
 
     let cable = match &c.cable {
@@ -680,10 +776,34 @@ fn apply(host: &cpal::Host, c: &AudioConfig, l: &Lists, out: &mut Outputs, sh: &
         out.cable = Some(cable.clone());
     }
 
-    // Your voice joins the sounds on a virtual cable. With the filter it already is the real
-    // microphone: capturing it would loop the sounds.
-    let cable_stream = matches!(out.cable_out, Some(CableOut::Stream(_)));
-    let mic = (c.mic_enabled && cable_stream).then(|| {
+    // The outputs added beside them: a stream, speakers.
+    let added = added_outputs(c, l, &monitor, &cable);
+    for (i, name) in added.into_iter().enumerate() {
+        if out.added[i] == name {
+            continue;
+        }
+        let bus = FIRST_ADDED + i;
+        out.added_streams[i] = None;
+        sh.set_running(bus, false);
+        if let Some(n) = &name {
+            match open_output(host, n, bus, sh) {
+                Ok(s) => {
+                    out.added_streams[i] = Some(s);
+                    sh.set_running(bus, true);
+                }
+                Err(e) => sh.error(format!("Sortie {} inaccessible : {e}", i + 3)),
+            }
+        }
+        out.added[i] = name;
+    }
+
+    // What is captured is opened only while it goes to an output that runs, so that Windows does
+    // not show the microphone in use for nothing.
+    let goes = |sends: Sends| sends_to_a_running_output(sh, sends);
+
+    // Your voice joins the sounds. With the filter it already is the real microphone: capturing
+    // it would loop the sounds.
+    let mic = (c.mic_enabled && !filter_mode(out) && goes(c.routes.voice)).then(|| {
         let name = resolve_device(&l.inputs, &c.mic)
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| l.default_in.clone());
@@ -705,11 +825,12 @@ fn apply(host: &cpal::Host, c: &AudioConfig, l: &Lists, out: &mut Outputs, sh: &
     }
 
     // Other microphones, mixed in beside it, as long as there is somewhere to send them.
-    let wanted = if out.cable_out.is_some() {
-        extra_inputs(c, l, filter_mode(out), main_mic(out))
-    } else {
-        Default::default()
-    };
+    let mut wanted = extra_inputs(c, l, filter_mode(out), main_mic(out));
+    for (input, sends) in wanted.iter_mut().zip(c.routes.extras) {
+        if !goes(sends) {
+            *input = None;
+        }
+    }
     for (i, input) in wanted.into_iter().enumerate() {
         if out.extras[i] == input {
             continue;
@@ -757,7 +878,7 @@ fn apply(host: &cpal::Host, c: &AudioConfig, l: &Lists, out: &mut Outputs, sh: &
     }
 
     // Only while it has somewhere to go.
-    let app = app_process(Some(c), out.app.as_ref()).filter(|_| out.cable_out.is_some());
+    let app = app_process(Some(c), out.app.as_ref()).filter(|_| goes(c.routes.app));
     if out.app != app {
         out.app_capture = None;
         sh.app.reset(false);
@@ -781,7 +902,7 @@ fn apply(host: &cpal::Host, c: &AudioConfig, l: &Lists, out: &mut Outputs, sh: &
                 last = now;
                 input.push(data);
             };
-            match loopback::start(*pid, push, sh.failed[3].clone()) {
+            match loopback::start(*pid, push, sh.failed[APP_FAILED].clone()) {
                 Ok(capture) => {
                     out.app_capture = Some(capture);
                     sh.app.reset(true);
@@ -888,12 +1009,7 @@ fn open_output(
 ) -> Result<cpal::Stream, String> {
     let device = find_device(host.output_devices(), name)?;
     let make = |config: StreamConfig| {
-        let mut dsp = BusDsp::new(
-            bus,
-            config.sample_rate,
-            sh,
-            (bus == CABLE).then(|| sh.mic.clone()),
-        );
+        let mut dsp = BusDsp::new(bus, config.sample_rate, sh, true);
         let channels = usize::from(config.channels);
         let failed = sh.failed[bus].clone();
         device.build_output_stream::<f32, _, _>(
@@ -939,7 +1055,7 @@ fn open_mic(
     host: &cpal::Host,
     name: &str,
     noise_suppression: Option<u8>,
-    pipe: &Arc<MicPipe>,
+    fan: &Arc<Fan>,
     sh: &Shared,
 ) -> Result<cpal::Stream, String> {
     let device = find_device(host.input_devices(), name)?;
@@ -949,9 +1065,9 @@ fn open_mic(
         config.sample_rate(),
         channels,
         noise_suppression,
-        pipe.clone(),
+        fan.clone(),
     );
-    let failed = sh.failed[2].clone();
+    let failed = sh.failed[MIC_FAILED].clone();
     let on_error = move |err| {
         eprintln!("[audio] micro : {err}");
         failed.store(true, Ordering::Relaxed);
@@ -987,22 +1103,28 @@ fn open_mic(
 
 // ---------- Output processing ----------
 
-/// One output's chain: the voices, the volume of the sounds, then your voice and the captured
-/// application (cable only, after that volume so it never changes them), then a limiter so stacked sounds squash
+/// One output's chain: the voices, the volume of the sounds, then your voice, the added
+/// microphones and the captured application (each only where it is sent, after that volume so it
+/// never changes them), then the output's own volume and a limiter so stacked sounds squash
 /// instead of clipping.
 struct BusDsp {
     bus: usize,
     rate: u32,
     mixer: Arc<Mutex<Mixer>>,
     levels: Arc<[AtomicU32; BUSES]>,
-    mic: Option<Feed>,
+    mic: Option<Feed>, // None with the filter: your voice is not Bruitage's to mix in
     mic_level: Arc<AtomicU32>,
-    extras: Vec<Feed>, // the added microphones (cable only)
+    extras: Vec<Feed>, // the added microphones
     extra_levels: Arc<[AtomicU32; MAX_EXTRA_MICS]>,
-    app: Option<Feed>,
+    sounds_level: Arc<AtomicU32>,
+    app: Feed,
+    app_level: Arc<AtomicU32>,
     ducker: Ducker,
     listen: Option<Feed>, // headphones only
     master: f32,
+    local: Vec<f32>, // the auditions, headphones only: heard whatever is sent where
+    audition: f32,
+    gain: f32, // the output as a whole
     env: f32,
     mix: Vec<f32>,
 }
@@ -1088,25 +1210,35 @@ impl Ducker {
 }
 
 impl BusDsp {
-    fn new(bus: usize, rate: u32, sh: &Shared, mic: Option<Arc<MicPipe>>) -> BusDsp {
-        let master = lock(&sh.mixer).master[bus];
+    /// `voice`: Bruitage mixes in your voice, as captured (a cable); not with the filter.
+    fn new(bus: usize, rate: u32, sh: &Shared, voice: bool) -> BusDsp {
+        let start = lock(&sh.mixer).targets(bus);
+        // Whatever piled up in the pipes while this output was not running is stale.
+        for fan in [&sh.mic, &sh.app, &sh.listen].into_iter().chain(&sh.extras) {
+            fan.pipes[bus].flush();
+        }
         BusDsp {
             bus,
             rate,
             mixer: sh.mixer.clone(),
             levels: sh.levels.clone(),
-            mic: mic.map(Feed::new),
+            mic: voice.then(|| Feed::new(sh.mic.pipes[bus].clone())),
             mic_level: sh.mic_level.clone(),
-            extras: if bus == CABLE {
-                sh.extras.iter().cloned().map(Feed::new).collect()
-            } else {
-                Vec::new()
-            },
+            extras: sh
+                .extras
+                .iter()
+                .map(|fan| Feed::new(fan.pipes[bus].clone()))
+                .collect(),
             extra_levels: sh.extra_levels.clone(),
-            app: (bus == CABLE).then(|| Feed::new(sh.app.clone())),
+            sounds_level: sh.sounds_level.clone(),
+            app: Feed::new(sh.app.pipes[bus].clone()),
+            app_level: sh.app_level.clone(),
             ducker: Ducker::default(),
-            listen: (bus == MONITOR).then(|| Feed::new(sh.listen.clone())),
-            master,
+            listen: (bus == MONITOR).then(|| Feed::new(sh.listen.pipes[bus].clone())),
+            master: start.sounds,
+            local: Vec::new(),
+            audition: start.level,
+            gain: start.bus,
             env: 0.0,
             mix: Vec::new(),
         }
@@ -1117,57 +1249,69 @@ impl BusDsp {
         let frames = out.len() / channels;
         self.mix.clear();
         self.mix.resize(frames * 2, 0.0);
-        let (master, mic_volume, extra_volume, app_volume, ducking, filter_voice) = {
+        let t: Targets = {
             let mut m = lock(&self.mixer);
-            m.render(self.bus, &mut self.mix, self.rate);
-            (
-                m.master[self.bus],
-                m.mic_volume,
-                m.extra_volume,
-                m.app_volume,
-                m.ducking,
-                m.voice,
-            )
+            m.render_part(self.bus, &mut self.mix, self.rate, Some(false));
+            if self.bus == MONITOR {
+                self.local.clear();
+                self.local.resize(frames * 2, 0.0);
+                m.render_part(self.bus, &mut self.local, self.rate, Some(true));
+            }
+            m.targets(self.bus)
         };
         let rate = self.rate as f32;
         let smooth = 1.0 - (-1.0 / (0.02 * rate)).exp();
         let release = (-1.0 / (0.15 * rate)).exp();
+        // The level of the sounds is read before their volume, like a microphone's.
+        let sum: f32 = self.mix.iter().map(|s| s * s).sum();
+        let level = (sum / self.mix.len().max(1) as f32).sqrt();
+        self.sounds_level
+            .fetch_max(level.to_bits(), Ordering::Relaxed);
         // The volume of the sounds first: it must not change what is added after.
         for f in self.mix.as_chunks_mut::<2>().0 {
-            self.master += (master - self.master) * smooth;
+            self.master += (t.sounds - self.master) * smooth;
             f[0] *= self.master;
             f[1] *= self.master;
         }
-        if let Some(feed) = &mut self.app {
-            feed.pull(frames, self.rate);
-            feed.add(&mut self.mix, app_volume, self.rate);
+        // An audition is for your ears: at your headphones' volume for the sounds, sent or not.
+        if self.bus == MONITOR {
+            let heard = self.mix.as_chunks_mut::<2>().0.iter_mut();
+            for (f, l) in heard.zip(self.local.as_chunks::<2>().0) {
+                self.audition += (t.level - self.audition) * smooth;
+                f[0] += l[0] * self.audition;
+                f[1] += l[1] * self.audition;
+            }
         }
+        let level = self.app.pull(frames, self.rate);
+        self.app_level.fetch_max(level.to_bits(), Ordering::Relaxed);
+        self.app.add(&mut self.mix, t.app, self.rate);
         // Your voice: from the cable's microphone, or as the filter hears it. Added after the
         // lowering, which it never undergoes.
         let mut voice = match &mut self.mic {
             Some(feed) => {
                 let level = feed.pull(frames, self.rate);
                 self.mic_level.fetch_max(level.to_bits(), Ordering::Relaxed);
-                // Muted (or turned down to nothing), it does not lower the sounds either.
-                if mic_volume > 0.0 { level } else { 0.0 }
+                // Muted, or not sent here, it does not lower the sounds either.
+                if t.voice > 0.0 { level } else { 0.0 }
             }
-            None => filter_voice,
+            None => t.filter_voice,
         };
         // Whoever speaks lowers the sounds, unless muted: the level is read before the volume.
         for (i, feed) in self.extras.iter_mut().enumerate() {
             let level = feed.pull(frames, self.rate);
             self.extra_levels[i].fetch_max(level.to_bits(), Ordering::Relaxed);
-            if extra_volume[i] > 0.0 {
+            if t.extras[i] > 0.0 {
                 voice = voice.max(level);
             }
         }
-        if self.bus == CABLE {
-            self.ducker.run(&mut self.mix, voice, ducking, self.rate);
+        // Your headphones are not lowered: you hear the sounds you play.
+        if self.bus != MONITOR {
+            self.ducker.run(&mut self.mix, voice, t.ducking, self.rate);
         }
         if let Some(feed) = &mut self.mic {
-            feed.add(&mut self.mix, mic_volume, self.rate);
+            feed.add(&mut self.mix, t.voice, self.rate);
         }
-        for (feed, volume) in self.extras.iter_mut().zip(extra_volume) {
+        for (feed, volume) in self.extras.iter_mut().zip(t.extras) {
             feed.add(&mut self.mix, volume, self.rate);
         }
         if let Some(feed) = &mut self.listen {
@@ -1175,15 +1319,16 @@ impl BusDsp {
             if feed.pipe.active.load(Ordering::Relaxed) {
                 self.mix.fill(0.0);
                 feed.pull(frames, self.rate);
-                feed.add(&mut self.mix, self.master, self.rate);
+                feed.add(&mut self.mix, t.level, self.rate);
             }
         }
         if self.bus == MONITOR {
-            lock(&self.mixer).render_chime(&mut self.mix, self.rate, self.master);
+            lock(&self.mixer).render_chime(&mut self.mix, self.rate, t.level);
         }
         let mut peak_out = 0f32;
         for (i, f) in out.chunks_exact_mut(channels).enumerate() {
-            let (mut l, mut r) = (self.mix[2 * i], self.mix[2 * i + 1]);
+            self.gain += (t.bus - self.gain) * smooth;
+            let (mut l, mut r) = (self.mix[2 * i] * self.gain, self.mix[2 * i + 1] * self.gain);
             let peak = l.abs().max(r.abs());
             self.env = if peak > self.env {
                 peak
@@ -1252,6 +1397,11 @@ impl MicPipe {
         self.active.store(active, Ordering::Relaxed);
     }
 
+    /// Forgets what is buffered, and stays as active as it was.
+    fn flush(&self) {
+        *lock(&self.buf) = MicBuf::default();
+    }
+
     fn push(&self, samples: &[f32]) {
         let mut b = lock(&self.buf);
         b.data.extend(samples);
@@ -1288,6 +1438,36 @@ impl MicPipe {
         let used = (b.pos as usize).min(b.data.len());
         b.data.drain(..used);
         b.pos -= used as f64;
+    }
+}
+
+/// One source's sound, a pipe for each output. A pipe has one reader, and each output reads at
+/// the pace of its own device: so each gets its own copy, which the source writes once it is
+/// resampled and cleaned. Which output takes it, and how loud, is the mixer's business: every
+/// output reads its pipe all the time, so that sending the source there is instant and in step.
+struct Fan {
+    pipes: [Arc<MicPipe>; BUSES],
+}
+
+impl Fan {
+    fn new(target: f64) -> Fan {
+        Fan {
+            pipes: std::array::from_fn(|_| Arc::new(MicPipe::new(target))),
+        }
+    }
+
+    fn reset(&self, active: bool) {
+        for p in &self.pipes {
+            p.reset(active);
+        }
+    }
+
+    fn push(&self, samples: &[f32]) {
+        for p in &self.pipes {
+            if p.active.load(Ordering::Relaxed) {
+                p.push(samples);
+            }
+        }
     }
 }
 
@@ -1358,16 +1538,11 @@ struct MicInput {
     denoise: Option<(Box<DenoiseState<'static>>, Vec<f32>, Vec<f32>)>, // state, pending input, frame out
     gate: VoiceGate,
     strength: u8,
-    pipe: Arc<MicPipe>,
+    fan: Arc<Fan>,
 }
 
 impl MicInput {
-    fn new(
-        rate: u32,
-        channels: usize,
-        noise_suppression: Option<u8>,
-        pipe: Arc<MicPipe>,
-    ) -> MicInput {
+    fn new(rate: u32, channels: usize, noise_suppression: Option<u8>, fan: Arc<Fan>) -> MicInput {
         MicInput {
             channels: channels.max(1),
             step: f64::from(rate) / f64::from(RATE),
@@ -1384,7 +1559,7 @@ impl MicInput {
                 )
             }),
             gate: VoiceGate::default(),
-            pipe,
+            fan,
         }
     }
 
@@ -1416,7 +1591,7 @@ impl MicInput {
             self.prev = last;
         }
         match &mut self.denoise {
-            None => self.pipe.push(&self.out),
+            None => self.fan.push(&self.out),
             Some((state, pending, frame)) => {
                 // RNNoise works on 10 ms frames of 16-bit-scaled samples.
                 pending.extend(self.out.iter().map(|s| s * 32768.0));
@@ -1431,7 +1606,7 @@ impl MicInput {
                     for s in frame.iter_mut() {
                         *s /= 32768.0;
                     }
-                    self.pipe.push(frame);
+                    self.fan.push(frame);
                 }
             }
         }
@@ -1471,7 +1646,7 @@ struct FilterFeed {
 impl FilterFeed {
     fn start(sh: &Shared) -> FilterFeed {
         let stop = Arc::new(AtomicBool::new(false));
-        let mut dsp = BusDsp::new(CABLE, RATE, sh, None);
+        let mut dsp = BusDsp::new(CABLE, RATE, sh, false);
         let (live, events, quit) = (sh.filter_live.clone(), sh.events.clone(), stop.clone());
         let mixer = sh.mixer.clone();
         let thread = thread::Builder::new()
@@ -1654,11 +1829,13 @@ mod tests {
 
     #[test]
     fn mic_input_resamples_to_48k() {
-        let pipe = Arc::new(MicPipe::default());
-        let mut mic = MicInput::new(44100, 2, None, pipe.clone());
+        let fan = Arc::new(Fan::new(MIC_TARGET));
+        fan.reset(true);
+        let mut mic = MicInput::new(44100, 2, None, fan.clone());
         for _ in 0..10 {
             mic.push(&[0.3; 441 * 2]); // 10 ms of stereo at 44.1 kHz
         }
+        let pipe = &fan.pipes[MONITOR];
         let n = lock(&pipe.buf).data.len();
         assert!((n as i64 - 4800).abs() <= 2, "{n} samples for 100 ms");
         assert!(
@@ -1694,15 +1871,15 @@ mod tests {
         let sh = Shared::new(Arc::new(|_| {}));
         {
             let mut m = lock(&sh.mixer);
-            m.running = [true, false];
+            m.running = [true, false, false, false];
             m.normalize = false;
-            m.master = [1.0, 1.0];
+            m.master = [1.0; BUSES];
             for _ in 0..4 {
                 m.start("s", "t", Arc::new(Pcm::new(&[0.9; 9600], 1.0)), 1.0, 1.0, 0)
                     .unwrap();
             }
         }
-        let mut dsp = BusDsp::new(MONITOR, RATE, &sh, None);
+        let mut dsp = BusDsp::new(MONITOR, RATE, &sh, false);
         let mut out = vec![0f32; 4800 * 2];
         dsp.render(&mut out, 2);
         assert!(out.iter().all(|s| s.abs() <= LIMIT + 1e-6));
@@ -1728,6 +1905,8 @@ mod tests {
                     noise: None,
                 })
                 .collect(),
+            outputs: Default::default(),
+            routes: Routes::default(),
         }
     }
 
@@ -1782,20 +1961,21 @@ mod tests {
         );
     }
 
-    fn feed_blocks(pipes: &[(&Arc<MicPipe>, f32)], dsp: &mut BusDsp, blocks: usize) -> Vec<f32> {
+    /// Writes 10 ms of each source, then renders the output: `blocks` times. The last block.
+    fn feed_blocks(fans: &[(&Arc<Fan>, f32)], dsp: &mut BusDsp, blocks: usize) -> Vec<f32> {
         let mut out = vec![0f32; 480 * 2];
         for _ in 0..blocks {
-            for (pipe, value) in pipes {
-                pipe.push(&[*value; 480]);
+            for (fan, value) in fans {
+                fan.push(&[*value; 480]);
             }
             dsp.render(&mut out, 2);
         }
         out
     }
 
-    fn primed(pipe: &Arc<MicPipe>, value: f32) {
-        pipe.reset(true);
-        pipe.push(&[value; 9600]);
+    fn primed(fan: &Arc<Fan>, value: f32) {
+        fan.reset(true);
+        fan.push(&[value; 9600]);
     }
 
     #[test]
@@ -1803,7 +1983,7 @@ mod tests {
         let sh = Shared::new(Arc::new(|_| {}));
         {
             let mut m = lock(&sh.mixer);
-            m.master = [1.0, 1.0];
+            m.master = [1.0; BUSES];
             m.extra_volume = [0.5, 1.0, 0.0, 1.0];
         }
         for (pipe, value) in [
@@ -1815,7 +1995,7 @@ mod tests {
         ] {
             primed(pipe, value);
         }
-        let mut dsp = BusDsp::new(CABLE, RATE, &sh, Some(sh.mic.clone()));
+        let mut dsp = BusDsp::new(CABLE, RATE, &sh, true);
         let pipes = [
             (&sh.mic, 0.1),
             (&sh.app, 0.05),
@@ -1842,8 +2022,8 @@ mod tests {
         let sh = Shared::new(Arc::new(|_| {}));
         {
             let mut m = lock(&sh.mixer);
-            m.running = [false, true];
-            m.master = [1.0, 1.0];
+            m.running = [false, true, false, false];
+            m.master = [1.0; BUSES];
             m.normalize = false;
             m.ducking = true;
             m.extra_volume = [1.0, 0.0, 1.0, 1.0];
@@ -1860,7 +2040,7 @@ mod tests {
         // Slot 0 speaks, slot 1 speaks muted: only the first lowers the sounds.
         primed(&sh.extras[0], 0.2);
         primed(&sh.extras[1], 0.0);
-        let mut dsp = BusDsp::new(CABLE, RATE, &sh, None);
+        let mut dsp = BusDsp::new(CABLE, RATE, &sh, false);
         let speaking = feed_blocks(&[(&sh.extras[0], 0.2)], &mut dsp, 30);
         assert!(
             (speaking[958] - (0.4 * DUCK_GAIN + 0.2)).abs() < 1e-2,
@@ -1878,8 +2058,8 @@ mod tests {
         let sh = Shared::new(Arc::new(|_| {}));
         {
             let mut m = lock(&sh.mixer);
-            m.running = [false, true];
-            m.master = [1.0, 1.0];
+            m.running = [false, true, false, false];
+            m.master = [1.0; BUSES];
             m.normalize = false;
             m.ducking = true;
             m.mic_volume = 0.0; // muted
@@ -1894,7 +2074,7 @@ mod tests {
             .unwrap();
         }
         primed(&sh.mic, 0.2);
-        let mut dsp = BusDsp::new(CABLE, RATE, &sh, Some(sh.mic.clone()));
+        let mut dsp = BusDsp::new(CABLE, RATE, &sh, true);
         let out = feed_blocks(&[(&sh.mic, 0.2)], &mut dsp, 40);
         assert!((out[958] - 0.4).abs() < 1e-2, "sounds whole: {}", out[958]);
         let level = f32::from_bits(sh.mic_level.load(Ordering::Relaxed));
@@ -1907,5 +2087,249 @@ mod tests {
             "{}",
             out[958]
         );
+    }
+    // ---------- Routing ----------
+
+    /// Writes 10 ms of each source, then renders every output: `blocks` times. The last block of
+    /// each.
+    fn feed_each(
+        fans: &[(&Arc<Fan>, f32)],
+        dsps: &mut [&mut BusDsp],
+        blocks: usize,
+    ) -> Vec<Vec<f32>> {
+        let mut outs = vec![vec![0f32; 480 * 2]; dsps.len()];
+        for _ in 0..blocks {
+            for (fan, value) in fans {
+                fan.push(&[*value; 480]);
+            }
+            for (dsp, out) in dsps.iter_mut().zip(&mut outs) {
+                dsp.render(out, 2);
+            }
+        }
+        outs
+    }
+
+    fn quiet_mixer(sh: &Shared, running: [bool; BUSES]) {
+        let mut m = lock(&sh.mixer);
+        m.running = running;
+        m.master = [1.0; BUSES];
+        m.normalize = false;
+    }
+
+    fn five_seconds(sh: &Shared, value: f32) {
+        lock(&sh.mixer)
+            .start(
+                "s",
+                "t",
+                Arc::new(Pcm::new(&vec![value; 480_000 * 2], 1.0)),
+                1.0,
+                1.0,
+                0,
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn a_source_sent_to_two_outputs_is_heard_whole_on_both() {
+        let sh = Shared::new(Arc::new(|_| {}));
+        quiet_mixer(&sh, [true; BUSES]);
+        lock(&sh.mixer).routes.voice = Sends::BOTH;
+        let mut mine = BusDsp::new(MONITOR, RATE, &sh, true);
+        let mut theirs = BusDsp::new(CABLE, RATE, &sh, true);
+        sh.mic.reset(true);
+        let out = feed_each(&[(&sh.mic, 0.1)], &mut [&mut mine, &mut theirs], 20);
+        // Each output reads its own copy: neither takes the other's samples.
+        assert!((out[0][958] - 0.1).abs() < 1e-3, "{}", out[0][958]);
+        assert!((out[1][958] - 0.1).abs() < 1e-3, "{}", out[1][958]);
+        assert!((out[0][100] - out[1][100]).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_source_is_silent_where_it_is_not_sent_but_still_measured() {
+        let sh = Shared::new(Arc::new(|_| {}));
+        quiet_mixer(&sh, [true; BUSES]);
+        // The default: your voice to the others only.
+        let mut mine = BusDsp::new(MONITOR, RATE, &sh, true);
+        let mut theirs = BusDsp::new(CABLE, RATE, &sh, true);
+        sh.mic.reset(true);
+        let out = feed_each(&[(&sh.mic, 0.1)], &mut [&mut mine, &mut theirs], 20);
+        assert_eq!(out[0][958], 0.0);
+        assert!((out[1][958] - 0.1).abs() < 1e-3);
+        // Sent back to nobody, the level still shows: its meter does not lie about the micro.
+        lock(&sh.mixer).routes.voice = Sends::NONE;
+        sh.mic_level.store(0, Ordering::Relaxed);
+        let out = feed_each(&[(&sh.mic, 0.1)], &mut [&mut mine, &mut theirs], 30);
+        assert!(out[1][958].abs() < 1e-3, "{}", out[1][958]);
+        assert!((f32::from_bits(sh.mic_level.load(Ordering::Relaxed)) - 0.1).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_solo_leaves_the_others_mix_alone() {
+        use super::super::mixer::STRIP_VOICE;
+        let sh = Shared::new(Arc::new(|_| {}));
+        quiet_mixer(&sh, [true; BUSES]);
+        // The default routes: your voice goes to the others only.
+        lock(&sh.mixer).solo[STRIP_VOICE] = true;
+        lock(&sh.mixer).routes.sounds = Sends::BOTH;
+        five_seconds(&sh, 0.4);
+        let mut mine = BusDsp::new(MONITOR, RATE, &sh, true);
+        let mut theirs = BusDsp::new(CABLE, RATE, &sh, true);
+        sh.mic.reset(true);
+        let out = feed_each(&[(&sh.mic, 0.1)], &mut [&mut mine, &mut theirs], 30);
+        // Your headphones: the voice alone. The others: the sounds and the voice, as ever.
+        assert!((out[0][958] - 0.1).abs() < 1e-3, "{}", out[0][958]);
+        assert!((out[1][958] - 0.5).abs() < 1e-3, "{}", out[1][958]);
+    }
+
+    #[test]
+    fn an_audition_is_heard_whatever_is_sent_where() {
+        use super::super::mixer::STRIP_VOICE;
+        let sh = Shared::new(Arc::new(|_| {}));
+        quiet_mixer(&sh, [true, true, false, false]);
+        {
+            let mut m = lock(&sh.mixer);
+            m.routes.sounds = Sends::OTHERS; // « Moi » is off on the sounds' strip
+            m.solo[STRIP_VOICE] = true; // and another source is soloed
+        }
+        five_seconds(&sh, 0.4); // a sound for the others
+        let pcm = Arc::new(Pcm::new(&vec![0.2; 480_000 * 2], 1.0));
+        let id = lock(&sh.mixer)
+            .start("a", "audition", pcm, 1.0, 1.0, 0)
+            .unwrap()
+            .unwrap();
+        lock(&sh.mixer).make_local(id);
+        let mut mine = BusDsp::new(MONITOR, RATE, &sh, true);
+        let mut theirs = BusDsp::new(CABLE, RATE, &sh, true);
+        let out = feed_each(&[], &mut [&mut mine, &mut theirs], 30);
+        // Your headphones: the audition, though the sounds are not sent there and a solo is on.
+        assert!((out[0][958] - 0.2).abs() < 1e-3, "{}", out[0][958]);
+        // The others: the sound, never the audition.
+        assert!((out[1][958] - 0.4).abs() < 1e-3, "{}", out[1][958]);
+    }
+
+    #[test]
+    fn an_output_has_its_own_volume_and_mute() {
+        let sh = Shared::new(Arc::new(|_| {}));
+        quiet_mixer(&sh, [false, true, false, false]);
+        five_seconds(&sh, 0.4);
+        let mut theirs = BusDsp::new(CABLE, RATE, &sh, false);
+        let at = |dsp: &mut BusDsp| feed_each(&[], &mut [dsp], 30)[0][958];
+        assert!((at(&mut theirs) - 0.4).abs() < 1e-3);
+        lock(&sh.mixer).bus_volume[CABLE] = 0.5;
+        assert!((at(&mut theirs) - 0.2).abs() < 1e-3);
+        // Muted, it is silent and its meter says so; the volume it had is kept.
+        lock(&sh.mixer).bus_muted[CABLE] = true;
+        at(&mut theirs);
+        sh.levels[CABLE].store(0, Ordering::Relaxed);
+        assert!(at(&mut theirs).abs() < 1e-4);
+        assert!(f32::from_bits(sh.levels[CABLE].load(Ordering::Relaxed)) < 1e-4);
+        lock(&sh.mixer).bus_muted[CABLE] = false;
+        assert!((at(&mut theirs) - 0.2).abs() < 1e-3);
+    }
+
+    #[test]
+    fn an_added_output_takes_only_what_is_sent_to_it() {
+        let sh = Shared::new(Arc::new(|_| {}));
+        quiet_mixer(&sh, [true, true, true, false]);
+        let mut stream = Sends::OTHERS;
+        stream.set(FIRST_ADDED, true);
+        {
+            let mut m = lock(&sh.mixer);
+            m.routes.app = stream;
+            // Your voice to the others only, the sounds to your headphones and them only.
+            m.routes.voice = Sends::OTHERS;
+            m.routes.sounds = Sends::BOTH;
+        }
+        five_seconds(&sh, 0.3);
+        let mut added = BusDsp::new(FIRST_ADDED, RATE, &sh, true);
+        let mut theirs = BusDsp::new(CABLE, RATE, &sh, true);
+        sh.mic.reset(true);
+        sh.app.reset(true);
+        let out = feed_each(
+            &[(&sh.mic, 0.1), (&sh.app, 0.05)],
+            &mut [&mut added, &mut theirs],
+            30,
+        );
+        // The stream hears the application, and neither your voice nor the sounds.
+        assert!((out[0][958] - 0.05).abs() < 1e-3, "{}", out[0][958]);
+        // The others hear all three.
+        assert!((out[1][958] - 0.45).abs() < 1e-3, "{}", out[1][958]);
+        assert!(f32::from_bits(sh.app_level.load(Ordering::Relaxed)) > 0.04);
+    }
+
+    #[test]
+    fn the_sounds_are_ducked_only_where_the_voice_goes() {
+        let sh = Shared::new(Arc::new(|_| {}));
+        quiet_mixer(&sh, [false, true, true, false]);
+        {
+            let mut m = lock(&sh.mixer);
+            m.ducking = true;
+            m.routes.sounds = Sends::from_bits(0b1110); // the others, and the first added one
+            m.routes.voice = Sends::OTHERS;
+        }
+        five_seconds(&sh, 0.4);
+        let mut theirs = BusDsp::new(CABLE, RATE, &sh, true);
+        let mut added = BusDsp::new(FIRST_ADDED, RATE, &sh, true);
+        sh.mic.reset(true);
+        let out = feed_each(&[(&sh.mic, 0.2)], &mut [&mut theirs, &mut added], 40);
+        assert!(
+            (out[0][958] - (0.4 * DUCK_GAIN + 0.2)).abs() < 1e-2,
+            "{}",
+            out[0][958]
+        );
+        assert!(
+            (out[1][958] - 0.4).abs() < 1e-2,
+            "no voice here: {}",
+            out[1][958]
+        );
+    }
+
+    #[test]
+    fn the_added_outputs_are_chosen_once_and_never_one_in_use() {
+        let l = Lists {
+            outputs: ["Casque", "Câble", "Enceintes", "Stream"]
+                .map(String::from)
+                .into(),
+            ..Lists::default()
+        };
+        let cable = CableTarget::Device("Câble".into());
+        let with = |slots: [Option<&str>; MAX_OUTPUTS]| {
+            let mut c = config(&[], &[]);
+            c.outputs = slots.map(|n| n.map(Device::named));
+            added_outputs(&c, &l, "Casque", &cable)
+        };
+        let named = |a: Option<&str>, b: Option<&str>| [a.map(String::from), b.map(String::from)];
+        assert_eq!(
+            with([Some("Enceintes"), Some("Stream")]),
+            named(Some("Enceintes"), Some("Stream"))
+        );
+        // The headphones' device or the cable's would play everything twice; one unplugged is gone.
+        assert_eq!(with([Some("Casque"), Some("Câble")]), named(None, None));
+        assert_eq!(
+            with([Some("Absent"), Some("Stream")]),
+            named(None, Some("Stream"))
+        );
+        // Each once: a slot keeps its place when the one before it is empty.
+        assert_eq!(
+            with([Some("Stream"), Some("Stream")]),
+            named(Some("Stream"), None)
+        );
+        assert_eq!(
+            with([None, Some("Enceintes")]),
+            named(None, Some("Enceintes"))
+        );
+    }
+
+    #[test]
+    fn a_source_is_captured_only_when_it_reaches_an_output_that_runs() {
+        let sh = Shared::new(Arc::new(|_| {}));
+        lock(&sh.mixer).running = [true, false, true, false];
+        let mut stream = Sends::NONE;
+        stream.set(FIRST_ADDED, true);
+        assert!(!sends_to_a_running_output(&sh, Sends::NONE));
+        // The cable is not open: a microphone meant for it stays closed.
+        assert!(!sends_to_a_running_output(&sh, Sends::OTHERS));
+        assert!(sends_to_a_running_output(&sh, Sends::BOTH));
+        assert!(sends_to_a_running_output(&sh, stream));
     }
 }

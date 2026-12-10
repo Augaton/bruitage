@@ -8,13 +8,14 @@ use eframe::egui::{
 };
 
 use super::App;
+use super::mixer::{SOLO_TIP, letter_button, send_buttons};
 use super::theme::*;
 use super::widgets::*;
 use crate::audio::engine::Status;
 use crate::audio::loopback;
-use crate::audio::mixer::{CABLE, MONITOR, VoiceInfo};
+use crate::audio::mixer::{BUSES, CABLE, STRIP_APP, STRIP_EXTRA, STRIP_VOICE, VoiceInfo};
 use crate::model::{
-    Cable, ExtraMic, FilterStatus, GlobalAction, Library, MAX_EXTRA_MICS, format_time,
+    Cable, ExtraMic, FilterStatus, GlobalAction, Library, MAX_EXTRA_MICS, Sends, format_time,
     is_virtual_cable, resolve_device,
 };
 use crate::state::lock;
@@ -26,6 +27,10 @@ pub(super) enum Sending {
     Live,
     /// Chosen so: only you do. Not a fault.
     Local,
+    /// Chosen in the mixing: the sounds are not sent to the others, whatever else is.
+    SoundsOff,
+    /// Chosen in the mixing: the output to the others is muted, and with it everything.
+    Muted,
     /// Not set up, or broken: what to tell, and whether a virtual cable is worth offering.
     Problem {
         reason: Cow<'static, str>,
@@ -82,15 +87,27 @@ pub(super) fn sending(
     }
 }
 
+/// What the mixing adds to a link that works: the others may still hear nothing of the sounds,
+/// or nothing at all. The card must not say they hear you.
+pub(super) fn refined(state: Sending, sounds_sent: bool, muted: bool) -> Sending {
+    match state {
+        Sending::Live if muted => Sending::Muted,
+        Sending::Live if !sounds_sent => Sending::SoundsOff,
+        other => other,
+    }
+}
+
 impl App {
     pub(super) fn sending_state(&self, lib: &Library, status: &Status) -> Sending {
         let filter = lock(&self.core.filter);
-        sending(
+        let state = sending(
             &lib.settings.cable_device,
             filter.status.as_ref(),
             status.running[CABLE],
             &status.outputs,
-        )
+        );
+        let muted = self.core.engine.output_muted()[CABLE];
+        refined(state, lib.settings.sounds_sends.has(CABLE), muted)
     }
 
     pub(super) fn micro_panel(
@@ -103,17 +120,18 @@ impl App {
     ) {
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
+            self.read_meters();
             self.status_card(ui, lib, state);
             self.now_playing(ui, voices);
-            self.volumes(ui, lib);
-            self.my_micro(ui, lib, status);
+            self.mixing(ui, lib, status);
+            self.outputs_section(ui, lib, status);
         });
     }
 
     /// The one thing to know first: do the others hear your sounds?
     fn status_card(&mut self, ui: &mut Ui, lib: &Library, state: &Sending) {
         let (fill, line) = match state {
-            Sending::Problem { .. } => (ACCENT_SOFT, ACCENT),
+            Sending::Problem { .. } | Sending::Muted => (ACCENT_SOFT, ACCENT),
             _ => (SURFACE_2, LINE),
         };
         Frame::new()
@@ -137,6 +155,18 @@ impl App {
                         "Seulement dans ton casque",
                         "Rien n’est envoyé aux autres.",
                     ),
+                    Sending::SoundsOff => (
+                        I_HEADPHONES,
+                        TEXT_2,
+                        "Tes sons restent chez toi",
+                        "Ils ne vont pas aux autres : « Autres » est éteint dans la bande Sons.",
+                    ),
+                    Sending::Muted => (
+                        I_WARNING,
+                        ACCENT,
+                        "Les autres ne t’entendent pas",
+                        "La sortie « Les autres » est coupée.",
+                    ),
                     Sending::Problem { reason, .. } => {
                         (I_WARNING, ACCENT, "Toi seul entends les sons", reason)
                     }
@@ -159,6 +189,19 @@ impl App {
                             self.open_settings();
                         }
                     }
+                    Sending::SoundsOff => {
+                        if primary(ui, "Les envoyer aux autres").clicked() {
+                            self.core
+                                .edit(|lib| lib.settings.sounds_sends.set(CABLE, true));
+                            self.core.save();
+                            self.core.configure_audio();
+                        }
+                    }
+                    Sending::Muted => {
+                        if primary(ui, "Remettre la sortie").clicked() {
+                            self.core.engine.set_output_muted(CABLE, false);
+                        }
+                    }
                     Sending::Problem { download, .. } => {
                         ui.horizontal_wrapped(|ui| {
                             if primary(ui, "Régler").clicked() {
@@ -177,12 +220,6 @@ impl App {
     fn listen_row(&mut self, ui: &mut Ui, lib: &Library) {
         let listening = self.core.listening();
         let sending = !matches!(lib.settings.cable_device, Cable::Off | Cable::Unset);
-        let level = self.core.engine.take_level(CABLE);
-        self.meter = level.max(self.meter * 0.82);
-        if self.meter < 1e-3 {
-            // -60 dBFS, the meter's floor: below, nothing to draw again.
-            self.meter = 0.0;
-        }
         ui.allocate_ui_with_layout(
             vec2(ui.available_width(), 32.0),
             Layout::right_to_left(Align::Center),
@@ -373,53 +410,14 @@ impl App {
         );
     }
 
-    /// How loud the sounds are for you and for the others.
-    fn volumes(&mut self, ui: &mut Ui, lib: &Library) {
-        let s = &lib.settings;
+    /// The mixing: one strip per source, each with its volume and its level, and the outputs it
+    /// goes to. The sounds, your voice, the added microphones, another application.
+    fn mixing(&mut self, ui: &mut Ui, lib: &Library, status: &Status) {
         ui.add_space(12.0);
-        heading(ui, "Volume des sons");
-        let row = |ui: &mut Ui, label: &str, value: f64, hint: &str| -> Option<f32> {
-            let mut v = value as f32;
-            let mut changed = false;
-            ui.horizontal(|ui| {
-                fixed_label(ui, 104.0, RichText::new(label).color(TEXT).size(13.0))
-                    .on_hover_text(hint);
-                let width = ui.available_width() - 46.0;
-                changed = slider(ui, &mut v, 0.0..=2.0, width, label).changed();
-                fixed_label(ui, 38.0, RichText::new(pct(v)).color(TEXT_3).size(12.0));
-            });
-            changed.then(|| (v * 100.0).round() / 100.0)
-        };
-        let monitor = row(
-            ui,
-            "Pour moi",
-            s.monitor_volume,
-            "Ce que tu entends au casque",
-        );
-        let cable = row(
-            ui,
-            "Pour les autres",
-            s.cable_volume,
-            "Le volume des sons dans ton micro",
-        );
-        if monitor.is_some() || cable.is_some() {
-            self.core.edit(|lib| {
-                let s = &mut lib.settings;
-                s.monitor_volume = monitor.map_or(s.monitor_volume, f64::from);
-                s.cable_volume = cable.map_or(s.cable_volume, f64::from);
-            });
-            if let Some(v) = monitor {
-                self.core.engine.set_bus_volume(MONITOR, v);
-            }
-            if let Some(v) = cable {
-                self.core.engine.set_bus_volume(CABLE, v);
-            }
-            self.core.save();
-        }
-    }
-
-    /// Your voice, the other microphones, and another application's sound.
-    fn my_micro(&mut self, ui: &mut Ui, lib: &Library, status: &Status) {
+        heading(ui, "Mixage");
+        self.release_hidden_solos(lib);
+        self.solo_notice(ui);
+        self.sounds_strip(ui, lib);
         ui.add_space(12.0);
         heading(ui, "Mon micro");
         self.noise_row(ui, lib);
@@ -428,35 +426,28 @@ impl App {
         self.replay_card(ui, lib, status);
     }
 
-    /// The microphones mixed into what the others hear: your voice (with a virtual cable; with
-    /// the filter it is Windows' own) and the added ones, a guest or an instrument. One strip
-    /// each, with its mute, its volume and its level; a menu adds the next. Only where there is
-    /// a way to send them.
+    /// The microphones Bruitage mixes in: your voice (unless the filter has it: it is Windows'
+    /// own then) and the added ones, a guest or an instrument. One strip each, with its mute, its
+    /// volume, its level and the outputs it goes to; a menu adds the next. Only where there is
+    /// somewhere to send them besides your headphones.
     fn mics(&mut self, ui: &mut Ui, lib: &Library, status: &Status) {
         let s = &lib.settings;
-        if matches!(s.cable_device, Cable::Off | Cable::Unset) {
+        let exist = s.outputs();
+        if !(0..BUSES).any(|b| b != 0 && exist.has(b)) {
             return;
         }
-        let smooth = |meter: &mut f32, level: f32| {
-            *meter = level.max(*meter * 0.82);
-            if *meter < 1e-3 {
-                *meter = 0.0;
-            }
-        };
-        smooth(&mut self.mic_meter, self.core.engine.take_mic_level());
-        let levels = self.core.engine.take_extra_levels();
-        for (meter, level) in self.extra_meters.iter_mut().zip(levels) {
-            smooth(meter, level);
-        }
+        let solos = self.core.engine.solo();
+        let mut solo_asked: Option<(usize, bool)> = None;
 
-        // Your voice, as the cable mixes it in.
-        let (mut muted, mut volume) = (s.mic_muted, s.mic_volume);
-        if matches!(s.cable_device, Cable::Device(_)) && s.mic_enabled {
+        // Your voice, as Bruitage mixes it in.
+        let (mut muted, mut volume, mut voice_sends) = (s.mic_muted, s.mic_volume, s.mic_sends);
+        if s.cable_device != Cable::Filter && s.mic_enabled {
             let device = if s.mic_device.label.is_empty() {
                 "Micro par défaut de Windows"
             } else {
                 &s.mic_device.label
             };
+            let mut solo = solos[STRIP_VOICE];
             mic_strip(
                 ui,
                 Strip {
@@ -468,8 +459,14 @@ impl App {
                     level: self.mic_meter,
                     problem: None,
                     removable: false,
+                    sends: &mut voice_sends,
+                    exist,
+                    solo: &mut solo,
                 },
             );
+            if solo != solos[STRIP_VOICE] {
+                solo_asked = Some((STRIP_VOICE, solo));
+            }
         }
 
         let mut mics = s.extra_mics.clone();
@@ -498,6 +495,7 @@ impl App {
             } else {
                 None
             };
+            let mut solo = solos[STRIP_EXTRA + i];
             let removed = mic_strip(
                 ui,
                 Strip {
@@ -509,8 +507,14 @@ impl App {
                     level: self.extra_meters[i],
                     problem,
                     removable: true,
+                    sends: &mut m.sends,
+                    exist,
+                    solo: &mut solo,
                 },
             );
+            if solo != solos[STRIP_EXTRA + i] {
+                solo_asked = Some((STRIP_EXTRA + i, solo));
+            }
             if removed {
                 remove = Some(i);
             }
@@ -544,31 +548,43 @@ impl App {
             }
         }
         ui.add_space(4.0);
-        // A microphone to open or to close, or a noise reduction to start: the streams are
+        if let Some((strip, on)) = solo_asked {
+            self.core.engine.set_solo(strip, on);
+        }
+        // A microphone to open or to close, a noise reduction to start, or a change of where it
+        // goes (it is only opened while it reaches an output that runs): the streams are
         // rebuilt. A volume or a mute rebuilds nothing.
         let rebuild = added
             || remove.is_some()
+            || voice_sends != s.mic_sends
             || mics
                 .iter()
                 .zip(&s.extra_mics)
-                .any(|(now, before)| now.noise != before.noise);
+                .any(|(now, before)| now.noise != before.noise || now.sends != before.sends);
         if let Some(i) = remove {
             mics.remove(i);
+            // The strips after it move up: none keeps a solo that was not its own.
+            for k in i..MAX_EXTRA_MICS {
+                self.core.engine.set_solo(STRIP_EXTRA + k, false);
+            }
         }
-        if mics == s.extra_mics && (muted, volume) == (s.mic_muted, s.mic_volume) {
+        if mics == s.extra_mics
+            && (muted, volume, voice_sends) == (s.mic_muted, s.mic_volume, s.mic_sends)
+        {
             return;
         }
         let volume = (volume * 100.0).round() / 100.0;
         self.core.edit(|lib| {
             lib.settings.mic_muted = muted;
             lib.settings.mic_volume = volume;
+            lib.settings.mic_sends = voice_sends;
             lib.settings.extra_mics = mics;
         });
         self.core.save();
         if rebuild {
             self.core.configure_audio();
         } else {
-            self.core.refresh_voice_volumes();
+            self.core.refresh_levels();
         }
     }
 
@@ -611,7 +627,10 @@ impl App {
     /// 15 s" and the button that cuts it; before, only the choice of one.
     fn replay_card(&mut self, ui: &mut Ui, lib: &Library, status: &Status) {
         let shared = self.core.app_source();
-        let can_send = status.running[CABLE];
+        let s = &lib.settings;
+        // Captured only while it goes to an output that runs.
+        let can_send = (0..BUSES).any(|b| s.app_sends.has(b) && status.running[b]);
+        let (exist, mut sends) = (s.outputs(), s.app_sends);
         Frame::new()
             .fill(SURFACE_2)
             .stroke(Stroke::new(
@@ -627,7 +646,14 @@ impl App {
                     Some(exe) => self.replay_live(ui, lib, status, &exe),
                     None => self.replay_choice(ui, can_send),
                 }
+                send_buttons(ui, &mut sends, exist, "L’appli");
             });
+        if sends != s.app_sends {
+            self.core.edit(|lib| lib.settings.app_sends = sends);
+            self.core.save();
+            // Captured only while it goes somewhere that runs: the capture may start or stop.
+            self.core.configure_audio();
+        }
     }
 
     fn replay_choice(&mut self, ui: &mut Ui, can_send: bool) {
@@ -661,7 +687,9 @@ impl App {
                 can_send,
                 egui::Button::new("Choisir une appli…").min_size(vec2(width, 32.0)),
             )
-            .on_disabled_hover_text("Règle d’abord l’envoi aux autres, en haut de cette colonne");
+            .on_disabled_hover_text(
+                "Aucune sortie prête à la recevoir : règle l’envoi aux autres, en haut de cette colonne, ou choisis où l’envoyer ci-dessous",
+            );
         if choose.clicked() {
             self.open_app_picker(ui.ctx());
         }
@@ -708,11 +736,13 @@ impl App {
             if r.changed() {
                 let v = (v * 100.0).round() / 100.0;
                 self.core.edit(|lib| lib.settings.app_volume = f64::from(v));
-                self.core.engine.set_app_volume(v);
                 self.core.save();
+                self.core.refresh_levels();
             }
             fixed_label(ui, 38.0, RichText::new(pct(v)).color(TEXT_3).size(12.0));
         });
+        meter(ui, self.app_meter, "Niveau de l’appli");
+        let (muted, solo) = (lib.settings.app_muted, self.core.engine.solo()[STRIP_APP]);
         ui.horizontal(|ui| {
             // Only what is being captured can be kept.
             let keep = ui
@@ -728,6 +758,21 @@ impl App {
             if cut.clicked() {
                 self.core.set_app_source(None);
             }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if letter_button(ui, "S", solo, SOLO_TIP).clicked() {
+                    self.core.engine.set_solo(STRIP_APP, !solo);
+                }
+                let tip = if muted {
+                    "Remettre l’appli"
+                } else {
+                    "Couper l’appli sans la quitter"
+                };
+                if letter_button(ui, "M", muted, tip).clicked() {
+                    self.core.edit(|lib| lib.settings.app_muted = !muted);
+                    self.core.save();
+                    self.core.refresh_levels();
+                }
+            });
         });
     }
 
@@ -750,6 +795,9 @@ struct Strip<'a> {
     level: f32,
     problem: Option<&'a str>,
     removable: bool,
+    sends: &'a mut Sends,
+    exist: Sends,
+    solo: &'a mut bool,
 }
 
 /// Draws the strip; true when its remove button was clicked.
@@ -763,6 +811,9 @@ fn mic_strip(ui: &mut Ui, strip: Strip) -> bool {
         level,
         problem,
         removable,
+        sends,
+        exist,
+        solo,
     } = strip;
     let mut removed = false;
     Frame::new()
@@ -786,6 +837,9 @@ fn mic_strip(ui: &mut Ui, strip: Strip) -> bool {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if removable && icon_button(ui, I_CLOSE, "Retirer ce micro", false).clicked() {
                         removed = true;
+                    }
+                    if letter_button(ui, "S", *solo, SOLO_TIP).clicked() {
+                        *solo = !*solo;
                     }
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         let color = if problem.is_some() { TEXT_3 } else { TEXT };
@@ -812,6 +866,7 @@ fn mic_strip(ui: &mut Ui, strip: Strip) -> bool {
                     meter(ui, level, "Niveau de ce micro");
                 }
             }
+            send_buttons(ui, sends, exist, name);
             if let Some(noise) = noise {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Réduire le bruit").color(TEXT_2).size(12.5));
@@ -864,6 +919,28 @@ mod tests {
             Sending::Live
         );
         assert_eq!(sending(&Cable::Filter, None, false, &out), Sending::Live);
+    }
+
+    #[test]
+    fn the_card_never_says_the_others_hear_you_when_the_mixing_says_otherwise() {
+        // A link that works, and a mixing that keeps the others from the sounds, or from all.
+        assert_eq!(refined(Sending::Live, true, false), Sending::Live);
+        assert_eq!(refined(Sending::Live, false, false), Sending::SoundsOff);
+        assert_eq!(refined(Sending::Live, true, true), Sending::Muted);
+        assert_eq!(refined(Sending::Live, false, true), Sending::Muted);
+        // What is already a problem, or a choice, says what it said.
+        assert_eq!(refined(Sending::Local, false, true), Sending::Local);
+        let problem = Sending::Problem {
+            reason: "x".into(),
+            download: false,
+        };
+        assert_eq!(
+            refined(problem, false, true),
+            Sending::Problem {
+                reason: "x".into(),
+                download: false,
+            }
+        );
     }
 
     #[test]

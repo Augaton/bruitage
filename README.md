@@ -103,17 +103,36 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 - **Un vumètre** montre ce que les autres entendent, et **« M'écouter »** te le fait entendre au
   casque.
 
+**Mixer**
+
+- **Une table de mixage**, comme celle de Voicemeeter : chaque source (les sons, ta voix, chacun des
+  micros ajoutés, l'appli rejouée) a sa bande, avec son volume, son vumètre, son muet (micros et
+  appli), son solo, et des boutons qui disent où elle va : « Moi » (ton casque), « Autres » (ce que
+  les autres entendent), et les sorties ajoutées. Sans rien toucher, rien ne change : les sons vont
+  au casque et aux autres, tout le reste aux autres seulement. Tu peux t'entendre dans ton casque,
+  entendre un micro d'invité sans l'envoyer aux autres, ou garder un son pour toi seul.
+- **Le solo** t'isole une source au casque, même si elle n'y est pas envoyée. Il ne change jamais ce
+  que les autres entendent, et il n'est gardé nulle part : au prochain lancement, tout s'entend.
+  Les écoutes (l'aperçu d'un son, « écouter » en ligne) restent audibles pendant un solo.
+- **Des sorties en plus** : jusqu'à deux (« Sortie 3 », « Sortie 4 ») sur n'importe quelle sortie
+  audio, pour des enceintes ou pour un câble virtuel qu'OBS écoute : un son de stream sans ta voix,
+  par exemple. Chaque sortie a son volume, son vumètre et son muet. Un appareil ne sert qu'une fois :
+  celui du casque ou du câble ne peut pas être ajouté, il jouerait tout en double. Un micro et l'appli
+  ne sont captés que s'ils vont vers une sortie ouverte. Avec le filtre, ta voix reste celle de
+  Windows : elle n'a pas de bande, et ne peut pas être envoyée ailleurs.
+
 **Organiser**
 
 - **Des profils**, un par jeu ou par soirée, choisis en haut de la colonne de gauche. Un profil
-  retient le mixage (volumes, micros ajoutés, réduction de bruit, baisse automatique) et les
+  retient le mixage (volumes, envois, micros ajoutés, réduction de bruit, baisse automatique) et les
   catégories qu'il met de côté, avec leurs sons et leurs raccourcis : une catégorie décochée
   disparaît, sauf ses sons qui sont aussi dans une catégorie cochée ; les sons sans catégorie et les
   catégories créées ensuite restent affichés partout. Changer de profil charge son mixage, et celui
   qu'on quitte garde ses réglages. Le raccourci « Passer au profil suivant » (Réglages) le fait en
   jeu, avec un bip. « Par défaut » est la bibliothèque d'avant le premier profil : il affiche tout.
-  Un raccourci reste unique dans toute la bibliothèque, profils compris. Les périphériques, l'appli
-  rejouée et la coupure de ta voix ne font pas partie d'un profil ; et si tes micros sont coupés
+  Un raccourci reste unique dans toute la bibliothèque, profils compris. Les périphériques (casque,
+  câble, sorties ajoutées), l'appli rejouée, son muet, la coupure de ta voix, le solo et le muet
+  d'une sortie ne font pas partie d'un profil ; et si tes micros sont coupés
   (« Couper / reprendre mes micros »), ceux du profil qui arrive le sont aussi.
 - **Une image par son**, prise sur Voicemod Tuna à l'import ou choisie par toi.
 - **Une bibliothèque entre amis**, sur ton propre serveur et sur invitation : écouter (au casque
@@ -147,9 +166,11 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 - **À droite, en haut** : qui t'entend. « Les autres t'entendent », ou « Toi seul entends les sons »
   avec le bouton qui règle le problème, le niveau envoyé aux autres et « M'écouter ».
 - **À droite, dessous** : les sons en cours (volume, vitesse, position, boucle, pause, et « Tout
-  arrêter »), les volumes « Pour moi » et « Pour les autres », la réduction de bruit de ta voix (un
-  clic pour la couper), les autres micros (« Ajouter un micro… »), et l'appli à rejouer dans le
-  micro avec son volume, « Garder 15 s » et « Couper ».
+  arrêter »), puis le mixage : la bande « Sons » (son volume dans chaque sortie), la réduction de
+  bruit de ta voix (un clic pour la couper), ta voix et les autres micros (« Ajouter un micro… »),
+  et l'appli à rejouer avec son volume, « Garder 15 s » et « Couper ». Chaque bande a ses boutons
+  d'envoi, son solo (S) et son muet (M). Tout en bas, les sorties : le casque, les autres, et
+  celles que tu ajoutes (« Ajouter une sortie… »), chacune avec son volume, son muet (M) et son niveau.
 - **Les réglages** tiennent sur une page, du plus important au moins important : ce que les autres
   entendent, ta voix, la lecture des sons, les raccourcis globaux, le reste.
 
@@ -373,10 +394,10 @@ Bruitage est écrit en Rust : [egui](https://github.com/emilk/egui) pour l'inter
 |---|---|
 | `src/main.rs` | Démarrage, une seule instance à la fois |
 | `src/state.rs` | L'état de l'appli et ses actions (lecture, sauvegarde, raccourcis, filtre), partagés entre la fenêtre et le fil des raccourcis : un raccourci joue même fenêtre fermée |
-| `src/ui/` | L'interface : `mod.rs` la fenêtre, `panel.rs` la colonne de droite, `dialogs.rs` l'éditeur de son et les réglages, `widgets.rs` les pads et curseurs, `theme.rs` couleurs, polices et icône, `capture.rs` la saisie d'un raccourci, `tray.rs` l'icône de la zone de notification |
+| `src/ui/` | L'interface : `mod.rs` la fenêtre, `panel.rs` la colonne de droite, `mixer.rs` la table de mixage et les sorties, `dialogs.rs` l'éditeur de son et les réglages, `widgets.rs` les pads et curseurs, `theme.rs` couleurs, polices et icône, `capture.rs` la saisie d'un raccourci, `tray.rs` l'icône de la zone de notification |
 | `src/audio/decode.rs` | Fichier vers PCM stéréo 48 kHz, silence de début coupé, gain d'égalisation |
-| `src/audio/mixer.rs` | Les voix, rendues par chaque sortie avec son propre curseur |
-| `src/audio/engine.rs` | Cache de décodage, sorties, ta voix et sa réduction de bruit (RNNoise), limiteur, envoi au filtre micro au rythme de 48 kHz |
+| `src/audio/mixer.rs` | Les voix, rendues par chaque sortie avec son propre curseur ; et ce que chaque sortie prend de chaque source (envois, solo, muet) |
+| `src/audio/engine.rs` | Cache de décodage, jusqu'à quatre sorties, ta voix et sa réduction de bruit (RNNoise), une copie du son de chaque source par sortie (chaque appareil a son horloge), limiteur, envoi au filtre micro au rythme de 48 kHz |
 | `src/audio/loopback.rs` | La capture du son d'une autre appli (WASAPI « process loopback ») et la liste des applis ouvertes, avec le titre de leur fenêtre |
 | `src/appicon.rs` | L'icône d'une appli, lue dans son programme, pour les tuiles du choix de l'appli |
 | `src/audio/ring.rs` | L'écriture dans la mémoire partagée du filtre (`native/shared.h`) |
