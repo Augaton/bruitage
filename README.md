@@ -105,6 +105,16 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 
 **Organiser**
 
+- **Des profils**, un par jeu ou par soirée, choisis en haut de la colonne de gauche. Un profil
+  retient le mixage (volumes, micros ajoutés, réduction de bruit, baisse automatique) et les
+  catégories qu'il met de côté, avec leurs sons et leurs raccourcis : une catégorie décochée
+  disparaît, sauf ses sons qui sont aussi dans une catégorie cochée ; les sons sans catégorie et les
+  catégories créées ensuite restent affichés partout. Changer de profil charge son mixage, et celui
+  qu'on quitte garde ses réglages. Le raccourci « Passer au profil suivant » (Réglages) le fait en
+  jeu, avec un bip. « Par défaut » est la bibliothèque d'avant le premier profil : il affiche tout.
+  Un raccourci reste unique dans toute la bibliothèque, profils compris. Les périphériques, l'appli
+  rejouée et la coupure de ta voix ne font pas partie d'un profil ; et si tes micros sont coupés
+  (« Couper / reprendre mes micros »), ceux du profil qui arrive le sont aussi.
 - **Une image par son**, prise sur Voicemod Tuna à l'import ou choisie par toi.
 - **Une bibliothèque entre amis**, sur ton propre serveur et sur invitation : écouter (au casque
   seulement), ajouter, partager un son ou plusieurs d'un coup. Seule la partie jouée d'un son découpé

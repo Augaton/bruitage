@@ -23,6 +23,15 @@ de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un ta
   « Modifier le son » ; ils comptent dans l'aperçu et dans le son partagé. Une boucle ne monte qu'à
   son premier tour et ne s'estompe pas : le fondu de sortie ne joue que si le son se termine.
 
+- **Des profils** : un par jeu ou par soirée, en haut de la colonne de gauche (« Nouveau profil… »).
+  Il part du mixage actuel (volumes, micros ajoutés, réduction de bruit, baisse automatique) et peut
+  mettre des catégories de côté : elles disparaissent de la liste, avec leurs sons (sauf ceux d'une
+  catégorie affichée) et leurs raccourcis, qui ne sont plus pris. Changer de profil charge son
+  mixage ; le profil quitté garde le sien. Le raccourci « Passer au profil suivant » (Réglages)
+  le fait en jeu, avec un bip. « Par défaut » est la bibliothèque d'avant, qui affiche tout ; le
+  dernier profil supprimé le fait disparaître. Les sons sans catégorie et les catégories créées
+  ensuite restent affichés dans tous les profils. Des micros coupés le restent d'un profil à l'autre.
+
 ## 0.10 — 8 décembre 2026
 
 - **Moins anonyme pour Windows** : l'exe porte maintenant son nom, sa version, son éditeur, son icône et

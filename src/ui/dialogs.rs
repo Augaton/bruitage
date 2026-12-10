@@ -18,7 +18,7 @@ use crate::filter::FilterAction;
 use crate::images;
 use crate::keys::format_accelerator;
 use crate::model::{
-    Action, Cable, Device, GlobalAction, Library, MAX_FADE, Mode, Sound, filter_message,
+    Action, Cable, Device, GlobalAction, Library, MAX_FADE, Mode, Profile, Sound, filter_message,
     is_virtual_cable, resolve_device,
 };
 use crate::state::{Snapshot, lock};
@@ -112,6 +112,52 @@ impl CategoryHotkey {
     }
 }
 
+/// "Nouveau profil" or "Modifier le profil": its name, and the categories it shows.
+pub struct ProfileDialog {
+    id: Option<String>, // None: a new one, made from the mix on the board
+    name: String,
+    categories: Vec<(String, String, bool)>, // id, name, shown
+    error: Option<String>,
+    focus: bool,
+}
+
+impl ProfileDialog {
+    fn shown(lib: &Library, hidden: &[String]) -> Vec<(String, String, bool)> {
+        lib.categories
+            .iter()
+            .map(|c| (c.id.clone(), c.name.clone(), !hidden.contains(&c.id)))
+            .collect()
+    }
+
+    pub fn new(lib: &Library) -> ProfileDialog {
+        ProfileDialog {
+            id: None,
+            name: String::new(),
+            categories: Self::shown(lib, &[]),
+            error: None,
+            focus: true,
+        }
+    }
+
+    pub fn edit(profile: &Profile, lib: &Library) -> ProfileDialog {
+        ProfileDialog {
+            id: Some(profile.id.clone()),
+            name: profile.name.clone(),
+            categories: Self::shown(lib, &profile.hidden_categories),
+            error: None,
+            focus: true,
+        }
+    }
+
+    fn hidden(&self) -> Vec<String> {
+        self.categories
+            .iter()
+            .filter(|(_, _, shown)| !shown)
+            .map(|(id, _, _)| id.clone())
+            .collect()
+    }
+}
+
 /// "Ajouter depuis un lien": the link typed or pasted, and the download under way.
 pub struct LinkDialog {
     url: String,
@@ -133,6 +179,7 @@ impl LinkDialog {
 
 pub enum Confirm {
     RemoveCategory { id: String, name: String },
+    RemoveProfile { id: String, name: String },
     RemoveSounds { ids: Vec<String>, label: String }, // label: "« title »", or "12 sons"
     ShareSounds { ids: Vec<String> },
     Install,
@@ -235,11 +282,114 @@ impl App {
         if self.category_hotkey.is_some() {
             self.category_hotkey_ui(ctx, &snap.lib);
         }
+        if self.profile.is_some() {
+            self.profile_ui(ctx);
+        }
         if self.confirm.is_some() {
             self.confirm_ui(ctx);
         }
         if self.app_picker {
             self.app_picker_ui(ctx);
+        }
+    }
+
+    // ---------- Profiles ----------
+
+    fn profile_ui(&mut self, ctx: &Context) {
+        let escape = self.escape(ctx);
+        let Some(d) = self.profile.as_mut() else {
+            return;
+        };
+        let (mut save, mut cancel, mut remove) = (false, escape, false);
+        Modal::new(Id::unique("profile"))
+            .frame(dialog_frame())
+            .backdrop_color(egui::Color32::from_black_alpha(150))
+            .show(ctx, |ui| {
+                ui.set_width(400.0);
+                let editing = d.id.is_some();
+                ui.label(
+                    RichText::new(if editing {
+                        "Modifier le profil"
+                    } else {
+                        "Nouveau profil"
+                    })
+                    .heading(),
+                );
+                ui.add_space(4.0);
+                hint(
+                    ui,
+                    if editing {
+                        "Le mixage de ce profil se règle dans la colonne de droite, quand il est choisi."
+                    } else {
+                        "Il part du mixage actuel (volumes, micros ajoutés, réduction de bruit). Le profil que tu quittes garde le sien."
+                    },
+                );
+                ui.add_space(12.0);
+                field_label(ui, "Nom");
+                let name = ui.add(
+                    TextEdit::singleline(&mut d.name)
+                        .hint_text("Un jeu, une soirée…")
+                        .char_limit(40)
+                        .desired_width(f32::INFINITY),
+                );
+                if d.focus {
+                    name.request_focus();
+                    d.focus = false;
+                }
+                if name.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    save = true;
+                }
+                ui.add_space(10.0);
+                field_label(ui, "Catégories affichées");
+                if d.categories.is_empty() {
+                    hint(
+                        ui,
+                        "Aucune catégorie pour l’instant : ce profil ne retient que le mixage.",
+                    );
+                } else {
+                    ScrollArea::vertical().max_height(160.0).show(ui, |ui| {
+                        for (_, name, shown) in &mut d.categories {
+                            ui.checkbox(shown, name.as_str());
+                        }
+                    });
+                    hint(
+                        ui,
+                        "Une catégorie décochée disparaît de la liste, avec ses sons (sauf ceux d’une catégorie cochée) et ses raccourcis. Les sons sans catégorie restent affichés.",
+                    );
+                }
+                if let Some(e) = &d.error {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(e).color(DANGER));
+                }
+                ui.add_space(16.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    save |= primary(ui, "Enregistrer").clicked();
+                    cancel |= ui.button("Annuler").clicked();
+                    if editing {
+                        remove = ui
+                            .add(Button::new(RichText::new("Supprimer").color(DANGER)))
+                            .clicked();
+                    }
+                });
+            });
+        if cancel {
+            self.profile = None;
+        } else if remove {
+            if let Some(ProfileDialog {
+                id: Some(id), name, ..
+            }) = self.profile.take()
+            {
+                self.confirm = Some(Confirm::RemoveProfile { id, name });
+            }
+        } else if save {
+            let result = match &d.id {
+                None => self.core.add_profile(&d.name, d.hidden()),
+                Some(id) => self.core.edit_profile(id, &d.name, d.hidden()),
+            };
+            match result {
+                Ok(()) => self.profile = None,
+                Err(e) => d.error = Some(e.to_string()),
+            }
         }
     }
 
@@ -1273,6 +1423,11 @@ impl App {
                 "Ses sons restent dans la bibliothèque.",
                 "Supprimer",
             ),
+            Confirm::RemoveProfile { name, .. } => (
+                format!("Supprimer le profil « {name} » ?"),
+                "Ses sons restent dans la bibliothèque. Le mixage en cours ne change pas, sauf si c’est le profil en cours : « Par défaut » reprend alors le sien.",
+                "Supprimer",
+            ),
             Confirm::RemoveSounds { ids, label } => (
                 format!("Retirer {label} de la bibliothèque ?"),
                 match (clips, ids.len()) {
@@ -1347,6 +1502,7 @@ impl App {
                     self.core.apply_hotkeys();
                 }
             }
+            Some(Confirm::RemoveProfile { id, .. }) => self.core.remove_profile(&id),
             Some(Confirm::RemoveSounds { ids, .. }) => {
                 self.editor = None;
                 self.core.remove_sounds(&ids);

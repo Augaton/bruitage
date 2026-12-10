@@ -1,5 +1,7 @@
 // The library (sounds, categories, settings) and the pure logic around it. The JSON layout is
 // the one of the Electron version, so an existing library.json keeps working.
+use std::collections::HashSet;
+
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 
@@ -68,6 +70,11 @@ impl Sound {
     /// Whether what is played, or shared, differs from the whole file: cut, or faded.
     pub fn altered(&self) -> bool {
         self.start > 0.0 || self.end.is_some() || self.fade_in > 0.0 || self.fade_out > 0.0
+    }
+
+    /// Whole, but faded: shared, it goes out as an uncompressed WAV, much bigger than its file.
+    pub fn only_faded(&self) -> bool {
+        self.altered() && self.start == 0.0 && self.end.is_none()
     }
 
     pub fn new(path: &str) -> Sound {
@@ -173,6 +180,7 @@ pub struct GlobalHotkeys {
     pub vol_down: Option<String>,
     pub toggle_app: Option<String>,
     pub toggle_mic: Option<String>,
+    pub next_profile: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -183,16 +191,18 @@ pub enum GlobalAction {
     VolDown,
     ToggleApp,
     ToggleMic,
+    NextProfile,
 }
 
 impl GlobalAction {
-    pub const ALL: [GlobalAction; 6] = [
+    pub const ALL: [GlobalAction; 7] = [
         GlobalAction::StopAll,
         GlobalAction::PauseAll,
         GlobalAction::VolUp,
         GlobalAction::VolDown,
         GlobalAction::ToggleApp,
         GlobalAction::ToggleMic,
+        GlobalAction::NextProfile,
     ];
 
     pub fn label(self) -> &'static str {
@@ -203,6 +213,7 @@ impl GlobalAction {
             GlobalAction::VolDown => "Baisser le volume des sons en cours",
             GlobalAction::ToggleApp => "Couper / reprendre l’appli rejouée",
             GlobalAction::ToggleMic => "Couper / reprendre mes micros",
+            GlobalAction::NextProfile => "Passer au profil suivant",
         }
     }
 }
@@ -216,6 +227,7 @@ impl GlobalHotkeys {
             GlobalAction::VolDown => &self.vol_down,
             GlobalAction::ToggleApp => &self.toggle_app,
             GlobalAction::ToggleMic => &self.toggle_mic,
+            GlobalAction::NextProfile => &self.next_profile,
         }
     }
 
@@ -227,6 +239,7 @@ impl GlobalHotkeys {
             GlobalAction::VolDown => &mut self.vol_down,
             GlobalAction::ToggleApp => &mut self.toggle_app,
             GlobalAction::ToggleMic => &mut self.toggle_mic,
+            GlobalAction::NextProfile => &mut self.next_profile,
         }
     }
 }
@@ -259,9 +272,19 @@ pub struct Settings {
     pub install_offered: bool, // the offer to install was made once
     pub library_url: String,  // the friends' shared library, "" = none
     pub library_code: String, // the invitation code for it
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>, // the profile in use; None while there is none
 }
 
 impl Settings {
+    /// Whether there are microphones Bruitage mixes in (your voice with a virtual cable, the
+    /// added ones), and none of them is live.
+    pub fn mics_cut(&self) -> bool {
+        let voice = matches!(self.cable_device, Cable::Device(_)) && self.mic_enabled;
+        let live = (voice && !self.mic_muted) || self.extra_mics.iter().any(|m| !m.muted);
+        (voice || !self.extra_mics.is_empty()) && !live
+    }
+
     /// Cuts every microphone that Bruitage mixes in, or brings them all back if none was live:
     /// your voice with a virtual cable, and the added ones. Returns whether they are cut now,
     /// and whether your voice is one of them: with the filter it is Windows' own microphone,
@@ -322,8 +345,68 @@ impl Default for Settings {
             install_offered: false,
             library_url: String::new(),
             library_code: String::new(),
+            profile: None,
         }
     }
+}
+
+/// What a profile keeps of the mix: how loud each thing is, which microphones are added and how
+/// the voice is cleaned. Never a device (those are the machine's), nor the application replayed.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Mix {
+    pub monitor_volume: f64,
+    pub cable_volume: f64,
+    pub mic_volume: f64,
+    pub app_volume: f64,
+    pub mic_noise_suppression: bool,
+    pub noise_strength: u8,
+    pub ducking: bool,
+    pub extra_mics: Vec<ExtraMic>,
+}
+
+impl Mix {
+    pub fn of(s: &Settings) -> Mix {
+        Mix {
+            monitor_volume: s.monitor_volume,
+            cable_volume: s.cable_volume,
+            mic_volume: s.mic_volume,
+            app_volume: s.app_volume,
+            mic_noise_suppression: s.mic_noise_suppression,
+            noise_strength: s.noise_strength,
+            ducking: s.ducking,
+            extra_mics: s.extra_mics.clone(),
+        }
+    }
+
+    pub fn apply(&self, s: &mut Settings) {
+        s.monitor_volume = self.monitor_volume;
+        s.cable_volume = self.cable_volume;
+        s.mic_volume = self.mic_volume;
+        s.app_volume = self.app_volume;
+        s.mic_noise_suppression = self.mic_noise_suppression;
+        s.noise_strength = self.noise_strength;
+        s.ducking = self.ducking;
+        s.extra_mics = self.extra_mics.clone();
+    }
+}
+
+/// The profile that always exists once there are any: the library as it was before the first.
+pub const DEFAULT_PROFILE: &str = "default";
+pub const MAX_PROFILES: usize = 20;
+
+/// A setup for a game or a scene: its own mix, and the categories it puts aside. Switching to
+/// one loads its mix and shows its sounds; the profile left keeps the mix it was left with.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Profile {
+    pub id: String,
+    pub name: String,
+    pub mix: Mix,
+    /// Categories this profile does not show, and whose hotkeys it does not register. A category
+    /// made later is shown: nothing disappears without being asked.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hidden_categories: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -331,6 +414,8 @@ pub struct Library {
     pub version: u32,
     pub sounds: Vec<Sound>,
     pub categories: Vec<Category>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub profiles: Vec<Profile>,
     pub settings: Settings,
 }
 
@@ -340,6 +425,7 @@ impl Default for Library {
             version: 1,
             sounds: Vec::new(),
             categories: Vec::new(),
+            profiles: Vec::new(),
             settings: Settings::default(),
         }
     }
@@ -352,6 +438,165 @@ impl Library {
 
     pub fn sound_mut(&mut self, id: &str) -> Option<&mut Sound> {
         self.sounds.iter_mut().find(|s| s.id == id)
+    }
+
+    // ---------- Profiles ----------
+
+    pub fn active_profile(&self) -> Option<&Profile> {
+        let id = self.settings.profile.as_deref()?;
+        self.profiles.iter().find(|p| p.id == id)
+    }
+
+    /// Whether the profile in use shows this category (always, with none in use).
+    pub fn category_shown(&self, id: &str) -> bool {
+        self.active_profile()
+            .is_none_or(|p| !p.hidden_categories.iter().any(|h| h == id))
+    }
+
+    /// The sounds the profile in use puts aside: those in some category, all of them hidden. A
+    /// sound in no category is shown by every profile.
+    pub fn hidden_sounds(&self) -> HashSet<&str> {
+        let Some(profile) = self
+            .active_profile()
+            .filter(|p| !p.hidden_categories.is_empty())
+        else {
+            return HashSet::new();
+        };
+        let (mut kept, mut put_aside) = (HashSet::new(), HashSet::new());
+        for c in &self.categories {
+            let set = if profile.hidden_categories.contains(&c.id) {
+                &mut put_aside
+            } else {
+                &mut kept
+            };
+            set.extend(c.sound_ids.iter().map(String::as_str));
+        }
+        put_aside.retain(|id| !kept.contains(id));
+        put_aside
+    }
+
+    /// Puts what is on the mix back into the profile in use, which keeps it for its next turn.
+    fn save_mix(&mut self) {
+        if let Some(id) = self.settings.profile.clone()
+            && let Some(p) = self.profiles.iter_mut().find(|p| p.id == id)
+        {
+            p.mix = Mix::of(&self.settings);
+        }
+    }
+
+    /// Makes the profile `id` the one in use: the mix on the board goes back to the profile that
+    /// was in use, and the mix of `id` is loaded. Its name, or None for no such profile.
+    pub fn switch_profile(&mut self, id: &str) -> Option<String> {
+        let target = self.profiles.iter().find(|p| p.id == id)?.clone();
+        // "Cut my microphones" holds across a change of profile: the added microphones of the one
+        // that comes in are not heard on the strength of their own flags.
+        let cut = self.settings.mics_cut();
+        self.save_mix();
+        target.mix.apply(&mut self.settings);
+        if cut {
+            for m in &mut self.settings.extra_mics {
+                m.muted = true;
+            }
+        }
+        self.settings.profile = Some(target.id);
+        Some(target.name)
+    }
+
+    /// The name, trimmed, if it can be one: not empty, and not another profile's.
+    fn profile_name(&self, name: &str, except: Option<&str>) -> Result<String, &'static str> {
+        let name: String = name.trim().chars().take(40).collect();
+        if name.is_empty() {
+            return Err("Donne un nom au profil");
+        }
+        let same = |p: &&Profile| p.name.to_lowercase() == name.to_lowercase();
+        if self
+            .profiles
+            .iter()
+            .filter(same)
+            .any(|p| Some(p.id.as_str()) != except)
+        {
+            return Err("Un autre profil porte déjà ce nom");
+        }
+        Ok(name)
+    }
+
+    /// A new profile, which starts as the mix now on the board, and becomes the one in use. The
+    /// first one also keeps what there was before as the profile "Par défaut". Its id.
+    pub fn add_profile(&mut self, name: &str, hidden: Vec<String>) -> Result<String, &'static str> {
+        let name = self.profile_name(name, None)?;
+        if self.profiles.len() >= MAX_PROFILES {
+            return Err("Trop de profils : supprime-en un");
+        }
+        if self.profiles.is_empty() {
+            self.profiles.push(Profile {
+                id: DEFAULT_PROFILE.into(),
+                name: "Par défaut".into(),
+                mix: Mix::of(&self.settings),
+                hidden_categories: Vec::new(),
+            });
+            self.settings.profile = Some(DEFAULT_PROFILE.into());
+        }
+        self.save_mix();
+        let id = new_id();
+        self.profiles.push(Profile {
+            id: id.clone(),
+            name,
+            mix: Mix::of(&self.settings),
+            hidden_categories: hidden,
+        });
+        self.settings.profile = Some(id.clone());
+        Ok(id)
+    }
+
+    /// Renames a profile and changes the categories it puts aside. "Par défaut" shows everything.
+    pub fn edit_profile(
+        &mut self,
+        id: &str,
+        name: &str,
+        hidden: Vec<String>,
+    ) -> Result<(), &'static str> {
+        if id == DEFAULT_PROFILE {
+            return Err("Le profil « Par défaut » ne se modifie pas");
+        }
+        let name = self.profile_name(name, Some(id))?;
+        let p = self
+            .profiles
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or("Ce profil n’existe plus")?;
+        p.name = name;
+        p.hidden_categories = hidden;
+        Ok(())
+    }
+
+    /// Removes a profile. If it was in use, "Par défaut" takes over, with its own mix; when no
+    /// other profile is left, there are no profiles at all, and the mix stays as it is.
+    pub fn remove_profile(&mut self, id: &str) -> bool {
+        if id == DEFAULT_PROFILE || !self.profiles.iter().any(|p| p.id == id) {
+            return false;
+        }
+        if self.settings.profile.as_deref() == Some(id) {
+            self.switch_profile(DEFAULT_PROFILE);
+        }
+        self.profiles.retain(|p| p.id != id);
+        if self.profiles.len() <= 1 {
+            self.profiles.clear();
+            self.settings.profile = None;
+        }
+        true
+    }
+
+    /// The profile after the one in use, round the list; None when there is no other.
+    pub fn next_profile(&self) -> Option<&Profile> {
+        if self.profiles.len() < 2 {
+            return None;
+        }
+        let at = self
+            .profiles
+            .iter()
+            .position(|p| Some(p.id.as_str()) == self.settings.profile.as_deref())
+            .unwrap_or(0);
+        self.profiles.get((at + 1) % self.profiles.len())
     }
 
     /// Every global hotkey the app needs, as (accelerator, vk, mods, action).
@@ -370,10 +615,20 @@ impl Library {
                 });
             }
         };
-        for s in &self.sounds {
+        // What the profile in use puts aside gets no key: it is another game's.
+        let hidden = self.hidden_sounds();
+        for s in self
+            .sounds
+            .iter()
+            .filter(|s| !hidden.contains(s.id.as_str()))
+        {
             add(&s.hotkey, Action::Play(s.id.clone()));
         }
-        for c in &self.categories {
+        for c in self
+            .categories
+            .iter()
+            .filter(|c| self.category_shown(&c.id))
+        {
             add(&c.hotkey, Action::Random(c.id.clone()));
         }
         for a in GlobalAction::ALL {
@@ -471,6 +726,21 @@ fn extra_mics(v: Option<&Value>) -> Vec<ExtraMic> {
     mics
 }
 
+/// The mix as stored (in the settings, or in a profile): what is missing or wrong is `d`'s.
+fn mix(m: &serde_json::Map<String, Value>, d: &Mix) -> Mix {
+    Mix {
+        monitor_volume: num(m.get("monitorVolume"), 0.0, 2.0).unwrap_or(d.monitor_volume),
+        cable_volume: num(m.get("cableVolume"), 0.0, 2.0).unwrap_or(d.cable_volume),
+        mic_volume: num(m.get("micVolume"), 0.0, 2.0).unwrap_or(d.mic_volume),
+        app_volume: num(m.get("appVolume"), 0.0, 2.0).unwrap_or(d.app_volume),
+        mic_noise_suppression: boolean(m.get("micNoiseSuppression")) == Some(true),
+        noise_strength: num(m.get("noiseStrength"), 0.0, 2.0)
+            .map_or(d.noise_strength, |n| n.round() as u8),
+        ducking: boolean(m.get("ducking")) == Some(true),
+        extra_mics: extra_mics(m.get("extraMics")),
+    }
+}
+
 /// Data read from disk is untrusted: keep only well-formed fields, fill the rest with defaults.
 pub fn normalize_library(raw: &Value) -> Library {
     let empty = serde_json::Map::new();
@@ -504,7 +774,7 @@ pub fn normalize_library(raw: &Value) -> Library {
             })
         })
         .collect();
-    let categories = src
+    let categories: Vec<Category> = src
         .get("categories")
         .and_then(Value::as_array)
         .into_iter()
@@ -550,21 +820,21 @@ pub fn normalize_library(raw: &Value) -> Library {
         .get("defaultMode")
         .and_then(Mode::parse)
         .filter(|m| *m != Mode::Default);
-    let settings = Settings {
+    let board = mix(s, &Mix::of(&d));
+    let mut settings = Settings {
         monitor_device: device(s.get("monitorDevice")).unwrap_or(d.monitor_device),
         cable_device,
         mic_device: device(s.get("micDevice")).unwrap_or(d.mic_device),
         mic_enabled: boolean(s.get("micEnabled")).unwrap_or(d.mic_enabled),
         mic_muted: boolean(s.get("micMuted")) == Some(true),
-        mic_noise_suppression: boolean(s.get("micNoiseSuppression")) == Some(true),
-        noise_strength: num(s.get("noiseStrength"), 0.0, 2.0)
-            .map_or(d.noise_strength, |n| n.round() as u8),
-        ducking: boolean(s.get("ducking")) == Some(true),
-        mic_volume: num(s.get("micVolume"), 0.0, 2.0).unwrap_or(d.mic_volume),
-        extra_mics: extra_mics(s.get("extraMics")),
-        monitor_volume: num(s.get("monitorVolume"), 0.0, 2.0).unwrap_or(d.monitor_volume),
-        cable_volume: num(s.get("cableVolume"), 0.0, 2.0).unwrap_or(d.cable_volume),
-        app_volume: num(s.get("appVolume"), 0.0, 2.0).unwrap_or(d.app_volume),
+        mic_noise_suppression: board.mic_noise_suppression,
+        noise_strength: board.noise_strength,
+        ducking: board.ducking,
+        mic_volume: board.mic_volume,
+        extra_mics: board.extra_mics,
+        monitor_volume: board.monitor_volume,
+        cable_volume: board.cable_volume,
+        app_volume: board.app_volume,
         normalize: boolean(s.get("normalize")).unwrap_or(d.normalize),
         default_mode: mode.unwrap_or(d.default_mode),
         exclusive: boolean(s.get("exclusive")) == Some(true),
@@ -576,19 +846,88 @@ pub fn normalize_library(raw: &Value) -> Library {
             vol_down: string(hk.get("volDown")),
             toggle_app: string(hk.get("toggleApp")),
             toggle_mic: string(hk.get("toggleMic")),
+            next_profile: string(hk.get("nextProfile")),
         },
         close_to_tray: boolean(s.get("closeToTray")).unwrap_or(d.close_to_tray),
         tray_tip_shown: boolean(s.get("trayTipShown")) == Some(true),
         install_offered: boolean(s.get("installOffered")) == Some(true),
         library_url: string(s.get("libraryUrl")).unwrap_or_default(),
         library_code: string(s.get("libraryCode")).unwrap_or_default(),
+        profile: None,
     };
+    let profiles = profiles(src.get("profiles"), &categories, &settings);
+    // With profiles there is always one in use; without, none.
+    settings.profile = (!profiles.is_empty()).then(|| {
+        string(s.get("profile"))
+            .filter(|id| profiles.iter().any(|p| p.id == *id))
+            .unwrap_or_else(|| DEFAULT_PROFILE.into())
+    });
     Library {
         version: 1,
         sounds,
         categories,
+        profiles,
         settings,
     }
+}
+
+/// The profiles of a library file: well-formed ones, with unique ids and names, and "Par défaut"
+/// first and always present when there are any.
+fn profiles(raw: Option<&Value>, categories: &[Category], settings: &Settings) -> Vec<Profile> {
+    let empty = serde_json::Map::new();
+    let mut list: Vec<Profile> = Vec::new();
+    for p in raw.and_then(Value::as_array).into_iter().flatten() {
+        let Some(p) = p.as_object() else { continue };
+        let (Some(id), Some(name)) = (string(p.get("id")), string(p.get("name"))) else {
+            continue;
+        };
+        let name: String = name.trim().chars().take(40).collect();
+        let taken = |list: &[Profile]| {
+            list.iter()
+                .any(|q| q.id == id || q.name.to_lowercase() == name.to_lowercase())
+        };
+        if name.is_empty() || taken(&list) || list.len() == MAX_PROFILES {
+            continue;
+        }
+        let hidden_categories = p
+            .get("hiddenCategories")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|h| categories.iter().any(|c| c.id == *h))
+            .map(str::to_string)
+            .collect();
+        list.push(Profile {
+            id,
+            name,
+            mix: mix(
+                p.get("mix").and_then(Value::as_object).unwrap_or(&empty),
+                &Mix::of(settings),
+            ),
+            hidden_categories,
+        });
+    }
+    if list.is_empty() {
+        return list;
+    }
+    match list.iter().position(|p| p.id == DEFAULT_PROFILE) {
+        Some(at) => {
+            let mut default = list.remove(at);
+            default.hidden_categories.clear();
+            list.insert(0, default);
+        }
+        None => list.insert(
+            0,
+            Profile {
+                id: DEFAULT_PROFILE.into(),
+                name: "Par défaut".into(),
+                mix: Mix::of(settings),
+                hidden_categories: Vec::new(),
+            },
+        ),
+    }
+    list
 }
 
 // ---------- Titles, search, time ----------
@@ -1413,5 +1752,256 @@ mod tests {
         assert!(s.toggle_mics().unwrap_err().contains("filtre"));
         s.cable_device = Cable::Off;
         assert!(s.toggle_mics().unwrap_err().contains("envoi"));
+    }
+
+    /// A library with sounds a, b, c, d and categories one (a, b) and two (b, c); d is in none.
+    fn library_with_categories() -> Library {
+        normalize_library(&json!({
+            "sounds": [
+                { "id": "a", "path": "C:\\a.mp3", "hotkey": "F13" },
+                { "id": "b", "path": "C:\\b.mp3", "hotkey": "F14" },
+                { "id": "c", "path": "C:\\c.mp3", "hotkey": "F15" },
+                { "id": "d", "path": "C:\\d.mp3", "hotkey": "F16" },
+            ],
+            "categories": [
+                { "id": "one", "name": "Un", "soundIds": ["a", "b"], "hotkey": "F17" },
+                { "id": "two", "name": "Deux", "soundIds": ["b", "c"], "hotkey": "F18" },
+            ],
+        }))
+    }
+
+    #[test]
+    fn each_profile_keeps_the_mix_it_was_left_with() {
+        let mut lib = library_with_categories();
+        lib.settings.monitor_volume = 0.5;
+        lib.settings.extra_mics = vec![ExtraMic::new("Micro invité")];
+        assert!(lib.profiles.is_empty() && lib.active_profile().is_none());
+        let game = lib.add_profile("  Jeu  ", vec![]).unwrap();
+        // The first profile keeps what there was, as "Par défaut", and the new one starts from it.
+        assert_eq!(
+            lib.profiles
+                .iter()
+                .map(|p| p.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Par défaut", "Jeu"]
+        );
+        assert_eq!(lib.active_profile().unwrap().id, game);
+        assert_eq!(lib.profiles[1].mix, Mix::of(&lib.settings));
+        // The mix is changed in the game, then the default is picked: its own mix is back.
+        lib.settings.monitor_volume = 0.2;
+        lib.settings.extra_mics.clear();
+        lib.settings.ducking = true;
+        assert_eq!(
+            lib.switch_profile(DEFAULT_PROFILE).as_deref(),
+            Some("Par défaut")
+        );
+        assert_eq!(lib.settings.monitor_volume, 0.5);
+        assert_eq!(lib.settings.extra_mics.len(), 1);
+        assert!(!lib.settings.ducking);
+        // And the game's, left as it was.
+        assert_eq!(lib.switch_profile(&game).as_deref(), Some("Jeu"));
+        assert_eq!(lib.settings.monitor_volume, 0.2);
+        assert!(lib.settings.extra_mics.is_empty() && lib.settings.ducking);
+        assert_eq!(lib.switch_profile("ghost"), None);
+        assert_eq!(lib.settings.profile.as_deref(), Some(game.as_str()));
+        // Devices and the muting of your voice are the machine's, not a profile's.
+        let before = (lib.settings.monitor_device.clone(), lib.settings.mic_muted);
+        lib.switch_profile(DEFAULT_PROFILE);
+        assert_eq!(
+            (lib.settings.monitor_device.clone(), lib.settings.mic_muted),
+            before
+        );
+    }
+
+    #[test]
+    fn profiles_have_names_and_the_default_stays() {
+        let mut lib = library_with_categories();
+        assert!(lib.add_profile("   ", vec![]).is_err());
+        let id = lib.add_profile("Soirée", vec![]).unwrap();
+        assert!(lib.add_profile("soirée", vec![]).is_err(), "no two alike");
+        assert!(lib.add_profile("par défaut", vec![]).is_err());
+        assert!(lib.edit_profile(&id, "Jeu", vec!["one".into()]).is_ok());
+        assert!(lib.edit_profile(&id, "", vec![]).is_err());
+        assert!(lib.edit_profile(DEFAULT_PROFILE, "x", vec![]).is_err());
+        assert!(lib.edit_profile("ghost", "x", vec![]).is_err());
+        assert!(!lib.remove_profile(DEFAULT_PROFILE) && !lib.remove_profile("ghost"));
+        let long: String = "é".repeat(80);
+        let second = lib.add_profile(&long, vec![]).unwrap();
+        assert_eq!(
+            lib.profiles
+                .iter()
+                .find(|p| p.id == second)
+                .unwrap()
+                .name
+                .chars()
+                .count(),
+            40
+        );
+        for n in 0..MAX_PROFILES {
+            let _ = lib.add_profile(&format!("p{n}"), vec![]);
+        }
+        assert_eq!(lib.profiles.len(), MAX_PROFILES);
+        assert!(lib.add_profile("one too many", vec![]).is_err());
+    }
+
+    #[test]
+    fn removing_the_profile_in_use_brings_the_default_back_and_the_last_one_ends_profiles() {
+        let mut lib = library_with_categories();
+        lib.settings.cable_volume = 0.7;
+        let game = lib.add_profile("Jeu", vec![]).unwrap();
+        lib.settings.cable_volume = 0.3;
+        assert!(lib.remove_profile(&game));
+        // Only "Par défaut" was left: no profiles at all, and the mix is its mix.
+        assert!(lib.profiles.is_empty() && lib.settings.profile.is_none());
+        assert_eq!(lib.settings.cable_volume, 0.7);
+        // With three, removing the one in use leaves two, the default in use.
+        let (a, b) = (
+            lib.add_profile("A", vec![]).unwrap(),
+            lib.add_profile("B", vec![]).unwrap(),
+        );
+        assert!(lib.remove_profile(&b));
+        assert_eq!(lib.profiles.len(), 2);
+        assert_eq!(lib.settings.profile.as_deref(), Some(DEFAULT_PROFILE));
+        // Removing another one than the one in use leaves the one in use.
+        lib.switch_profile(&a);
+        let c = lib.add_profile("C", vec![]).unwrap();
+        lib.switch_profile(&a);
+        assert!(lib.remove_profile(&c));
+        assert_eq!(lib.settings.profile.as_deref(), Some(a.as_str()));
+    }
+
+    #[test]
+    fn a_profile_puts_categories_aside_with_their_sounds_and_their_keys() {
+        let mut lib = library_with_categories();
+        let keys = |lib: &Library| -> Vec<String> {
+            let mut k: Vec<String> = lib.hotkeys().into_iter().map(|h| h.accel).collect();
+            k.sort();
+            k
+        };
+        assert_eq!(keys(&lib).len(), 6, "no profile: every key");
+        lib.add_profile("Jeu", vec!["one".into()]).unwrap();
+        // "a" is only in "one"; "b" is also in "two", which is shown; "d" is in none.
+        assert_eq!(lib.hidden_sounds().into_iter().collect::<Vec<_>>(), ["a"]);
+        assert!(!lib.category_shown("one") && lib.category_shown("two"));
+        assert_eq!(keys(&lib), ["F14", "F15", "F16", "F18"]);
+        // Back to "Par défaut": everything again.
+        lib.switch_profile(DEFAULT_PROFILE);
+        assert!(lib.hidden_sounds().is_empty() && lib.category_shown("one"));
+        assert_eq!(keys(&lib).len(), 6);
+        // A category made afterwards is shown by every profile.
+        let game = lib.profiles[1].id.clone();
+        lib.switch_profile(&game);
+        lib.categories.push(Category {
+            id: "three".into(),
+            name: "Trois".into(),
+            sound_ids: vec!["a".into()],
+            hotkey: None,
+        });
+        assert!(lib.category_shown("three"));
+        assert!(
+            lib.hidden_sounds().is_empty(),
+            "a is now in a shown category"
+        );
+    }
+
+    #[test]
+    fn the_next_profile_goes_round() {
+        let mut lib = library_with_categories();
+        assert!(lib.next_profile().is_none());
+        let a = lib.add_profile("A", vec![]).unwrap();
+        let b = lib.add_profile("B", vec![]).unwrap();
+        let order = |lib: &mut Library| {
+            let mut seen = Vec::new();
+            for _ in 0..4 {
+                let id = lib.next_profile().unwrap().id.clone();
+                lib.switch_profile(&id);
+                seen.push(id);
+            }
+            seen
+        };
+        assert_eq!(order(&mut lib), [DEFAULT_PROFILE, &a, &b, DEFAULT_PROFILE]);
+    }
+
+    #[test]
+    fn profiles_are_read_back_and_a_damaged_file_is_repaired() {
+        let mut lib = library_with_categories();
+        lib.settings.monitor_volume = 0.6;
+        lib.add_profile("Jeu", vec!["two".into()]).unwrap();
+        let written = serde_json::to_value(&lib).unwrap();
+        assert_eq!(
+            normalize_library(&written),
+            lib,
+            "what is written is what is read"
+        );
+
+        let lib = normalize_library(&json!({
+            "sounds": [], "categories": [{ "id": "k", "name": "K", "soundIds": [] }],
+            "settings": { "monitorVolume": 0.4, "profile": "ghost" },
+            "profiles": [
+                { "id": "x", "name": " Jeu ", "mix": { "monitorVolume": 3, "extraMics": "junk" },
+                  "hiddenCategories": ["k", "gone"] },
+                { "id": "x", "name": "Same id" },
+                { "id": "y", "name": "JEU" },
+                { "id": "z", "name": "" },
+                { "name": "no id" },
+                "junk",
+            ],
+        }));
+        // One profile survives, "Par défaut" was made first, and the one in use is a real one.
+        let names: Vec<&str> = lib.profiles.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Par défaut", "Jeu"]);
+        assert_eq!(lib.settings.profile.as_deref(), Some(DEFAULT_PROFILE));
+        let game = &lib.profiles[1];
+        assert_eq!(game.hidden_categories, ["k"]);
+        assert_eq!(game.mix.monitor_volume, 2.0, "bounded");
+        assert!(game.mix.extra_mics.is_empty());
+        assert_eq!(
+            lib.profiles[0].mix.monitor_volume, 0.4,
+            "the default is what was there"
+        );
+        // A profile named in the settings without any profile: none in use.
+        let lib = normalize_library(&json!({ "settings": { "profile": "default" } }));
+        assert!(lib.profiles.is_empty() && lib.settings.profile.is_none());
+        // The default never puts anything aside, whatever the file says.
+        let lib = normalize_library(&json!({
+            "categories": [{ "id": "k", "name": "K", "soundIds": [] }],
+            "profiles": [{ "id": "default", "name": "Défaut", "hiddenCategories": ["k"] }],
+        }));
+        assert!(lib.profiles[0].hidden_categories.is_empty());
+    }
+
+    #[test]
+    fn cutting_the_microphones_holds_across_a_change_of_profile() {
+        let mut lib = library_with_categories();
+        lib.settings.cable_device = Cable::Filter;
+        lib.settings.extra_mics = vec![ExtraMic::new("Micro A")];
+        let game = lib.add_profile("Jeu", vec![]).unwrap();
+        // The game has another guest, live.
+        lib.settings.extra_mics = vec![ExtraMic::new("Micro B")];
+        lib.switch_profile(DEFAULT_PROFILE);
+        assert!(!lib.settings.mics_cut());
+        // Not cut: a switch brings the other profile's microphones as they were left.
+        lib.switch_profile(&game);
+        assert!(!lib.settings.extra_mics[0].muted);
+        lib.switch_profile(DEFAULT_PROFILE);
+        // Cut with the key, then on to the game: its guest does not come back on its own.
+        assert_eq!(lib.settings.toggle_mics(), Ok((true, false)));
+        assert!(lib.settings.mics_cut());
+        lib.switch_profile(&game);
+        assert_eq!(lib.settings.extra_mics[0].device.id, "Micro B");
+        assert!(lib.settings.extra_mics[0].muted && lib.settings.mics_cut());
+        // The key brings them back, in this profile as in the other.
+        assert_eq!(lib.settings.toggle_mics(), Ok((false, false)));
+        assert!(!lib.settings.extra_mics[0].muted);
+        // A voice cut with a virtual cable, and no added microphone, is cut too.
+        lib.settings.cable_device = Cable::Device(Device::named("CABLE Input"));
+        lib.settings.extra_mics.clear();
+        lib.settings.mic_muted = true;
+        assert!(lib.settings.mics_cut());
+        lib.settings.mic_muted = false;
+        assert!(!lib.settings.mics_cut());
+        // Nothing to cut is not "cut".
+        lib.settings.mic_enabled = false;
+        assert!(!lib.settings.mics_cut());
     }
 }

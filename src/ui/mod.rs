@@ -28,11 +28,13 @@ use crate::audio::mixer::VoiceInfo;
 use crate::filter::FilterAction;
 use crate::images;
 use crate::keys;
-use crate::model::{Cable, Category, Library, MAX_EXTRA_MICS, Sound, reorder, search_key};
+use crate::model::{
+    Cable, Category, DEFAULT_PROFILE, Library, MAX_EXTRA_MICS, Sound, reorder, search_key,
+};
 use crate::state::{Core, Snapshot, Toast, lock};
 use crate::store;
 use capture::Capture;
-use dialogs::{CategoryHotkey, Confirm, Editor, LinkDialog};
+use dialogs::{CategoryHotkey, Confirm, Editor, LinkDialog, ProfileDialog};
 use theme::*;
 pub use tray::wake_running;
 use widgets::*;
@@ -94,6 +96,7 @@ pub struct App {
     confirm: Option<Confirm>,
     link: Option<LinkDialog>,
     category_hotkey: Option<CategoryHotkey>,
+    profile: Option<ProfileDialog>,
     capture: Option<Capture>,
     toasts: Vec<Toast>,
     meter: f32,
@@ -177,6 +180,7 @@ impl App {
             confirm: None,
             link: None,
             category_hotkey: None,
+            profile: None,
             capture: None,
             toasts: Vec::new(),
             meter: 0.0,
@@ -229,12 +233,19 @@ impl App {
             && self.confirm.is_none()
             && self.link.is_none()
             && self.category_hotkey.is_none()
+            && self.profile.is_none()
             && self.capture.is_none()
             && ctx.memory(|m| m.focused().is_none())
     }
 
     /// The sounds shown, filtered and sorted again only when the library or the view changed.
     fn refresh_visible(&mut self, lib: &Library) {
+        // The profile in use may put the category being looked at aside.
+        if let View::Category(id) = &self.view
+            && !lib.category_shown(id)
+        {
+            self.set_view(View::All);
+        }
         let key = (self.rev, self.view.clone(), self.query.clone(), self.sort);
         if self.visible_for.as_ref() == Some(&key) {
             return;
@@ -261,6 +272,10 @@ impl App {
                     .collect()
             }
         };
+        let hidden = lib.hidden_sounds();
+        if !hidden.is_empty() {
+            list.retain(|&i| !hidden.contains(sounds[i].id.as_str()));
+        }
         let q = search_key(self.query.trim());
         if !q.is_empty() {
             list.retain(|&i| search_key(&sounds[i].title).contains(&q));
@@ -494,8 +509,21 @@ impl App {
                 );
             },
         );
-        let favorites = lib.sounds.iter().filter(|s| s.favorite).count();
-        let all = (View::All, I_GRID, "Tous les sons", lib.sounds.len());
+        self.profile_picker(ui, lib);
+        let hidden = lib.hidden_sounds();
+        let shown = |s: &&Sound| !hidden.contains(s.id.as_str());
+        let favorites = lib
+            .sounds
+            .iter()
+            .filter(shown)
+            .filter(|s| s.favorite)
+            .count();
+        let all = (
+            View::All,
+            I_GRID,
+            "Tous les sons",
+            lib.sounds.iter().filter(shown).count(),
+        );
         let fav = (View::Favorites, I_STAR_OUTLINE, "Favoris", favorites);
         let online = lock(&self.core.online).items.len();
         let shared = (View::Online, I_GLOBE, "En ligne", online);
@@ -545,7 +573,7 @@ impl App {
             .auto_shrink([false, true])
             .max_height((ui.available_height() - footer).max(0.0))
             .show(ui, |ui| {
-                for c in &lib.categories {
+                for c in lib.categories.iter().filter(|c| lib.category_shown(&c.id)) {
                     let failed = c
                         .hotkey
                         .as_ref()
@@ -598,6 +626,53 @@ impl App {
                 }
             }
         });
+    }
+
+    /// The profile in use, and the way to change it, make one or edit the one in use.
+    fn profile_picker(&mut self, ui: &mut Ui, lib: &Library) {
+        let active = lib.active_profile();
+        let text = active.map_or("Aucun profil", |p| p.name.as_str());
+        let (mut switch, mut new, mut edit) = (None, false, None);
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            combo("profil")
+                .selected_text(text)
+                .width(ui.available_width() - 8.0)
+                .show_ui(ui, |ui| {
+                    for p in &lib.profiles {
+                        let current = active.is_some_and(|a| a.id == p.id);
+                        if ui.selectable_label(current, &p.name).clicked() && !current {
+                            switch = Some(p.id.clone());
+                        }
+                    }
+                    if !lib.profiles.is_empty() {
+                        ui.separator();
+                    }
+                    if ui.selectable_label(false, "Nouveau profil…").clicked() {
+                        new = true;
+                    }
+                    if let Some(p) = active.filter(|p| p.id != DEFAULT_PROFILE)
+                        && ui
+                            .selectable_label(false, format!("Modifier « {} »…", p.name))
+                            .clicked()
+                    {
+                        edit = Some(p);
+                    }
+                })
+                .response
+                .on_hover_text(
+                    "Un profil retient le mixage (volumes, micros ajoutés, réduction de bruit) et les catégories affichées, pour un jeu ou une soirée",
+                );
+        });
+        ui.add_space(6.0);
+        if let Some(id) = switch {
+            self.core.switch_profile(&id);
+        }
+        if new {
+            self.profile = Some(ProfileDialog::new(lib));
+        } else if let Some(p) = edit {
+            self.profile = Some(ProfileDialog::edit(p, lib));
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
