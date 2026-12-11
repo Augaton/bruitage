@@ -1698,7 +1698,7 @@ impl eframe::App for App {
                     .inner_margin(Margin::same(16)),
             )
             .show(ui, |ui| {
-                self.micro_panel(ui, lib, &status, &voices, &state);
+                self.micro_panel(ui, lib, &voices, &state);
             });
         self.top_bar(ui);
         CentralPanel::default()

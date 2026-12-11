@@ -116,7 +116,6 @@ impl App {
         &mut self,
         ui: &mut Ui,
         lib: &Library,
-        status: &Status,
         voices: &[VoiceInfo],
         state: &Sending,
     ) {

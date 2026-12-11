@@ -1226,19 +1226,6 @@ pub fn drawable(ui: &Ui, text: &str) -> String {
     })
 }
 
-/// A label in a fixed width, left-aligned, so the controls after it line up.
-pub fn fixed_label(ui: &mut Ui, width: f32, text: RichText) -> Response {
-    ui.allocate_ui_with_layout(
-        vec2(width, 20.0),
-        egui::Layout::left_to_right(egui::Align::Center),
-        |ui| {
-            ui.set_min_width(width);
-            ui.add(egui::Label::new(text).truncate())
-        },
-    )
-    .inner
-}
-
 /// A field label, above its control.
 pub fn field_label(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).color(TEXT_2).size(13.0));
