@@ -55,6 +55,8 @@ enum View {
     Favorites,
     Category(String),
     Online,
+    /// The mixing console: not sounds either, see panel.rs and mixer.rs.
+    Mixer,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -292,7 +294,7 @@ impl App {
         let mut list: Vec<usize> = match &self.view {
             View::All => (0..sounds.len()).collect(),
             View::Favorites => (0..sounds.len()).filter(|&i| sounds[i].favorite).collect(),
-            View::Online => Vec::new(), // not these sounds: see online.rs
+            View::Online | View::Mixer => Vec::new(), // not these sounds: see online.rs, mixer.rs
             View::Category(id) => {
                 let index: HashMap<&str, usize> = sounds
                     .iter()
@@ -565,7 +567,8 @@ impl App {
         let fav = (View::Favorites, I_STAR_OUTLINE, "Favoris", favorites);
         let online = lock(&self.core.online).items.len();
         let shared = (View::Online, I_GLOBE, "En ligne", online);
-        for (view, icon, name, count) in [all, fav, shared] {
+        let mixer = (View::Mixer, I_EQUALIZER, "Mixage", 0);
+        for (view, icon, name, count) in [all, fav, shared, mixer] {
             self.category_row(ui, view, Some(icon), name, count, None, false);
         }
         ui.add_space(14.0);
@@ -764,8 +767,10 @@ impl App {
         };
         // From the right: the count (or the remove button), the hotkey, the name.
         let show_remove = hovered && remove.is_some();
-        let mut right = if !show_remove && view == View::Online && count == 0 {
-            rect.right() // not read yet: no number rather than a wrong one
+        // No number for the console, nor for the friends' library before it is read.
+        let no_count = view == View::Mixer || view == View::Online && count == 0;
+        let mut right = if !show_remove && no_count {
+            rect.right()
         } else if !show_remove {
             p.text(
                 pos2(rect.right() - 10.0, rect.center().y),
@@ -872,6 +877,10 @@ impl App {
         self.refresh_visible(lib);
         if self.view == View::Online {
             self.online(ui);
+            return;
+        }
+        if self.view == View::Mixer {
+            self.mixer_page(ui, lib, status);
             return;
         }
         if !lib.sounds.is_empty() {
@@ -1086,7 +1095,7 @@ impl App {
                     }
                 }
             }
-            View::All | View::Favorites | View::Online => {
+            View::All | View::Favorites | View::Online | View::Mixer => {
                 let at = |x: &str| lib.sounds.iter().position(|s| s.id == x);
                 if let (Some(from), Some(to)) = (at(&id), at(&target)) {
                     reorder(&mut lib.sounds, from, to, after);
@@ -1211,7 +1220,7 @@ impl App {
                 .iter()
                 .find(|c| c.id == *id)
                 .map_or_else(String::new, |c| c.name.clone()),
-            View::Online => String::new(),
+            View::Online | View::Mixer => String::new(),
         };
         // Not under the scroll bar's room, which the grid below leaves free.
         ui.allocate_ui_with_layout(

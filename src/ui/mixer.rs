@@ -1,8 +1,10 @@
-// The mixing console, in the right column: where each source goes, how loud it is, and the
+// The mixing console, a page of its own (panel.rs draws it): where each source goes, how loud it is, and the
 // outputs it goes to. One strip per source, one row per output, as on a hardware mixer. The
 // strips of your voice, the added microphones and the application are in panel.rs; what they
 // share is here.
-use eframe::egui::{self, Align, Frame, Layout, Margin, Response, RichText, Stroke, Ui, vec2};
+use eframe::egui::{
+    self, Align, Frame, Label, Layout, Margin, Response, RichText, Stroke, Ui, vec2,
+};
 
 use super::App;
 use super::theme::*;
@@ -40,29 +42,137 @@ pub(super) fn letter_button(ui: &mut Ui, text: &str, on: bool, tip: &str) -> Res
     .on_hover_text(tip)
 }
 
+/// The width of a strip, inside its margins, and its height: all the strips are as tall as
+/// each other, so that their faders line up.
+pub(super) const STRIP_INNER: f32 = 108.0;
+const STRIP_H: f32 = 372.0;
+pub(super) const FADER_H: f32 = 170.0;
+/// A send button, and the room kept for the buttons of a strip: two rows of two.
+const SEND_W: f32 = 52.0;
+const SENDS_H: f32 = 52.0;
+
+/// One strip of the console: a column with a fixed width and height. `live` outlines it.
+pub(super) fn strip_frame(ui: &mut Ui, inner: f32, live: bool, content: impl FnOnce(&mut Ui)) {
+    Frame::new()
+        .fill(SURFACE_2)
+        .stroke(Stroke::new(1.0, if live { ACCENT } else { LINE }))
+        .corner_radius(RADIUS)
+        .inner_margin(Margin::same(8))
+        .show(ui, |ui| {
+            ui.set_width(inner);
+            ui.set_min_height(STRIP_H);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                content(ui);
+            });
+        });
+}
+
+/// The card that ends a row of strips: what adds one.
+pub(super) fn add_card(ui: &mut Ui, title: &str, content: impl FnOnce(&mut Ui)) {
+    Frame::new()
+        .fill(SURFACE)
+        .stroke(Stroke::new(1.0, LINE))
+        .corner_radius(RADIUS)
+        .inner_margin(Margin::same(8))
+        .show(ui, |ui| {
+            ui.set_width(STRIP_INNER);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                ui.label(RichText::new(title).family(strong()).color(TEXT_2));
+                content(ui);
+            });
+        });
+}
+
+/// The name of a strip, with what goes at its right (a button) in a line of one height.
+pub(super) fn strip_header(
+    ui: &mut Ui,
+    name: &str,
+    tip: &str,
+    dim: bool,
+    trailing: impl FnOnce(&mut Ui),
+) {
+    ui.allocate_ui_with_layout(
+        vec2(ui.available_width(), 28.0),
+        Layout::right_to_left(Align::Center),
+        |ui| {
+            trailing(ui);
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                let color = if dim { TEXT_3 } else { TEXT };
+                ui.add(Label::new(RichText::new(name).family(strong()).color(color)).truncate())
+                    .on_hover_text(tip);
+            });
+        },
+    );
+}
+
 /// A button that sends a source to one output, or stops sending it.
 fn send_button(ui: &mut Ui, bus: usize, on: bool, source: &str) -> Response {
     let state = if on { "envoyé à" } else { "pas envoyé à" };
-    // The same width for all: the sliders next to them start at the same place.
-    ui.add_sized(vec2(66.0, 24.0), egui::Button::new(SHORT[bus]).selected(on))
-        .on_hover_text(format!("{source} : {state} {}", LONG[bus].to_lowercase()))
+    ui.add_sized(
+        vec2(SEND_W, 24.0),
+        egui::Button::new(RichText::new(SHORT[bus]).size(12.0)).selected(on),
+    )
+    .on_hover_text(format!("{source} : {state} {}", LONG[bus].to_lowercase()))
 }
 
-/// One button per output that exists: each sends the source there, or stops. True if one was
-/// clicked. An output that does not exist keeps what was asked of it, for when it does.
+/// One button per output that exists, two to a row, in the room kept for them: each sends the
+/// source there, or stops. True if one was clicked. An output that does not exist keeps what was
+/// asked of it, for when it does.
 pub(super) fn send_buttons(ui: &mut Ui, sends: &mut Sends, exist: Sends, source: &str) -> bool {
     let mut clicked = false;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        for bus in (0..BUSES).filter(|&b| exist.has(b)) {
-            let on = sends.has(bus);
-            if send_button(ui, bus, on, source).clicked() {
-                sends.set(bus, !on);
-                clicked = true;
-            }
+    let buses: Vec<usize> = (0..BUSES).filter(|&b| exist.has(b)).collect();
+    ui.allocate_ui(vec2(ui.available_width(), SENDS_H), |ui| {
+        ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+        for pair in buses.chunks(2) {
+            ui.horizontal(|ui| {
+                for &bus in pair {
+                    let on = sends.has(bus);
+                    if send_button(ui, bus, on, source).clicked() {
+                        sends.set(bus, !on);
+                        clicked = true;
+                    }
+                }
+            });
         }
     });
     clicked
+}
+
+/// The fader of a strip, its meter beside it, and what it is set to under it. True when the
+/// fader moved.
+pub(super) fn fader_block(ui: &mut Ui, volume: &mut f32, level: f32, name: &str) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        ui.add_space(((ui.available_width() - 36.0 - 10.0 - 12.0) / 2.0 - 10.0).max(0.0));
+        changed = vfader(ui, volume, 0.0..=2.0, FADER_H, &format!("Volume : {name}")).changed();
+        vmeter(ui, level, FADER_H, &format!("Niveau : {name}"));
+    });
+    ui.vertical_centered(|ui| {
+        ui.label(RichText::new(pct(*volume)).color(TEXT_3).size(12.0));
+    });
+    changed
+}
+
+/// The mute and the solo buttons of a strip, centered; each is there or not. Gives which was
+/// clicked: (mute, solo).
+pub(super) fn ms_row(ui: &mut Ui, mute: Option<(bool, &str)>, solo: Option<bool>) -> (bool, bool) {
+    let (mut m, mut s) = (false, false);
+    let n = f32::from(mute.is_some()) + f32::from(solo.is_some());
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let room = ui.available_width() - n * 28.0 - (n - 1.0).max(0.0) * 6.0;
+        ui.add_space((room / 2.0 - 6.0).max(0.0));
+        if let Some((on, tip)) = mute {
+            m = letter_button(ui, "M", on, tip).clicked();
+        }
+        if let Some(on) = solo {
+            s = letter_button(ui, "S", on, SOLO_TIP).clicked();
+        }
+    });
+    (m, s)
 }
 
 impl App {
@@ -118,10 +228,12 @@ impl App {
         });
     }
 
-    /// The sounds Bruitage plays: how loud in each output, and which outputs they reach.
+    /// The sounds Bruitage plays: a fader in each output, each with its button, and which outputs
+    /// they reach.
     pub(super) fn sounds_strip(&mut self, ui: &mut Ui, lib: &Library) {
         let s = &lib.settings;
         let exist = s.outputs();
+        let buses: Vec<usize> = (0..BUSES).filter(|&b| exist.has(b)).collect();
         let solo = self.core.engine.solo()[STRIP_SOUNDS];
         let mut sends = s.sounds_sends;
         let mut levels: [f32; BUSES] = std::array::from_fn(|bus| {
@@ -132,36 +244,42 @@ impl App {
             }) as f32
         });
         let (mut clicked, mut dragged, mut soloed) = (false, false, false);
-        Frame::new()
-            .fill(SURFACE_2)
-            .stroke(Stroke::new(1.0, LINE))
-            .corner_radius(RADIUS)
-            .inner_margin(Margin::same(10))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.spacing_mut().item_spacing.y = 6.0;
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Sons").family(strong()).color(TEXT));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        soloed = letter_button(ui, "S", solo, SOLO_TIP).clicked();
-                    });
-                });
-                meter(ui, self.sounds_meter, "Niveau des sons");
-                for bus in (0..BUSES).filter(|&b| exist.has(b)) {
-                    ui.horizontal(|ui| {
+        let meter_level = self.sounds_meter;
+        let n = buses.len() as f32;
+        let inner = n * SEND_W + (n - 1.0).max(0.0) * 4.0 + 8.0 + 12.0;
+        strip_frame(ui, inner, false, |ui| {
+            strip_header(ui, "Sons", "Les sons que Bruitage joue", false, |ui| {
+                soloed = letter_button(ui, "S", solo, SOLO_TIP).clicked();
+            });
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for &bus in &buses {
+                    ui.vertical(|ui| {
+                        ui.set_width(SEND_W);
+                        ui.spacing_mut().item_spacing.y = 6.0;
                         let on = sends.has(bus);
                         if send_button(ui, bus, on, "Les sons").clicked() {
                             sends.set(bus, !on);
                             clicked = true;
                         }
-                        let width = ui.available_width() - 46.0;
-                        let name = format!("Volume des sons : {}", LONG[bus].to_lowercase());
-                        dragged |= slider(ui, &mut levels[bus], 0.0..=2.0, width, &name).changed();
-                        let text = RichText::new(pct(levels[bus])).color(TEXT_3).size(12.0);
-                        fixed_label(ui, 38.0, text);
+                        // The room of the second row of buttons that the other strips have.
+                        ui.add_space(SENDS_H - 24.0 - 6.0);
+                        ui.vertical_centered(|ui| {
+                            let name = format!("Volume des sons : {}", LONG[bus].to_lowercase());
+                            dragged |=
+                                vfader(ui, &mut levels[bus], 0.0..=2.0, FADER_H, &name).changed();
+                            let text = RichText::new(pct(levels[bus])).color(TEXT_3).size(12.0);
+                            ui.label(text);
+                        });
                     });
                 }
+                ui.add_space(4.0);
+                ui.vertical(|ui| {
+                    ui.add_space(SENDS_H + 6.0);
+                    vmeter(ui, meter_level, FADER_H, "Niveau des sons");
+                });
             });
+        });
         if soloed {
             self.core.engine.set_solo(STRIP_SOUNDS, !solo);
         }
@@ -182,65 +300,46 @@ impl App {
         self.core.refresh_levels();
     }
 
-    /// The outputs: each with its own volume and mute, its level, and the device it plays on.
-    /// The headphones and the others are always there (the others once a filter or a cable is
-    /// set); more can be added, for a stream or for speakers.
+    /// The outputs: a strip each, with its fader, its mute, its level, and the device it plays
+    /// on. The headphones and the others are always there (the others once a filter or a cable
+    /// is set); more can be added, for a stream or for speakers.
     pub(super) fn outputs_section(&mut self, ui: &mut Ui, lib: &Library, status: &Status) {
         let s = &lib.settings;
         let exist = s.outputs();
-        ui.add_space(12.0);
-        heading(ui, "Sorties");
         let muted = self.core.engine.output_muted();
         let mut volumes: [f32; BUSES] = s.bus_volume.map(|v| v as f32);
         let (mut dragged, mut toggled, mut removed) = (false, None, None);
         for bus in (0..BUSES).filter(|&b| exist.has(b)) {
             let device = output_device(s, status, bus);
-            Frame::new()
-                .fill(SURFACE_2)
-                .stroke(Stroke::new(1.0, LINE))
-                .corner_radius(RADIUS)
-                .inner_margin(Margin::same(10))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.spacing_mut().item_spacing.y = 6.0;
-                    ui.horizontal(|ui| {
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if bus >= FIRST_ADDED
-                                && icon_button(ui, I_CLOSE, "Retirer cette sortie", false).clicked()
-                            {
-                                removed = Some(bus - FIRST_ADDED);
-                            }
-                            let tip = if muted[bus] {
-                                "Remettre cette sortie"
-                            } else {
-                                "Couper cette sortie"
-                            };
-                            if letter_button(ui, "M", muted[bus], tip).clicked() {
-                                toggled = Some(bus);
-                            }
-                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                                let name = RichText::new(LONG[bus]).family(strong()).color(TEXT);
-                                ui.add(egui::Label::new(name).truncate());
-                            });
-                        });
-                    });
-                    match &device {
-                        Ok(name) => {
-                            let line =
-                                egui::Label::new(RichText::new(name).color(TEXT_3).size(12.5));
-                            ui.add(line.truncate());
-                        }
-                        Err(reason) => hint(ui, reason),
+            let level = self.out_meters[bus];
+            strip_frame(ui, STRIP_INNER, false, |ui| {
+                strip_header(ui, LONG[bus], LONG[bus], false, |ui| {
+                    if bus >= FIRST_ADDED
+                        && icon_button(ui, I_CLOSE, "Retirer cette sortie", false).clicked()
+                    {
+                        removed = Some(bus - FIRST_ADDED);
                     }
-                    ui.horizontal(|ui| {
-                        let width = ui.available_width() - 46.0;
-                        let name = format!("Volume de la sortie : {}", LONG[bus].to_lowercase());
-                        dragged |= slider(ui, &mut volumes[bus], 0.0..=2.0, width, &name).changed();
-                        let text = RichText::new(pct(volumes[bus])).color(TEXT_3).size(12.0);
-                        fixed_label(ui, 38.0, text);
-                    });
-                    meter(ui, self.out_meters[bus], "Niveau de la sortie");
                 });
+                ui.allocate_ui(vec2(ui.available_width(), SENDS_H), |ui| match &device {
+                    Ok(name) => {
+                        let line = Label::new(RichText::new(name).color(TEXT_3).size(11.5));
+                        ui.add(line.wrap());
+                    }
+                    Err(reason) => {
+                        ui.add(Label::new(RichText::new(reason).color(DANGER).size(11.5)).wrap());
+                    }
+                });
+                let name = LONG[bus].to_lowercase();
+                dragged |= fader_block(ui, &mut volumes[bus], level, &name);
+                let tip = if muted[bus] {
+                    "Remettre cette sortie"
+                } else {
+                    "Couper cette sortie"
+                };
+                if ms_row(ui, Some((muted[bus], tip)), None).0 {
+                    toggled = Some(bus);
+                }
+            });
         }
         self.add_output(ui, lib, status);
         if let Some(bus) = toggled {
@@ -264,7 +363,9 @@ impl App {
     fn add_output(&mut self, ui: &mut Ui, lib: &Library, status: &Status) {
         let s = &lib.settings;
         let Some(slot) = s.extra_outputs.iter().position(Option::is_none) else {
-            hint(ui, &format!("{MAX_OUTPUTS} sorties ajoutées au maximum."));
+            add_card(ui, "Sortie en plus", |ui| {
+                hint(ui, &format!("{MAX_OUTPUTS} au maximum."));
+            });
             return;
         };
         let used = devices_in_use(s, status);
@@ -273,21 +374,23 @@ impl App {
             .iter()
             .filter(|n| !used.contains(n))
             .collect();
-        if free.is_empty() {
-            hint(ui, "Aucune autre sortie audio n’est branchée.");
-            return;
-        }
         let mut added = None;
-        combo("add_output")
-            .selected_text("Ajouter une sortie…")
-            .width(ui.available_width())
-            .show_ui(ui, |ui| {
-                for name in free {
-                    if ui.selectable_label(false, name).clicked() {
-                        added = Some(Device::named(name));
+        add_card(ui, "Sortie en plus", |ui| {
+            if free.is_empty() {
+                hint(ui, "Aucune autre sortie audio n’est branchée.");
+                return;
+            }
+            combo("add_output")
+                .selected_text("Ajouter…")
+                .width(ui.available_width())
+                .show_ui(ui, |ui| {
+                    for name in free {
+                        if ui.selectable_label(false, name).clicked() {
+                            added = Some(Device::named(name));
+                        }
                     }
-                }
-            });
+                });
+        });
         if let Some(device) = added {
             self.core.set_output(slot, Some(device));
         }

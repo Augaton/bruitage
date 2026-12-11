@@ -319,7 +319,7 @@ impl App {
                 hint(
                     ui,
                     if editing {
-                        "Le mixage de ce profil se règle dans la colonne de droite, quand il est choisi."
+                        "Le mixage de ce profil se règle dans la page Mixage, quand il est choisi."
                     } else {
                         "Il part du mixage actuel (volumes, micros ajoutés, réduction de bruit). Le profil que tu quittes garde le sien."
                     },

@@ -99,6 +99,111 @@ pub fn slider(
     resp
 }
 
+/// A vertical fader, as on a mixing console: dark rail, amber fill from the bottom, a flat
+/// light cap, a tick at each quarter of the range and a longer one at 100 %. Drag or click to
+/// set, double-click to come back to 100 %; the arrows step by a hundredth of the range.
+/// `label` is its accessible name.
+pub fn vfader(
+    ui: &mut Ui,
+    value: &mut f32,
+    range: RangeInclusive<f32>,
+    height: f32,
+    label: &str,
+) -> Response {
+    const CAP: Vec2 = vec2(28.0, 12.0);
+    let (lo, hi) = (*range.start(), *range.end());
+    let enabled = ui.is_enabled();
+    let (rect, mut resp) = ui.allocate_exact_size(
+        vec2(CAP.x + 8.0, height.max(2.0 * CAP.y)),
+        Sense::click_and_drag(),
+    );
+    let track = rect.y_range().shrink(CAP.y / 2.0);
+    let mut v = value.clamp(lo, hi);
+    if let Some(p) = resp.interact_pointer_pos()
+        && (resp.dragged() || resp.clicked() || resp.is_pointer_button_down_on())
+    {
+        v = lo + ((track.max - p.y) / track.span()).clamp(0.0, 1.0) * (hi - lo);
+    }
+    if resp.double_clicked() {
+        v = 1.0f32.clamp(lo, hi);
+    }
+    if resp.has_focus() {
+        keep_arrows(ui, resp.id, true);
+        let step = (hi - lo) / 100.0;
+        ui.input_mut(|i| {
+            if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)
+                || i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)
+            {
+                v = (v + step).min(hi);
+            }
+            if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)
+                || i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft)
+            {
+                v = (v - step).max(lo);
+            }
+        });
+    }
+    if v != *value {
+        *value = v;
+        resp.mark_changed();
+    }
+    resp.widget_info(|| WidgetInfo::slider(enabled, f64::from(v), label));
+
+    let at = |v: f32| {
+        let t = if hi > lo { (v - lo) / (hi - lo) } else { 0.0 };
+        track.max - t * track.span()
+    };
+    let (x, y) = (rect.center().x, at(v));
+    let fade = |c: Color32| if enabled { c } else { c.gamma_multiply(0.4) };
+    let p = ui.painter();
+    for i in 0..=4 {
+        let tick = at(lo + (hi - lo) * i as f32 / 4.0);
+        let unity = i == 2;
+        let reach = if unity { 10.0 } else { 6.0 };
+        let tone = if unity { LINE_STRONG } else { SURFACE_3 };
+        p.line_segment(
+            [
+                pos2(rect.left(), tick),
+                pos2(rect.left() + reach - 4.0, tick),
+            ],
+            Stroke::new(1.0, tone),
+        );
+        p.line_segment(
+            [
+                pos2(rect.right() - reach + 4.0, tick),
+                pos2(rect.right(), tick),
+            ],
+            Stroke::new(1.0, tone),
+        );
+    }
+    p.rect_filled(
+        Rect::from_x_y_ranges((x - 2.0)..=(x + 2.0), track.min..=track.max),
+        2,
+        WELL,
+    );
+    p.rect_filled(
+        Rect::from_x_y_ranges((x - 2.0)..=(x + 2.0), y..=track.max),
+        2,
+        fade(ACCENT),
+    );
+    let cap = Rect::from_center_size(pos2(x, y), CAP);
+    let active = resp.hovered() || resp.dragged();
+    p.rect_filled(cap, 3, fade(if active { TEXT } else { TEXT_2 }));
+    p.line_segment(
+        [pos2(cap.left() + 4.0, y), pos2(cap.right() - 4.0, y)],
+        Stroke::new(2.0, fade(WELL)),
+    );
+    if resp.has_focus() {
+        p.rect_stroke(
+            cap.expand(3.0),
+            4,
+            Stroke::new(1.5, ACCENT),
+            egui::StrokeKind::Outside,
+        );
+    }
+    resp
+}
+
 /// The arrows change the focused control: without this, egui also moves the focus with them.
 fn keep_arrows(ui: &Ui, id: Id, vertical: bool) {
     let filter = egui::EventFilter {
@@ -1078,6 +1183,33 @@ pub fn meter(ui: &mut Ui, level: f32, label: &str) -> Response {
         let segment = Rect::from_min_size(
             pos2(rect.left() + i as f32 * step, rect.top()),
             vec2(step - 3.0, rect.height()),
+        );
+        p.rect_filled(segment, CornerRadius::same(2), color);
+    }
+    resp
+}
+
+/// The same meter, standing: it fills from the bottom, -60..0 dBFS.
+pub fn vmeter(ui: &mut Ui, level: f32, height: f32, label: &str) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(12.0, height), Sense::hover());
+    let db = 20.0 * level.max(1e-6).log10();
+    let fill = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
+    resp.widget_info(|| WidgetInfo::slider(false, f64::from(fill * 100.0), label));
+    let p = ui.painter();
+    let count = ((rect.height() / 7.0) as usize).clamp(8, 60);
+    let step = rect.height() / count as f32;
+    for i in 0..count {
+        let at = i as f32 / count as f32;
+        let color = if at >= fill {
+            SURFACE_3
+        } else if at > 0.95 {
+            DANGER
+        } else {
+            ACCENT
+        };
+        let segment = Rect::from_min_size(
+            pos2(rect.left(), rect.bottom() - (i + 1) as f32 * step),
+            vec2(rect.width(), step - 2.0),
         );
         p.rect_filled(segment, CornerRadius::same(2), color);
     }

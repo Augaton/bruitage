@@ -8,7 +8,9 @@ use eframe::egui::{
 };
 
 use super::App;
-use super::mixer::{SOLO_TIP, letter_button, send_buttons};
+use super::mixer::{
+    STRIP_INNER, add_card, fader_block, ms_row, send_buttons, strip_frame, strip_header,
+};
 use super::theme::*;
 use super::widgets::*;
 use crate::audio::engine::Status;
@@ -122,9 +124,27 @@ impl App {
             ui.spacing_mut().item_spacing.y = 8.0;
             self.read_meters();
             self.status_card(ui, lib, state);
+            // Here and not in the mixing page: a solo has to be undone from wherever you are.
+            self.release_hidden_solos(lib);
+            self.solo_notice(ui);
             self.now_playing(ui, voices);
-            self.mixing(ui, lib, status);
-            self.outputs_section(ui, lib, status);
+        });
+    }
+
+    /// The mixing console, a page of its own, as Voicemeeter lays it out: the sources side by
+    /// side, a vertical strip each, then the outputs.
+    pub(super) fn mixer_page(&mut self, ui: &mut Ui, lib: &Library, status: &Status) {
+        ScrollArea::both().auto_shrink(false).show(ui, |ui| {
+            ui.add_space(12.0);
+            ui.allocate_ui(vec2(320.0, 28.0), |ui| self.noise_row(ui, lib));
+            ui.add_space(4.0);
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                self.mixing(ui, lib, status);
+                ui.separator();
+                self.outputs_section(ui, lib, status);
+            });
+            ui.add_space(12.0);
         });
     }
 
@@ -410,18 +430,10 @@ impl App {
         );
     }
 
-    /// The mixing: one strip per source, each with its volume and its level, and the outputs it
-    /// goes to. The sounds, your voice, the added microphones, another application.
+    /// The sources: one strip each, with its fader and its level, and the outputs it goes to.
+    /// The sounds, your voice, the added microphones, another application.
     fn mixing(&mut self, ui: &mut Ui, lib: &Library, status: &Status) {
-        ui.add_space(12.0);
-        heading(ui, "Mixage");
-        self.release_hidden_solos(lib);
-        self.solo_notice(ui);
         self.sounds_strip(ui, lib);
-        ui.add_space(12.0);
-        heading(ui, "Mon micro");
-        self.noise_row(ui, lib);
-        ui.add_space(4.0);
         self.mics(ui, lib, status);
         self.replay_card(ui, lib, status);
     }
@@ -471,12 +483,6 @@ impl App {
 
         let mut mics = s.extra_mics.clone();
         let (mut remove, mut added) = (None, false);
-        if mics.is_empty() {
-            hint(
-                ui,
-                "Mélange d’autres micros à ta voix : un invité, un instrument.",
-            );
-        }
         for (i, m) in mics.iter_mut().enumerate() {
             let name = if m.device.label.is_empty() {
                 &m.device.id
@@ -519,23 +525,28 @@ impl App {
                 remove = Some(i);
             }
         }
-        if mics.len() >= MAX_EXTRA_MICS {
-            hint(ui, &format!("{MAX_EXTRA_MICS} micros ajoutés au maximum."));
-        } else {
-            let used: Vec<String> = mics
-                .iter()
-                .filter_map(|m| resolve_device(&status.inputs, &m.device))
-                .collect();
-            let free: Vec<&String> = status
-                .extra_choices
-                .iter()
-                .filter(|n| !used.contains(n))
-                .collect();
-            if free.is_empty() {
+        let used: Vec<String> = mics
+            .iter()
+            .filter_map(|m| resolve_device(&status.inputs, &m.device))
+            .collect();
+        let free: Vec<&String> = status
+            .extra_choices
+            .iter()
+            .filter(|n| !used.contains(n))
+            .collect();
+        let full = mics.len() >= MAX_EXTRA_MICS;
+        let first = mics.is_empty();
+        add_card(ui, "Micro en plus", |ui| {
+            if full {
+                hint(ui, &format!("{MAX_EXTRA_MICS} au maximum."));
+            } else if free.is_empty() {
                 hint(ui, "Aucun autre micro n’est branché.");
             } else {
+                if first {
+                    hint(ui, "Un invité, un instrument : mélangé à ta voix.");
+                }
                 combo("add_extra_mic")
-                    .selected_text("Ajouter un micro…")
+                    .selected_text("Ajouter…")
                     .width(ui.available_width())
                     .show_ui(ui, |ui| {
                         for name in free {
@@ -546,8 +557,7 @@ impl App {
                         }
                     });
             }
-        }
-        ui.add_space(4.0);
+        });
         if let Some((strip, on)) = solo_asked {
             self.core.engine.set_solo(strip, on);
         }
@@ -623,31 +633,18 @@ impl App {
         }
     }
 
-    /// Another application's sound, sent into the microphone. While one is, its volume, "Garder
-    /// 15 s" and the button that cuts it; before, only the choice of one.
+    /// Another application's sound, sent into the microphone: a strip. While one is, its fader,
+    /// "Garder 15 s" and the button that cuts it; before, only the choice of one.
     fn replay_card(&mut self, ui: &mut Ui, lib: &Library, status: &Status) {
         let shared = self.core.app_source();
         let s = &lib.settings;
         // Captured only while it goes to an output that runs.
         let can_send = (0..BUSES).any(|b| s.app_sends.has(b) && status.running[b]);
         let (exist, mut sends) = (s.outputs(), s.app_sends);
-        Frame::new()
-            .fill(SURFACE_2)
-            .stroke(Stroke::new(
-                1.0,
-                if shared.is_some() { ACCENT } else { LINE },
-            ))
-            .corner_radius(RADIUS)
-            .inner_margin(Margin::same(12))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.spacing_mut().item_spacing.y = 8.0;
-                match shared {
-                    Some(exe) => self.replay_live(ui, lib, status, &exe),
-                    None => self.replay_choice(ui, can_send),
-                }
-                send_buttons(ui, &mut sends, exist, "L’appli");
-            });
+        strip_frame(ui, STRIP_INNER, shared.is_some(), |ui| match &shared {
+            Some(exe) => self.replay_live(ui, lib, status, exe, exist, &mut sends),
+            None => self.replay_choice(ui, can_send, exist, &mut sends),
+        });
         if sends != s.app_sends {
             self.core.edit(|lib| lib.settings.app_sends = sends);
             self.core.save();
@@ -656,16 +653,13 @@ impl App {
         }
     }
 
-    fn replay_choice(&mut self, ui: &mut Ui, can_send: bool) {
-        ui.label(
-            RichText::new("Rejouer une appli")
-                .family(strong())
-                .color(TEXT),
-        );
+    fn replay_choice(&mut self, ui: &mut Ui, can_send: bool, exist: Sends, sends: &mut Sends) {
+        strip_header(ui, "Appli", "Rejouer une appli", false, |_| {});
+        send_buttons(ui, sends, exist, "L’appli");
         ui.add(
             Label::new(
                 RichText::new("Le son d’une autre appli (musique, jeu) part dans ton micro.")
-                    .size(12.0)
+                    .size(11.5)
                     .color(TEXT_3),
             )
             .wrap(),
@@ -685,33 +679,41 @@ impl App {
         let choose = ui
             .add_enabled(
                 can_send,
-                egui::Button::new("Choisir une appli…").min_size(vec2(width, 32.0)),
+                egui::Button::new("Choisir…").min_size(vec2(width, 32.0)),
             )
             .on_disabled_hover_text(
-                "Aucune sortie prête à la recevoir : règle l’envoi aux autres, en haut de cette colonne, ou choisis où l’envoyer ci-dessous",
+                "Aucune sortie prête à la recevoir : règle l’envoi aux autres, en haut de la colonne de droite, ou choisis où l’envoyer au-dessus",
             );
         if choose.clicked() {
             self.open_app_picker(ui.ctx());
         }
     }
 
-    fn replay_live(&mut self, ui: &mut Ui, lib: &Library, status: &Status, exe: &str) {
+    fn replay_live(
+        &mut self,
+        ui: &mut Ui,
+        lib: &Library,
+        status: &Status,
+        exe: &str,
+        exist: Sends,
+        sends: &mut Sends,
+    ) {
         // The one sent shows with its icon, so it is known at a glance; a click changes it.
         let pid = self.apps.iter().find(|a| a.exe.eq_ignore_ascii_case(exe));
         let icon = self.app_icon(ui.ctx(), exe, pid.map(|a| a.pid));
         let name = loopback::label(exe);
-        let (state, color) = if status.app {
-            ("En direct", ACCENT)
-        } else {
-            ("En attente d’un son", TEXT_3)
-        };
-        ui.horizontal(|ui| {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(RichText::new(state).size(12.0).color(color));
+        let cut_tip = self.global_hint(GlobalAction::ToggleApp);
+        ui.allocate_ui_with_layout(
+            vec2(ui.available_width(), 28.0),
+            Layout::right_to_left(Align::Center),
+            |ui| {
+                if icon_button(ui, I_CLOSE, &cut_tip, false).clicked() {
+                    self.core.set_app_source(None);
+                }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     let button = match &icon {
                         Some(texture) => egui::Button::image_and_text(
-                            egui::Image::new(texture).fit_to_exact_size(vec2(18.0, 18.0)),
+                            egui::Image::new(texture).fit_to_exact_size(vec2(16.0, 16.0)),
                             RichText::new(name).family(strong()),
                         ),
                         None => egui::Button::new(RichText::new(name).family(strong())),
@@ -726,54 +728,49 @@ impl App {
                         self.open_app_picker(ui.ctx());
                     }
                 });
-            });
-        });
+            },
+        );
+        send_buttons(ui, sends, exist, "L’appli");
         let mut v = lib.settings.app_volume as f32;
-        ui.horizontal(|ui| {
-            fixed_label(ui, 104.0, RichText::new("Volume").color(TEXT).size(13.0));
-            let width = ui.available_width() - 46.0;
-            let r = slider(ui, &mut v, 0.0..=2.0, width, "Volume de l’appli");
-            if r.changed() {
-                let v = (v * 100.0).round() / 100.0;
-                self.core.edit(|lib| lib.settings.app_volume = f64::from(v));
-                self.core.save();
-                self.core.refresh_levels();
-            }
-            fixed_label(ui, 38.0, RichText::new(pct(v)).color(TEXT_3).size(12.0));
-        });
-        meter(ui, self.app_meter, "Niveau de l’appli");
+        if fader_block(ui, &mut v, self.app_meter, "l’appli") {
+            let v = (v * 100.0).round() / 100.0;
+            self.core.edit(|lib| lib.settings.app_volume = f64::from(v));
+            self.core.save();
+            self.core.refresh_levels();
+        }
         let (muted, solo) = (lib.settings.app_muted, self.core.engine.solo()[STRIP_APP]);
-        ui.horizontal(|ui| {
-            // Only what is being captured can be kept.
-            let keep = ui
-                .add_enabled(status.app, egui::Button::new("Garder 15 s"))
-                .on_hover_text("Garde les 15 dernières secondes comme un nouveau son")
-                .on_disabled_hover_text("Bruitage n’écoute l’appli que pendant qu’elle joue");
-            if keep.clicked() {
-                self.core.keep_app();
-            }
-            let cut = ui
-                .button("Couper")
-                .on_hover_text(self.global_hint(GlobalAction::ToggleApp));
-            if cut.clicked() {
-                self.core.set_app_source(None);
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if letter_button(ui, "S", solo, SOLO_TIP).clicked() {
-                    self.core.engine.set_solo(STRIP_APP, !solo);
-                }
-                let tip = if muted {
-                    "Remettre l’appli"
-                } else {
-                    "Couper l’appli sans la quitter"
-                };
-                if letter_button(ui, "M", muted, tip).clicked() {
-                    self.core.edit(|lib| lib.settings.app_muted = !muted);
-                    self.core.save();
-                    self.core.refresh_levels();
-                }
-            });
-        });
+        let tip = if muted {
+            "Remettre l’appli"
+        } else {
+            "Couper l’appli sans la quitter"
+        };
+        let (mute, soloed) = ms_row(ui, Some((muted, tip)), Some(solo));
+        if mute {
+            self.core.edit(|lib| lib.settings.app_muted = !muted);
+            self.core.save();
+            self.core.refresh_levels();
+        }
+        if soloed {
+            self.core.engine.set_solo(STRIP_APP, !solo);
+        }
+        let (state, color) = if status.app {
+            ("En direct", ACCENT)
+        } else {
+            ("En attente d’un son", TEXT_3)
+        };
+        ui.vertical_centered(|ui| ui.label(RichText::new(state).size(11.5).color(color)));
+        // Only what is being captured can be kept.
+        let width = ui.available_width();
+        let keep = ui
+            .add_enabled(
+                status.app,
+                egui::Button::new("Garder 15 s").min_size(vec2(width, 24.0)),
+            )
+            .on_hover_text("Garde les 15 dernières secondes comme un nouveau son")
+            .on_disabled_hover_text("Bruitage n’écoute l’appli que pendant qu’elle joue");
+        if keep.clicked() {
+            self.core.keep_app();
+        }
     }
 
     pub(super) fn open_app_picker(&mut self, ctx: &egui::Context) {
@@ -816,68 +813,47 @@ fn mic_strip(ui: &mut Ui, strip: Strip) -> bool {
         solo,
     } = strip;
     let mut removed = false;
-    Frame::new()
-        .fill(SURFACE_2)
-        .stroke(Stroke::new(1.0, LINE))
-        .corner_radius(RADIUS)
-        .inner_margin(Margin::same(10))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 6.0;
-            ui.horizontal(|ui| {
-                let label = if *muted {
-                    "Remettre ce micro"
-                } else {
-                    "Couper ce micro"
-                };
-                if icon_button(ui, if *muted { I_MIC_OFF } else { I_MIC }, label, *muted).clicked()
-                {
-                    *muted = !*muted;
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if removable && icon_button(ui, I_CLOSE, "Retirer ce micro", false).clicked() {
-                        removed = true;
-                    }
-                    if letter_button(ui, "S", *solo, SOLO_TIP).clicked() {
-                        *solo = !*solo;
-                    }
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        let color = if problem.is_some() { TEXT_3 } else { TEXT };
-                        ui.add(Label::new(RichText::new(name).color(color)).truncate())
-                            .on_hover_text(hover);
-                    });
-                });
-            });
-            ui.horizontal(|ui| {
-                let mut v = *volume as f32;
-                let width = ui.available_width() - 46.0;
-                if slider(ui, &mut v, 0.0..=2.0, width, "Volume de ce micro").changed() {
-                    *volume = f64::from(v);
-                }
-                fixed_label(
-                    ui,
-                    38.0,
-                    RichText::new(pct(*volume as f32)).color(TEXT_3).size(12.0),
-                );
-            });
-            match problem {
-                Some(reason) => hint(ui, reason),
-                None => {
-                    meter(ui, level, "Niveau de ce micro");
-                }
+    strip_frame(ui, STRIP_INNER, false, |ui| {
+        strip_header(ui, name, hover, problem.is_some(), |ui| {
+            if removable && icon_button(ui, I_CLOSE, "Retirer ce micro", false).clicked() {
+                removed = true;
             }
-            send_buttons(ui, sends, exist, name);
-            if let Some(noise) = noise {
+        });
+        send_buttons(ui, sends, exist, name);
+        let mut v = *volume as f32;
+        let shown = if problem.is_some() { 0.0 } else { level };
+        if fader_block(ui, &mut v, shown, name) {
+            *volume = f64::from(v);
+        }
+        let tip = if *muted {
+            "Remettre ce micro"
+        } else {
+            "Couper ce micro"
+        };
+        let (mute, soloed) = ms_row(ui, Some((*muted, tip)), Some(*solo));
+        if mute {
+            *muted = !*muted;
+        }
+        if soloed {
+            *solo = !*solo;
+        }
+        match (problem, noise) {
+            (Some(reason), _) => {
+                ui.add(Label::new(RichText::new(reason).size(11.5).color(DANGER)).wrap());
+            }
+            (None, Some(noise)) => {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Réduire le bruit").color(TEXT_2).size(12.5));
+                    ui.label(RichText::new("Bruit").color(TEXT_2).size(12.0));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         switch(ui, noise, "Réduire le bruit de ce micro").on_hover_text(
-                            "Pour une voix : le micro se ferme quand personne ne parle. Sur un instrument, il couperait le son.",
+                            "Réduire le bruit. Pour une voix : le micro se ferme quand personne ne parle. Sur un instrument, il couperait le son.",
                         );
                     });
                 });
             }
-        });
+            (None, None) => {}
+        }
+    });
     removed
 }
 

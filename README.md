@@ -166,11 +166,13 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 - **À droite, en haut** : qui t'entend. « Les autres t'entendent », ou « Toi seul entends les sons »
   avec le bouton qui règle le problème, le niveau envoyé aux autres et « M'écouter ».
 - **À droite, dessous** : les sons en cours (volume, vitesse, position, boucle, pause, et « Tout
-  arrêter »), puis le mixage : la bande « Sons » (son volume dans chaque sortie), la réduction de
-  bruit de ta voix (un clic pour la couper), ta voix et les autres micros (« Ajouter un micro… »),
-  et l'appli à rejouer avec son volume, « Garder 15 s » et « Couper ». Chaque bande a ses boutons
-  d'envoi, son solo (S) et son muet (M). Tout en bas, les sorties : le casque, les autres, et
-  celles que tu ajoutes (« Ajouter une sortie… »), chacune avec son volume, son muet (M) et son niveau.
+  arrêter »).
+- **« Mixage », dans la colonne de gauche** : une page à part, comme Voicemeeter, avec une bande
+  verticale par source : boutons d'envoi en haut, fader et vumètre, puis muet (M) et solo (S).
+  Double-clic sur un fader : retour à 100 %. À gauche les entrées : « Sons » (un fader par sortie),
+  ta voix et les autres micros (« Micro en plus »), l'appli à rejouer (« Garder 15 s », croix pour
+  la couper) ; la réduction de bruit de ta voix est au-dessus. À droite les sorties : le casque, les
+  autres, et celles que tu ajoutes, chacune avec son fader, son muet et son niveau.
 - **Les réglages** tiennent sur une page, du plus important au moins important : ce que les autres
   entendent, ta voix, la lecture des sons, les raccourcis globaux, le reste.
 
@@ -204,7 +206,7 @@ ferme Bruitage et le relance. Rien d'autre n'est modifié : ta bibliothèque et 
    avec le filtre »**, puis « Installer le filtre ». Windows demande l'autorisation administrateur, et le son
    du PC se coupe une seconde. Dans Discord, garde ton micro habituel.
 3. **Coupe la suppression de bruit de Discord** (Krisp) : elle prend la musique pour du bruit et
-   l'efface. À la place, allume dans Bruitage « Réduire le bruit de ma voix » (colonne de droite).
+   l'efface. À la place, allume dans Bruitage « Réduire le bruit de ma voix » (page Mixage).
 4. **Donne des raccourcis à tes sons** : clic droit sur un son, « Raccourci clavier global ».
    Préfère le pavé numérique, Pause, F13 à F24 ou une combinaison avec Ctrl ou Alt : la touche
    choisie n'arrive plus aux autres applis tant que Bruitage est ouvert.
@@ -395,7 +397,7 @@ Bruitage est écrit en Rust : [egui](https://github.com/emilk/egui) pour l'inter
 |---|---|
 | `src/main.rs` | Démarrage, une seule instance à la fois |
 | `src/state.rs` | L'état de l'appli et ses actions (lecture, sauvegarde, raccourcis, filtre), partagés entre la fenêtre et le fil des raccourcis : un raccourci joue même fenêtre fermée |
-| `src/ui/` | L'interface : `mod.rs` la fenêtre, `panel.rs` la colonne de droite, `mixer.rs` la table de mixage et les sorties, `dialogs.rs` l'éditeur de son et les réglages, `widgets.rs` les pads et curseurs, `theme.rs` couleurs, polices et icône, `capture.rs` la saisie d'un raccourci, `tray.rs` l'icône de la zone de notification |
+| `src/ui/` | L'interface : `mod.rs` la fenêtre, `panel.rs` la colonne de droite et la page Mixage, `mixer.rs` les bandes et les sorties, `dialogs.rs` l'éditeur de son et les réglages, `widgets.rs` les pads et curseurs, `theme.rs` couleurs, polices et icône, `capture.rs` la saisie d'un raccourci, `tray.rs` l'icône de la zone de notification |
 | `src/audio/decode.rs` | Fichier vers PCM stéréo 48 kHz, silence de début coupé, gain d'égalisation |
 | `src/audio/mixer.rs` | Les voix, rendues par chaque sortie avec son propre curseur ; et ce que chaque sortie prend de chaque source (envois, solo, muet) |
 | `src/audio/engine.rs` | Cache de décodage, jusqu'à quatre sorties, ta voix et sa réduction de bruit (RNNoise), une copie du son de chaque source par sortie (chaque appareil a son horloge), limiteur, envoi au filtre micro au rythme de 48 kHz |

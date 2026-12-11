@@ -68,8 +68,7 @@ pub const I_HEADPHONES: &str = "\u{E7F6}";
 pub const I_GRID: &str = "\u{E80A}";
 pub const I_STAR_OUTLINE: &str = "\u{E734}";
 pub const I_GLOBE: &str = "\u{E774}";
-pub const I_MIC: &str = "\u{E720}";
-pub const I_MIC_OFF: &str = "\u{F781}"; // crossed out
+pub const I_EQUALIZER: &str = "\u{E9E9}";
 
 pub fn strong() -> FontFamily {
     FontFamily::Name("strong".into())

@@ -13,7 +13,7 @@ de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un ta
 - **La carte du haut ne ment plus** : si tu retires « Autres » de la bande Sons, ou si tu coupes la
   sortie « Les autres », elle le dit (« Tes sons restent chez toi », « Les autres ne t'entendent
   pas ») avec un bouton pour revenir, au lieu de « Les autres t'entendent ».
-- **Une table de mixage**, dans la colonne de droite. Chaque source (les sons, ta voix, chacun des
+- **Une table de mixage**, sur sa propre page (« Mixage », dans la colonne de gauche). Chaque source (les sons, ta voix, chacun des
   micros ajoutés, l'appli rejouée) a sa bande : volume, vumètre, muet, solo, et des boutons « Moi »,
   « Autres » (et « S3 », « S4 ») qui disent vers quelle sortie elle part. Rien ne change tant que tu
   n'y touches pas : les sons vont au casque et aux autres, ta voix, les micros et l'appli aux

@@ -257,10 +257,7 @@ impl Core {
             (matches!(s.cable_device, Cable::Device(_)) && s.mic_enabled && s.mic_muted)
                 || s.extra_mics.iter().any(|m| m.muted)
         }) {
-            self.toast(
-                "Un micro est coupé : colonne de droite, « Mon micro »",
-                false,
-            );
+            self.toast("Un micro est coupé : page Mixage, « Mon micro »", false);
         }
         let core = self.clone();
         thread::spawn(move || {
