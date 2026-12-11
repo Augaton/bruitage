@@ -9,13 +9,16 @@ use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, IPersistFile,
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+    CoTaskMemFree, IPersistFile,
 };
 use windows::Win32::System::Registry::{
     HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RegDeleteTreeW, RegSetKeyValueW,
 };
 use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
-use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+use windows::Win32::UI::Shell::{
+    FOLDERID_Desktop, IShellLinkW, KF_FLAG_DEFAULT, SHGetKnownFolderPath, ShellLink,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     IDYES, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONQUESTION, MB_ICONWARNING, MB_OK,
     MB_SETFOREGROUND, MB_YESNO, MESSAGEBOX_STYLE, MessageBoxW,
@@ -196,9 +199,27 @@ fn shortcut(lnk: &Path, target: &Path) -> Result<(), String> {
     }
 }
 
+/// What the installation adds to what is always there: the exe, the Start menu shortcut and the
+/// entry of the list of installed applications.
+#[derive(Clone, Copy, Default)]
+pub struct Options {
+    pub desktop: bool, // a shortcut on the desktop
+    pub boot: bool,    // started with Windows
+}
+
+/// The number of steps `install_with` reports: the exe, the Start menu shortcut, the entry of
+/// the list of installed applications, the options.
+pub const STEPS: usize = 4;
+
 /// Copies `source` into the installation and registers it. Safe to repeat: it is also how an
-/// installation is repaired. An exe already there is replaced, unless it is running.
-fn install_into(p: &Places, source: &Path, version: Option<&str>) -> Result<PathBuf, String> {
+/// installation is repaired. An exe already there is replaced, unless it is running. `done(n)`
+/// is called once the n-th of the first three steps of `STEPS` is over.
+fn install_steps(
+    p: &Places,
+    source: &Path,
+    version: Option<&str>,
+    done: &dyn Fn(usize),
+) -> Result<PathBuf, String> {
     let exe = p.exe();
     fs::create_dir_all(&p.dir).map_err(|e| format!("{} : {e}", p.dir.display()))?;
     let staged = beside(&exe, ".new");
@@ -213,16 +234,43 @@ fn install_into(p: &Places, source: &Path, version: Option<&str>) -> Result<Path
             exe.display()
         ));
     }
+    done(1);
     shortcut(&p.shortcut, &exe).map_err(|e| format!("raccourci du menu Démarrer : {e}"))?;
+    done(2);
     register(p, version).map_err(|e| format!("liste des applications installées : {e}"))?;
+    done(3);
     Ok(exe)
 }
 
 /// Installs this exe for the current user and returns the installed one, to start.
 pub fn install() -> Result<PathBuf, String> {
+    install_with(Options::default(), &|_| {})
+}
+
+/// The same, with the options; `done(n)` tells how far it is, out of `STEPS`. An option that
+/// fails does not undo the installation: the program is there, and it can be set in the settings.
+pub fn install_with(options: Options, done: &dyn Fn(usize)) -> Result<PathBuf, String> {
     let p = places().ok_or("dossiers de l’utilisateur introuvables")?;
     let source = std::env::current_exe().map_err(|e| e.to_string())?;
-    install_into(&p, &source, VERSION)
+    let exe = install_steps(&p, &source, VERSION, done)?;
+    if options.desktop
+        && let Some(lnk) = desktop_shortcut()
+    {
+        let _ = shortcut(&lnk, &exe);
+    }
+    if options.boot {
+        let _ = crate::autostart::set_for(&exe);
+    }
+    done(STEPS);
+    Ok(exe)
+}
+
+/// The shortcut of the desktop, wherever Windows keeps it (OneDrive may have moved it).
+fn desktop_shortcut() -> Option<PathBuf> {
+    let folder = unsafe { SHGetKnownFolderPath(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None) }.ok()?;
+    let path = unsafe { folder.to_string() }.ok();
+    unsafe { CoTaskMemFree(Some(folder.0.cast())) };
+    path.map(|d| PathBuf::from(d).join("Bruitage.lnk"))
 }
 
 /// At start, from the installed exe: the entry of the list of installed applications shows the
@@ -369,6 +417,9 @@ pub fn uninstall() {
             )
     });
     let _ = crate::autostart::set(false);
+    if let Some(lnk) = desktop_shortcut() {
+        let _ = fs::remove_file(lnk);
+    }
     let me = std::env::current_exe().ok();
     match remove_from(&p, data.as_deref().filter(|_| remove_data), me.as_deref()) {
         Ok(left) => {
@@ -456,7 +507,7 @@ mod tests {
         let source =
             std::env::temp_dir().join(format!("bruitage-source-{}.exe", std::process::id()));
         fs::write(&source, b"MZ the program").unwrap();
-        let exe = install_into(&p, &source, Some("0.10.30")).unwrap();
+        let exe = install_steps(&p, &source, Some("0.10.30"), &|_| {}).unwrap();
         assert_eq!(exe, p.dir.join("Bruitage.exe"));
         assert_eq!(fs::read(&exe).unwrap(), b"MZ the program");
         assert!(!beside(&exe, ".new").exists());
@@ -473,7 +524,7 @@ mod tests {
         );
         // Installing again, from a newer exe, replaces the program and changes nothing else.
         fs::write(&source, b"MZ a newer program").unwrap();
-        install_into(&p, &source, Some("0.10.31")).unwrap();
+        install_steps(&p, &source, Some("0.10.31"), &|_| {}).unwrap();
         assert_eq!(fs::read(&exe).unwrap(), b"MZ a newer program");
         assert_eq!(key("DisplayVersion"), "0.10.31");
         let _ = fs::remove_file(&source);
@@ -483,6 +534,19 @@ mod tests {
     /// A file a browser downloaded carries the mark "from the Internet" in a stream of its own,
     /// and Windows asks SmartScreen about it at each start. A copy that kept it would bring the
     /// prompt back for the installed exe, right after the user chose to install.
+    #[test]
+    fn the_steps_are_reported_in_order() {
+        let p = scratch("steps");
+        let source =
+            std::env::temp_dir().join(format!("bruitage-steps-{}.exe", std::process::id()));
+        fs::write(&source, b"MZ").unwrap();
+        let seen = std::cell::RefCell::new(Vec::new());
+        install_steps(&p, &source, None, &|n| seen.borrow_mut().push(n)).unwrap();
+        assert_eq!(*seen.borrow(), [1, 2, 3]);
+        let _ = fs::remove_file(&source);
+        cleanup(&p);
+    }
+
     #[test]
     fn the_installed_exe_does_not_carry_the_downloaded_mark() {
         let p = scratch("mark");
@@ -498,7 +562,7 @@ ZoneId=3
         )
         .unwrap();
         assert!(mark(&source), "the test file carries the mark");
-        let exe = install_into(&p, &source, None).unwrap();
+        let exe = install_steps(&p, &source, None, &|_| {}).unwrap();
         assert_eq!(fs::read(&exe).unwrap(), b"MZ the program");
         assert!(!mark(&exe), "the installed exe kept the mark");
         let _ = fs::remove_file(&source);
@@ -511,7 +575,7 @@ ZoneId=3
         let source =
             std::env::temp_dir().join(format!("bruitage-source2-{}.exe", std::process::id()));
         fs::write(&source, b"MZ the program").unwrap();
-        install_into(&p, &source, None).unwrap();
+        install_steps(&p, &source, None, &|_| {}).unwrap();
         let data = p.dir.parent().unwrap().join("data").join("bruitage");
         fs::create_dir_all(&data).unwrap();
         fs::write(data.join("library.json"), b"{}").unwrap();
@@ -543,7 +607,7 @@ ZoneId=3
         let source =
             std::env::temp_dir().join(format!("bruitage-source3-{}.exe", std::process::id()));
         fs::write(&source, b"MZ the program").unwrap();
-        let exe = install_into(&p, &source, None).unwrap();
+        let exe = install_steps(&p, &source, None, &|_| {}).unwrap();
         let left = remove_from(&p, None, Some(&exe)).unwrap();
         assert_eq!(left, Leftover::Dir(p.dir.clone()));
         assert!(exe.exists(), "left for the script that runs after the exit");

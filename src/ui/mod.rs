@@ -9,6 +9,7 @@ mod panel;
 mod theme;
 mod tray;
 mod widgets;
+mod wizard;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -128,21 +129,51 @@ pub struct App {
     tray: Option<tray::Tray>,
     quitting: Arc<AtomicBool>, // "Quitter" in the icon's menu: the window closes for real
     hide_at_start: bool,       // launched with Windows: straight to the notification area
-    offer_install: bool,       // the first time, offer to install: at the first frame
+    wizard: Option<wizard::Wizard>, // the first time, the installation, in place of the window
     // In the notification area. eframe still runs the window's frames then (winit reports no
     // occlusion on Windows): nothing is built or drawn.
     hidden: Arc<AtomicBool>,
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, core: Arc<Core>, start_hidden: bool) -> App {
+    /// The window's size at start: the installation wizard's, or the app's.
+    pub fn window(wizard: bool) -> egui::ViewportBuilder {
+        let window = egui::ViewportBuilder::default()
+            .with_title(crate::TITLE)
+            .with_icon(window_icon())
+            .with_drag_and_drop(true);
+        if wizard {
+            window
+                .with_inner_size(wizard::SIZE)
+                .with_resizable(false)
+                .with_decorations(false)
+        } else {
+            window
+                .with_inner_size([1320.0, 840.0])
+                .with_min_inner_size([960.0, 600.0])
+        }
+    }
+
+    /// The first time, an exe that is not installed starts with the wizard, once: whatever the
+    /// answer, it is not offered again. The settings keep the way.
+    pub fn wants_wizard(core: &Core, start_hidden: bool) -> bool {
+        !start_hidden && crate::installer::offered() && !core.read(|l| l.settings.install_offered)
+    }
+
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        core: Arc<Core>,
+        start_hidden: bool,
+        wizard: bool,
+    ) -> App {
         theme::install(&cc.egui_ctx);
         theme::dark_title_bar(cc);
         core.start(cc.egui_ctx.clone());
         let snap = Arc::new(core.snapshot());
-        let offer_install = !start_hidden
-            && crate::installer::offered()
-            && !core.read(|l| l.settings.install_offered);
+        if wizard {
+            core.edit(|l| l.settings.install_offered = true);
+            core.save();
+        }
         let quitting = Arc::new(AtomicBool::new(false));
         let hidden = Arc::new(AtomicBool::new(false));
         let tray = {
@@ -213,7 +244,7 @@ impl App {
             visible: Vec::new(),
             visible_for: None,
             hide_at_start: start_hidden && tray.is_some(),
-            offer_install,
+            wizard: wizard.then(wizard::Wizard::new),
             tray,
             quitting,
             hidden,
@@ -1543,6 +1574,9 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(ViewportCommand::Close);
             return;
         }
+        if self.wizard.is_some() {
+            return; // closing the wizard's window ends the app, it does not hide it
+        }
         let Some(tray) = &self.tray else { return };
         if ctx.input(|i| i.viewport().close_requested())
             && self.core.read(|l| l.settings.close_to_tray)
@@ -1565,16 +1599,28 @@ impl eframe::App for App {
             return; // shown again, the next frame builds everything
         }
         let ctx = ui.ctx().clone();
+        if let Some(wizard) = &mut self.wizard {
+            match wizard.show(ui) {
+                wizard::Outcome::Stay => {}
+                wizard::Outcome::Quit => self.quitting.store(true, Ordering::Relaxed),
+                wizard::Outcome::WithoutInstalling => {
+                    // The window becomes the app's.
+                    self.wizard = None;
+                    ctx.send_viewport_cmd(ViewportCommand::Decorations(true));
+                    ctx.send_viewport_cmd(ViewportCommand::Resizable(true));
+                    ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(vec2(960.0, 600.0)));
+                    ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(1320.0, 840.0)));
+                    if let Some(center) = ViewportCommand::center_on_screen(&ctx) {
+                        ctx.send_viewport_cmd(center);
+                    }
+                }
+            }
+            return;
+        }
         if let Some(result) = self.capture.as_mut().and_then(|c| c.poll(&ctx)) {
             self.finish_capture(result);
         }
         self.toasts.extend(self.core.take_toasts());
-        if std::mem::take(&mut self.offer_install) {
-            // Once: whatever the answer, it is not asked again. The settings keep the way.
-            self.confirm = Some(Confirm::Install);
-            self.core.edit(|l| l.settings.install_offered = true);
-            self.core.save();
-        }
         for id in self.core.take_new_pictures() {
             images::path(&id).map(|p| self.covers.remove(&p));
         }

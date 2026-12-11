@@ -182,9 +182,10 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 2. Lance-le. Il n'est pas signé : Windows SmartScreen peut afficher « Windows a protégé votre
    ordinateur ». Clique sur « Informations complémentaires », puis « Exécuter quand même ».
 
-3. Au premier lancement, Bruitage propose de **s'installer** : il se copie dans ton profil
+3. Au premier lancement, un assistant propose de **s'installer** (raccourci sur le Bureau et lancement avec
+   Windows en option) : Bruitage se copie dans ton profil
    (`%LOCALAPPDATA%\Programs\Bruitage`), s'ajoute au menu Démarrer et à « Applications installées »,
-   puis se relance. Pas de droits administrateur. Tu peux refuser : l'exe marche tel quel, sans
+   puis se relance. Pas de droits administrateur. « Pas maintenant » : l'exe marche tel quel, sans
    installation (Réglages, « Installer… » le propose de nouveau). Le fichier téléchargé n'est pas
    touché : tu peux le supprimer après l'installation.
 

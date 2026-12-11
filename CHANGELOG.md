@@ -5,6 +5,11 @@ de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un ta
 
 ## 0.12 — à publier
 
+- **Un assistant d'installation** à la place de la boîte de dialogue : au premier lancement d'un
+  exe pas encore installé, une fenêtre aux couleurs de l'appli (Bienvenue, Options, Installation,
+  Terminé) propose un raccourci sur le Bureau et le lancement avec Windows, montre l'avancement et
+  lance l'appli installée. « Pas maintenant » ouvre Bruitage sans l'installer. Toujours sans droits
+  administrateur, toujours un seul exe.
 - **La carte du haut ne ment plus** : si tu retires « Autres » de la bande Sons, ou si tu coupes la
   sortie « Les autres », elle le dit (« Tes sons restent chez toi », « Les autres ne t'entendent
   pas ») avec un bouton pour revenir, au lieu de « Les autres t'entendent ».

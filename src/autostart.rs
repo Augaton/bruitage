@@ -16,9 +16,12 @@ const FORMER_NAME: PCWSTR = w!("Soundpad Improved"); // the app's name before 0.
 /// On the command line: start hidden in the notification area.
 pub const HIDDEN: &str = "--tray";
 
+fn command_for(exe: &Path) -> String {
+    format!("\"{}\" {HIDDEN}", exe.display())
+}
+
 fn command() -> Option<String> {
-    let exe = std::env::current_exe().ok()?;
-    Some(format!("\"{}\" {HIDDEN}", exe.display()))
+    Some(command_for(&std::env::current_exe().ok()?))
 }
 
 fn registered(name: PCWSTR) -> Option<String> {
@@ -46,24 +49,32 @@ pub fn enabled() -> bool {
 }
 
 pub fn set(on: bool) -> Result<(), String> {
-    let result: WIN32_ERROR = if on {
-        let command: Vec<u16> = command()
-            .ok_or("chemin de l’appli introuvable")?
-            .encode_utf16()
-            .chain([0])
-            .collect();
-        unsafe {
-            RegSetKeyValueW(
-                HKEY_CURRENT_USER,
-                RUN,
-                NAME,
-                REG_SZ.0,
-                Some(command.as_ptr().cast()),
-                (command.len() * 2) as u32,
-            )
-        }
+    if on {
+        write(&command().ok_or("chemin de l’appli introuvable")?)
     } else {
         unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, NAME) }
+            .ok()
+            .map_err(|e| e.message())
+    }
+}
+
+/// Starts `exe` with Windows, rather than the exe that runs: the installation does it for the
+/// installed one, whose file stays when the downloaded one is deleted.
+pub fn set_for(exe: &Path) -> Result<(), String> {
+    write(&command_for(exe))
+}
+
+fn write(command: &str) -> Result<(), String> {
+    let command: Vec<u16> = command.encode_utf16().chain([0]).collect();
+    let result: WIN32_ERROR = unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            RUN,
+            NAME,
+            REG_SZ.0,
+            Some(command.as_ptr().cast()),
+            (command.len() * 2) as u32,
+        )
     };
     result.ok().map_err(|e| e.message())
 }

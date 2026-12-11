@@ -19,7 +19,6 @@ mod store;
 mod ui;
 mod update;
 
-use eframe::egui;
 use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
 use windows::Win32::System::Threading::{CreateMutexW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
 use windows::Win32::UI::Shell::ShellExecuteW;
@@ -29,7 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
-const TITLE: &str = "Bruitage";
+pub const TITLE: &str = "Bruitage";
 
 pub fn open_url(url: &str) {
     let url: Vec<u16> = url.encode_utf16().chain([0]).collect();
@@ -125,18 +124,14 @@ fn main() -> eframe::Result {
     }
     let hidden = std::env::args().any(|a| a == autostart::HIDDEN);
     let core = state::Core::new();
+    let wizard = ui::App::wants_wizard(&core, hidden);
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(TITLE)
-            .with_icon(ui::window_icon())
-            .with_inner_size([1320.0, 840.0])
-            .with_min_inner_size([960.0, 600.0])
-            .with_drag_and_drop(true),
+        viewport: ui::App::window(wizard),
         ..Default::default()
     };
     eframe::run_native(
         TITLE,
         options,
-        Box::new(move |cc| Ok(Box::new(ui::App::new(cc, core, hidden)))),
+        Box::new(move |cc| Ok(Box::new(ui::App::new(cc, core, hidden, wizard)))),
     )
 }
