@@ -35,18 +35,18 @@ use crate::audio::mixer::{BUSES, VoiceInfo};
 use crate::filter::FilterAction;
 use crate::images;
 use crate::keys;
-use crate::model::{
-    Cable, Category, DEFAULT_PROFILE, Library, MAX_EXTRA_MICS, Sound, reorder, search_key,
-};
+use crate::model::{Cable, Category, DEFAULT_PROFILE, Library, MAX_EXTRA_MICS, Sound, reorder};
 use crate::state::{Core, Snapshot, Toast, lock};
 use crate::store;
 use capture::Capture;
 use dialogs::{CategoryHotkey, Confirm, Editor, LinkDialog, ProfileDialog};
+use listing::{Sort, View};
 use theme::*;
 pub use tray::wake_running;
 use widgets::*;
 
 mod grid;
+mod listing;
 mod overlays;
 mod sidebar;
 mod top_bar;
@@ -57,33 +57,6 @@ pub fn window_icon() -> egui::IconData {
         rgba: app_icon(64),
         width: 64,
         height: 64,
-    }
-}
-
-#[derive(Clone, PartialEq)]
-enum View {
-    All,
-    Favorites,
-    Category(String),
-    Online,
-    /// The mixing console: not sounds either, see panel.rs and mixer.rs.
-    Mixer,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Sort {
-    Manual, // the order of the library, or of the category; sounds are dragged to change it
-    Title,
-    Plays,
-}
-
-impl Sort {
-    fn label(self) -> &'static str {
-        match self {
-            Sort::Manual => "Mon ordre",
-            Sort::Title => "Titre",
-            Sort::Plays => "Les plus joués",
-        }
     }
 }
 
@@ -297,43 +270,7 @@ impl App {
         if self.visible_for.as_ref() == Some(&key) {
             return;
         }
-        let sounds = &lib.sounds;
-        let mut list: Vec<usize> = match &self.view {
-            View::All => (0..sounds.len()).collect(),
-            View::Favorites => (0..sounds.len()).filter(|&i| sounds[i].favorite).collect(),
-            View::Online | View::Mixer => Vec::new(), // not these sounds: see online.rs, mixer.rs
-            View::Category(id) => {
-                let index: HashMap<&str, usize> = sounds
-                    .iter()
-                    .enumerate()
-                    .map(|(i, s)| (s.id.as_str(), i))
-                    .collect();
-                let ids = lib
-                    .categories
-                    .iter()
-                    .find(|c| c.id == *id)
-                    .map(|c| c.sound_ids.as_slice())
-                    .unwrap_or_default();
-                ids.iter()
-                    .filter_map(|id| index.get(id.as_str()).copied())
-                    .collect()
-            }
-        };
-        let hidden = lib.hidden_sounds();
-        if !hidden.is_empty() {
-            list.retain(|&i| !hidden.contains(sounds[i].id.as_str()));
-        }
-        let q = search_key(self.query.trim());
-        if !q.is_empty() {
-            list.retain(|&i| search_key(&sounds[i].title).contains(&q));
-        }
-        match self.sort {
-            Sort::Manual => {}
-            Sort::Title => list
-                .sort_by_cached_key(|&i| (search_key(&sounds[i].title), sounds[i].title.clone())),
-            Sort::Plays => list.sort_by_key(|&i| std::cmp::Reverse(sounds[i].plays)),
-        }
-        self.visible = list;
+        self.visible = listing::visible(lib, &self.view, &self.query, self.sort);
         self.visible_for = Some(key);
     }
 

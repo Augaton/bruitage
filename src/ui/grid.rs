@@ -171,22 +171,9 @@ impl App {
     /// Shift, every sound from the last one clicked to this one is selected.
     fn click_pad(&mut self, modifiers: Modifiers, id: &str, list: &[&Sound]) {
         if modifiers.command {
-            if !self.selected.remove(id) {
-                self.selected.insert(id.to_string());
-            }
-            self.anchor = Some(id.to_string());
+            listing::toggle(&mut self.selected, &mut self.anchor, id);
         } else if modifiers.shift {
-            let at = |x: &str| list.iter().position(|s| s.id == x);
-            let end = at(id);
-            let start = self.anchor.as_deref().and_then(at).or(end);
-            if let (Some(a), Some(b)) = (start, end) {
-                for s in &list[a.min(b)..=a.max(b)] {
-                    self.selected.insert(s.id.clone());
-                }
-            }
-            if self.anchor.is_none() {
-                self.anchor = Some(id.to_string());
-            }
+            listing::select_range(&mut self.selected, &mut self.anchor, list, id);
         } else {
             self.focus = Some(id.to_string());
             self.core.trigger(id);
