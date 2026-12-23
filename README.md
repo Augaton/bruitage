@@ -236,7 +236,7 @@ ferme Bruitage et le relance. Rien d'autre n'est modifié : ta bibliothèque et 
 | Geste | Effet |
 |---|---|
 | Clic sur un son | Le joue, selon son comportement (superposer par défaut) |
-| Clic droit, ou bouton `•••` | Modifier : titre, volume et vitesse par défaut, partie jouée, comportement, raccourci, catégories, favori, partage |
+| Clic droit, ou bouton `•••` | Modifier : titre, image, partie jouée et fondus, raccourci, catégories, partage. Le volume, la vitesse, le comportement et le favori se règlent dans la colonne de droite, qui montre ce son |
 | Ctrl+clic, Maj+clic, Ctrl+A | Sélectionner plusieurs sons. Échap désélectionne |
 | Glisser un son | Le déplacer, avec le tri « Mon ordre » et sans recherche en cours |
 | Clic droit sur une catégorie | Son raccourci, qui joue un de ses sons au hasard |

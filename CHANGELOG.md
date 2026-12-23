@@ -53,6 +53,11 @@ de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un ta
   Les erreurs de flux ont chacune leur drapeau : une sortie qui tombe ne coupe plus les micros.
   Le volume de la bande Sons pour « Autres » reste celui des sons seulement : ta voix n'en dépend
   pas, comme avant.
+- **Un seul endroit pour chaque réglage d'un son** : « Modifier le son » garde le titre, l'image,
+  la partie jouée, les fondus, le raccourci, les catégories et le partage. Le volume, la vitesse, le
+  mode de relance et le favori ne se règlent plus que dans la colonne de droite, qui montre le son
+  qu'on modifie. « Annuler » ne les annule donc plus : la colonne les applique tout de suite, comme
+  la table de mixage.
 
 ## 0.11 — 10 décembre 2026
 

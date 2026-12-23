@@ -36,14 +36,10 @@ mod tests;
 pub struct Editor {
     pub id: String,
     title: String,
-    volume: f32,
-    rate: f32,
     start: f32,
     end: f32, // the whole length: not cut
     fade_in: f32,
     fade_out: f32,
-    mode: Mode,
-    favorite: bool,
     hotkey: Option<String>,
     error: Option<String>,
     categories: Vec<(String, String, bool)>, // id, name, member
@@ -79,15 +75,11 @@ impl Editor {
         Editor {
             id: sound.id.clone(),
             title: sound.title.clone(),
-            volume: sound.volume as f32,
-            rate: sound.rate as f32,
             start: sound.start as f32,
             // 0: the whole sound, set from the decoded length. `duration` may be rounded.
             end: sound.end.unwrap_or(0.0) as f32,
             fade_in: sound.fade_in as f32,
             fade_out: sound.fade_out as f32,
-            mode: sound.mode,
-            favorite: sound.favorite,
             hotkey: sound.hotkey.clone(),
             error: None,
             loading: None,

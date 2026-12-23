@@ -133,7 +133,7 @@ pub struct App {
     warm: HashSet<String>,              // sounds already decoded ahead on hover
     hover: Option<(String, f64)>,       // the sound under the pointer, since when (egui time)
     selected: HashSet<String>,          // sound ids, picked with Ctrl or Shift + click
-    focus: Option<String>, // the sound played last by a click: the right column shows it
+    focus: Option<String>, // the sound played last by a click, or edited: the right column shows it
     anchor: Option<String>, // where a Shift + click range starts
     drag: Option<Drag>,
     focus_search: bool,

@@ -1,5 +1,6 @@
-// The window of a sound: its title, its volume, its cut and its fades, with the wave to hear them
-// on.
+// The window of a sound: its title and picture, its cut and its fades with the wave to hear them
+// on, its hotkey and its categories. The volume, the speed, the way it starts again and the
+// favorite are set in the right column, which shows the sound being edited: one place for each.
 
 use super::*;
 
@@ -19,6 +20,10 @@ impl App {
             self.editor = None; // removed meanwhile
             return;
         };
+        // The right column shows the sound being edited: its volume, speed and mode are there.
+        if self.focus.as_deref() != Some(id.as_str()) {
+            self.focus = Some(id.clone());
+        }
         let missing = snap.missing.contains(&id);
         let picture = self.sound_picture(ctx, sound);
         let shareable = !missing && self.core.server().is_ok();
@@ -90,41 +95,6 @@ impl App {
                                 .clicked();
                     });
                     ui.add_space(10.0);
-                    ui.columns(2, |cols| {
-                        field_label(
-                            &mut cols[0],
-                            &format!("Volume par défaut   {}", pct(ed.volume)),
-                        );
-                        let w = cols[0].available_width() - 8.0;
-                        if slider(
-                            &mut cols[0],
-                            &mut ed.volume,
-                            0.0..=2.0,
-                            w,
-                            "Volume par défaut",
-                        )
-                        .changed()
-                        {
-                            ed.volume = (ed.volume * 100.0).round() / 100.0;
-                        }
-                        field_label(
-                            &mut cols[1],
-                            &format!("Vitesse par défaut   {}", rate_label(ed.rate)),
-                        );
-                        let w = cols[1].available_width();
-                        if slider(
-                            &mut cols[1],
-                            &mut ed.rate,
-                            0.5..=2.0,
-                            w,
-                            "Vitesse par défaut",
-                        )
-                        .changed()
-                        {
-                            ed.rate = (ed.rate * 20.0).round() / 20.0;
-                        }
-                    });
-                    ui.add_space(10.0);
                     field_label(ui, "Partie jouée");
                     match &ed.wave {
                         Some(Ok((peaks, total))) => {
@@ -175,17 +145,6 @@ impl App {
                         None => hint(ui, "Lecture du son…"),
                     }
                     ui.add_space(10.0);
-                    field_label(ui, "Si on le relance pendant qu’il joue");
-                    combo("mode")
-                        .selected_text(ed.mode.label())
-                        .width(ui.available_width())
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut ed.mode, Mode::Default, Mode::Default.label());
-                            for m in MODES {
-                                ui.selectable_value(&mut ed.mode, m, m.label());
-                            }
-                        });
-                    ui.add_space(10.0);
                     field_label(ui, "Raccourci clavier global");
                     ui.horizontal(|ui| {
                         capture = hotkey_button(
@@ -216,9 +175,7 @@ impl App {
                             }
                         });
                     }
-                    ui.add_space(6.0);
-                    ui.checkbox(&mut ed.favorite, "Favori");
-                    ui.add_space(6.0);
+                    ui.add_space(10.0);
                     let path = if missing {
                         format!("{} (introuvable)", sound.path)
                     } else {
@@ -287,8 +244,6 @@ impl App {
         }
         if preview && let Some(ed) = &self.editor {
             let mut s = sound.clone();
-            s.volume = f64::from(ed.volume);
-            s.rate = f64::from(ed.rate);
             (s.start, s.end) = ed.cut(ed.total().or(sound.duration));
             (s.fade_in, s.fade_out) = ed.fades();
             self.core.preview(&s);
@@ -317,13 +272,9 @@ impl App {
             if !title.is_empty() {
                 s.title = title.to_string();
             }
-            s.volume = f64::from(ed.volume);
-            s.rate = f64::from(ed.rate);
             s.duration = ed.total().or(s.duration);
             (s.start, s.end) = ed.cut(s.duration);
             (s.fade_in, s.fade_out) = ed.fades();
-            s.mode = ed.mode;
-            s.favorite = ed.favorite;
             let changed = s.hotkey != ed.hotkey;
             s.hotkey = ed.hotkey.clone();
             for (id, _, member) in &ed.categories {
