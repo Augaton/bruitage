@@ -14,7 +14,7 @@ use crate::model::FilterLive;
 
 const MAGIC: u32 = 0x4D49_5053; // "SPIM"
 const VERSION: u32 = 1;
-pub const RATE: u32 = 48000;
+const RATE: u32 = 48000;
 const CHANNELS: u32 = 2;
 const CAPACITY: u32 = 32768; // frames, a power of two
 const READER_STALE_MS: u64 = 1000;

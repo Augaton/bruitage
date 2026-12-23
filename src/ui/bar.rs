@@ -189,7 +189,7 @@ impl App {
                 match state {
                     Sending::Live => {
                         ui.allocate_ui(vec2(150.0, 12.0), |ui| {
-                            meter(ui, self.meter, "Niveau envoyé aux autres");
+                            meter(ui, self.out_meters[CABLE], "Niveau envoyé aux autres");
                         });
                     }
                     _ => {

@@ -109,7 +109,6 @@ pub struct App {
     profile: Option<ProfileDialog>,
     capture: Option<Capture>,
     toasts: Vec<Toast>,
-    meter: f32,
     mic_meter: f32,                      // your voice, with a virtual cable
     extra_meters: [f32; MAX_EXTRA_MICS], // the added microphones
     sounds_meter: f32,
@@ -228,7 +227,6 @@ impl App {
             profile: None,
             capture: None,
             toasts: Vec::new(),
-            meter: 0.0,
             mic_meter: 0.0,
             extra_meters: [0.0; MAX_EXTRA_MICS],
             sounds_meter: 0.0,
@@ -1731,7 +1729,7 @@ impl eframe::App for App {
             || self.app_meter > 0.0
             || self.extra_meters.iter().any(|&m| m > 0.0)
             || self.out_meters.iter().any(|&m| m > 0.0);
-        if moving || self.meter > 0.0 || speaking || self.capture.is_some() {
+        if moving || speaking || self.capture.is_some() {
             ctx.request_repaint_after(Duration::from_millis(33));
         } else if status.app || status.mic || !snap.lib.settings.extra_mics.is_empty() {
             // A captured application or an added microphone may make sound at any time: look

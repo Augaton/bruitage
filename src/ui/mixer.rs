@@ -45,8 +45,6 @@ impl App {
         for (bus, meter) in self.out_meters.iter_mut().enumerate() {
             smooth(meter, engine.take_level(bus));
         }
-        // The card at the top of the column shows what the others hear.
-        self.meter = self.out_meters[CABLE];
     }
 
     /// A solo on a strip that is not drawn (a microphone removed, the application cut) would keep

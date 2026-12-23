@@ -27,7 +27,7 @@ const CACHE_LIMIT_BYTES: usize = 768 * 1024 * 1024; // decoded PCM is large: ~11
 const LIMIT: f32 = 0.708; // safety limiter threshold, -3 dBFS
 const POLL: Duration = Duration::from_secs(2); // device list check
 const FILTER_BLOCK: usize = 480; // 10 ms at 48 kHz
-pub const HISTORY_S: usize = 15; // of the captured application, kept in case you want it
+const HISTORY_S: usize = 15; // of the captured application, kept in case you want it
 const HISTORY: usize = HISTORY_S * RATE as usize * 2; // stereo samples
 
 pub enum Event {
@@ -1374,12 +1374,6 @@ struct MicBuf {
     primed: bool, // enough buffered to start reading
 }
 
-impl Default for MicPipe {
-    fn default() -> MicPipe {
-        MicPipe::new(MIC_TARGET)
-    }
-}
-
 impl MicPipe {
     fn new(target: f64) -> MicPipe {
         MicPipe {
@@ -1811,7 +1805,7 @@ mod tests {
 
     #[test]
     fn the_mic_pipe_primes_then_follows_the_writer() {
-        let pipe = MicPipe::default();
+        let pipe = MicPipe::new(MIC_TARGET);
         let mut out = vec![1f32; 480];
         pipe.push(&[0.5; 480]);
         pipe.pull(&mut out, RATE);
@@ -1846,7 +1840,7 @@ mod tests {
 
     #[test]
     fn a_captured_application_is_added_at_its_own_volume() {
-        let pipe = Arc::new(MicPipe::default());
+        let pipe = Arc::new(MicPipe::new(MIC_TARGET));
         let mut feed = Feed::new(pipe.clone());
         let mut mix = vec![0.1f32; 960];
         feed.pull(480, RATE);

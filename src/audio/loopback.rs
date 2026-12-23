@@ -200,7 +200,7 @@ pub fn is_running(exe: &str, pid: u32) -> bool {
 /// A window title as it can be shown: without control characters, invisible ones (the marks
 /// that set the direction of the text, a zero-width space), those of the private use areas
 /// (the icon font would draw an icon) and the replacement mark; blanks collapsed.
-pub fn clean_title(raw: &str) -> String {
+fn clean_title(raw: &str) -> String {
     let shown = |c: &char| {
         !c.is_control()
             && !matches!(

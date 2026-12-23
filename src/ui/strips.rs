@@ -184,10 +184,9 @@ pub(super) fn send_button(ui: &mut Ui, bus: usize, on: bool, source: &str) -> Re
 }
 
 /// One button per output that exists, two to a row, in the room kept for them: each sends the
-/// source there, or stops. True if one was clicked. An output that does not exist keeps what was
+/// source there, or stops. An output that does not exist keeps what was
 /// asked of it, for when it does.
-pub(super) fn send_buttons(ui: &mut Ui, sends: &mut Sends, exist: Sends, source: &str) -> bool {
-    let mut clicked = false;
+pub(super) fn send_buttons(ui: &mut Ui, sends: &mut Sends, exist: Sends, source: &str) {
     let buses: Vec<usize> = (0..BUSES).filter(|&b| exist.has(b)).collect();
     ui.allocate_ui(vec2(ui.available_width(), SENDS_H), |ui| {
         ui.set_min_height(SENDS_H);
@@ -198,13 +197,11 @@ pub(super) fn send_buttons(ui: &mut Ui, sends: &mut Sends, exist: Sends, source:
                     let on = sends.has(bus);
                     if send_button(ui, bus, on, source).clicked() {
                         sends.set(bus, !on);
-                        clicked = true;
                     }
                 }
             });
         }
     });
-    clicked
 }
 
 /// The fader of a strip, its meter beside it, and under it what it is set to, with its mute
