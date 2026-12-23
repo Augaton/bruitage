@@ -427,6 +427,8 @@ Bruitage est écrit en Rust : [egui](https://github.com/emilk/egui) pour l'inter
 | `src/filter.rs` | État, installation et retrait du filtre, par `native/mic-filter.ps1` (embarqué avec la DLL) |
 | `src/link.rs` | Un son depuis un lien : trouvé dans la page (schema.org, puis Open Graph), téléchargé en HTTPS seulement par WinHTTP, plafonné, gardé seulement s'il se décode |
 | `src/images.rs`, `src/online.rs`, `server/` | Les images des sons, la bibliothèque entre amis et son serveur |
+| `src/reg.rs` | Lire et écrire le registre de l'utilisateur (une valeur texte ou nombre, supprimer une valeur ou une branche), pour `installer.rs` et `autostart.rs` |
+| `src/winutil.rs` | Ce que plusieurs modules demandent à Windows : SHA-256, dossiers système, PowerShell sans fenêtre (`run_script`, `quote`) |
 | `src/autostart.rs` | Le lancement avec Windows (clé `Run` de l'utilisateur) |
 | `src/installer.rs` | L'installation pour l'utilisateur (copie dans `%LOCALAPPDATA%\Programs\Bruitage`, raccourci du menu Démarrer, entrée de « Applications installées ») et `--uninstall` |
 | `src/update.rs` | La mise à jour : lecture de la dernière Release, téléchargement par étapes (`Stage`), vérification de la somme SHA-256, remplacement de l'exe (celui qui tourne passe en `.old`, Windows le permet) |
