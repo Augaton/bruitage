@@ -128,8 +128,9 @@ impl Cache {
     }
 
     /// After a decode: failures are dropped (a later try decodes again), and the least recently
-    /// used sounds go while the total is too large. Voices playing keep their own reference.
-    fn settle(&mut self) {
+    /// used sounds go while the total is over `limit` bytes. Voices playing keep their own
+    /// reference.
+    fn settle(&mut self, limit: usize) {
         self.entries
             .retain(|_, (cell, _)| !matches!(cell.get(), Some(Err(_))));
         let size = |cell: &Decoded| match cell.get() {
@@ -145,7 +146,7 @@ impl Cache {
             .collect();
         by_age.sort();
         for (_, path) in by_age {
-            if total <= CACHE_LIMIT_BYTES {
+            if total <= limit {
                 break;
             }
             total -= size(&self.entries[&path].0);
@@ -331,7 +332,7 @@ impl Engine {
         let result = cell
             .get_or_init(|| decode::decode(path).map(Arc::new))
             .clone();
-        lock(&self.cache).settle();
+        lock(&self.cache).settle(CACHE_LIMIT_BYTES);
         result
     }
 

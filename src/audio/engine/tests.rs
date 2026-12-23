@@ -722,3 +722,73 @@ fn a_panic_closes_the_streams_says_so_once_and_waits_for_the_next_configuration(
     thread.join().expect("the thread outlives the panic");
     assert_eq!(errors.load(Ordering::SeqCst), 1);
 }
+
+// ---------- Decoding cache ----------
+
+/// A cache entry whose decoding is over: `bytes` of PCM, or a failure.
+fn finish(cache: &mut Cache, path: &str, result: Result<usize, &str>) {
+    let cell = cache.get(path);
+    let result = result
+        .map(|bytes| Arc::new(Pcm::new(&vec![0.1; bytes / 2], 1.0)))
+        .map_err(String::from);
+    assert!(cell.set(result).is_ok(), "{path} was decoded twice");
+}
+
+fn kept(cache: &Cache) -> Vec<&str> {
+    let mut paths: Vec<&str> = cache.entries.keys().map(String::as_str).collect();
+    paths.sort_unstable();
+    paths
+}
+
+#[test]
+fn a_failed_decode_leaves_the_cache_so_that_the_next_try_decodes_again() {
+    let mut cache = Cache::default();
+    finish(&mut cache, "broken.mp3", Err("damaged"));
+    finish(&mut cache, "fine.mp3", Ok(2000));
+    cache.settle(usize::MAX);
+    assert_eq!(kept(&cache), ["fine.mp3"]);
+    assert!(
+        cache.get("broken.mp3").get().is_none(),
+        "a fresh cell to decode into"
+    );
+}
+
+#[test]
+fn a_sound_still_being_decoded_is_never_evicted() {
+    let mut cache = Cache::default();
+    let pending = cache.get("pending.mp3"); // the decoder holds this cell, nothing in it yet
+    finish(&mut cache, "done.mp3", Ok(2000));
+    cache.settle(0);
+    assert_eq!(
+        kept(&cache),
+        ["pending.mp3"],
+        "only the finished sound goes"
+    );
+    assert!(pending.get().is_none());
+}
+
+#[test]
+fn the_least_recently_used_sound_goes_first_whatever_the_order_of_arrival() {
+    let mut cache = Cache::default();
+    for path in ["a.mp3", "b.mp3", "c.mp3"] {
+        finish(&mut cache, path, Ok(2000));
+    }
+    cache.get("a.mp3"); // played again: now the newest, b is the oldest
+    cache.settle(4000);
+    assert_eq!(kept(&cache), ["a.mp3", "c.mp3"]);
+    // One more is too many: c is the next oldest, then the total fits.
+    cache.settle(3000);
+    assert_eq!(kept(&cache), ["a.mp3"]);
+}
+
+#[test]
+fn a_cache_at_its_limit_keeps_everything() {
+    let mut cache = Cache::default();
+    for path in ["a.mp3", "b.mp3"] {
+        finish(&mut cache, path, Ok(2000));
+    }
+    cache.settle(4000);
+    assert_eq!(kept(&cache), ["a.mp3", "b.mp3"]);
+    cache.settle(3999);
+    assert_eq!(kept(&cache), ["b.mp3"], "a is older");
+}
