@@ -415,7 +415,7 @@ Bruitage est écrit en Rust : [egui](https://github.com/emilk/egui) pour l'inter
 | Fichier | Rôle |
 |---|---|
 | `src/main.rs` | Démarrage, une seule instance à la fois |
-| `src/state.rs` | L'état de l'appli et ses actions (lecture, sauvegarde, raccourcis, filtre), partagés entre la fenêtre et le fil des raccourcis : un raccourci joue même fenêtre fermée |
+| `src/state.rs`, `src/state/` | L'état de l'appli et ses actions, partagés entre la fenêtre et le fil des raccourcis : un raccourci joue même fenêtre fermée. `state.rs` tient l'état, la sauvegarde et les raccourcis ; `state/` range le reste par sujet (lecture, audio et filtre, profils, bibliothèque, bibliothèque en ligne, mises à jour) |
 | `src/ui/` | L'interface : `mod.rs` la fenêtre, `sound_panel.rs` la colonne de droite, `bar.rs` la barre du bas, `panel.rs` la page Mixage et les bandes des sources, `mixer.rs` les bandes des sons et des sorties, `strips.rs` ce qu'elles ont en commun, `dialogs.rs` l'éditeur de son et les réglages, `widgets.rs` les pads et curseurs, `theme.rs` couleurs, polices et icône, `capture.rs` la saisie d'un raccourci, `tray.rs` l'icône de la zone de notification |
 | `src/audio/decode.rs` | Fichier vers PCM stéréo 48 kHz, silence de début coupé, gain d'égalisation |
 | `src/audio/mixer.rs` | Les voix, rendues par chaque sortie avec son propre curseur ; et ce que chaque sortie prend de chaque source (envois, solo, muet) |
