@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 use serde_json::Value;
 
 use crate::model::{Library, normalize_library};
+use crate::winutil::write_synced;
 
 pub const AUDIO_EXT: [&str; 10] = [
     "mp3", "wav", "ogg", "oga", "opus", "m4a", "aac", "flac", "webm", "aiff",
@@ -216,13 +217,14 @@ pub fn load_library() -> Loaded {
     }
 }
 
-/// Written to a temp file first, so a crash never leaves half a library.
+/// Written to a temp file first, and put on the disk before it replaces the library, so a crash
+/// or a power cut never leaves half a library.
 pub fn save_library(lib: &Library) -> io::Result<()> {
     let file = library_file();
     fs::create_dir_all(data_dir())?;
     let text = serde_json::to_string_pretty(lib).map_err(io::Error::other)?;
     let tmp = file.with_extension("json.tmp");
-    fs::write(&tmp, text)?;
+    write_synced(&tmp, text.as_bytes())?;
     fs::rename(&tmp, &file)
 }
 

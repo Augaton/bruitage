@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::link;
 use crate::relaunch;
-use crate::winutil::sha256;
+use crate::winutil::{sha256, write_synced};
 
 /// Where a release file can come from: this project's Releases, nowhere else.
 const ASSETS: &str = "https://github.com/Augaton/bruitage/releases/download/";
@@ -154,7 +154,7 @@ pub(crate) fn beside(path: &Path, suffix: &str) -> PathBuf {
 /// removes when it starts. Any failure leaves the running exe where it was.
 fn swap(current: &Path, target: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
     let staged = beside(target, ".new");
-    fs::write(&staged, bytes).map_err(|e| error("écriture du nouvel exe", e))?;
+    write_synced(&staged, bytes).map_err(|e| error("écriture du nouvel exe", e))?;
     put(current, target, &staged)
 }
 

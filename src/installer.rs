@@ -24,6 +24,7 @@ use crate::reg;
 use crate::relaunch;
 use crate::state::VERSION;
 use crate::update::{beside, rename};
+use crate::winutil::write_synced;
 
 /// On the command line: what Windows runs from its list of installed applications.
 pub const UNINSTALL: &str = "--uninstall";
@@ -185,7 +186,7 @@ fn install_steps(
     // Read and written, not copied: a copy carries along the mark "downloaded from the Internet"
     // (a stream of the file), and SmartScreen would ask again at each start of the installed exe.
     let bytes = fs::read(source).map_err(|e| format!("lecture de l’exe : {e}"))?;
-    fs::write(&staged, bytes).map_err(|e| format!("copie de l’exe : {e}"))?;
+    write_synced(&staged, &bytes).map_err(|e| format!("copie de l’exe : {e}"))?;
     if let Err(e) = rename(&staged, &exe) {
         let _ = fs::remove_file(&staged);
         return Err(format!(
