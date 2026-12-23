@@ -25,7 +25,6 @@ windows = { version = "0.62", features = [
   "Win32_Networking_WinHttp",
   "Win32_Security",
   "Win32_Security_Cryptography",
-  "Win32_Storage_FileSystem",
   "Win32_System_Com",
   "Win32_System_Com_StructuredStorage",
   "Win32_System_Diagnostics_ToolHelp",
@@ -40,6 +39,11 @@ windows = { version = "0.62", features = [
   "Win32_UI_WindowsAndMessaging",
 ] }
 windows-core = "0.62" # what #[implement] expands to
+
+[dev-dependencies]
+# Only a test of the installer reads a short path name (GetShortPathNameW): not worth the compile
+# time of this module in the exe.
+windows = { version = "0.62", features = ["Win32_Storage_FileSystem"] }
 
 [profile.release]
 lto = "thin"
