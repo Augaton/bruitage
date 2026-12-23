@@ -63,12 +63,15 @@ pub fn page(version: &str) -> String {
 }
 
 impl Release {
-    /// From the answer of `releases/latest`.
+    /// From the answer of `releases/latest`. A tag that is not a version (dotted numbers, a "v"
+    /// before them at most) is no release: the version names the exe that is written to disk.
     pub fn from_api(json: &Value) -> Option<Release> {
-        let version = json["tag_name"]
-            .as_str()?
-            .trim_start_matches('v')
-            .to_string();
+        let tag = json["tag_name"].as_str()?;
+        let version = tag.strip_prefix('v').unwrap_or(tag);
+        if !dotted(version) {
+            return None;
+        }
+        let version = version.to_string();
         let name = format!("Bruitage-{version}.exe");
         let asset = json["assets"]
             .as_array()
@@ -116,15 +119,18 @@ impl Asset {
     }
 }
 
+/// Numbers separated by dots, "0.10.28": what a version looks like.
+fn dotted(version: &str) -> bool {
+    version
+        .split('.')
+        .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// `Bruitage-0.10.28.exe`: the name the Release gives, which a download keeps.
 fn versioned(name: &str) -> bool {
     name.strip_prefix("Bruitage-")
         .and_then(|n| n.strip_suffix(".exe"))
-        .is_some_and(|v| {
-            !v.is_empty()
-                && v.split('.')
-                    .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-        })
+        .is_some_and(dotted)
 }
 
 /// Where the new exe goes: over the running one, or, when its name holds its version, next to it
@@ -333,6 +339,34 @@ mod tests {
             assert_eq!(release.asset, None, "{release:?}");
         }
         assert_eq!(Release::from_api(&serde_json::json!({})), None);
+    }
+
+    #[test]
+    fn a_tag_that_is_not_a_version_is_no_release() {
+        let asset = |v: &str| {
+            let name = format!("Bruitage-{v}.exe");
+            exe_asset(&name, &url(&name), 100, DIGEST)
+        };
+        for tag in [
+            "",
+            "v",
+            "vv0.10.29",
+            "0..1",
+            "0.10.",
+            "0.10.29-beta",
+            "+0.10",
+            "0.10.29/../x",
+            r"0.10.29\..\x",
+            "0.10.29 ",
+            "٣.1",
+        ] {
+            let json = api(tag, serde_json::json!([asset(tag.trim_start_matches('v'))]));
+            assert_eq!(Release::from_api(&json), None, "{tag:?}");
+        }
+        for (tag, version) in [("v0.10.29", "0.10.29"), ("0.10.29", "0.10.29"), ("v1", "1")] {
+            let release = Release::from_api(&api(tag, serde_json::json!([]))).unwrap();
+            assert_eq!(release.version, version);
+        }
     }
 
     #[test]
