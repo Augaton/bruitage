@@ -277,7 +277,7 @@ impl Core {
         if self.read(|l| {
             let s = &l.settings;
             (matches!(s.cable_device, Cable::Device(_)) && s.mic_enabled && s.mic_muted)
-                || s.extra_mics.iter().any(|m| m.muted)
+                || s.mix.extra_mics.iter().any(|m| m.muted)
         }) {
             self.toast("Un micro est coupé : page Mixage, « Mon micro »", false);
         }
@@ -608,8 +608,8 @@ impl Core {
     pub fn configure_audio(&self) {
         let s = self.read(|l| l.settings.clone());
         self.apply_levels(&s);
-        let noise = s.mic_noise_suppression.then_some(s.noise_strength);
-        self.engine.set_voice_options(noise, s.ducking);
+        let noise = s.mix.mic_noise_suppression.then_some(s.mix.noise_strength);
+        self.engine.set_voice_options(noise, s.mix.ducking);
         let (known, filtered) = {
             let filter = lock(&self.filter);
             let status = filter.status.as_ref();
@@ -623,8 +623,9 @@ impl Core {
         let extra_mics = if s.cable_device == Cable::Filter && !known {
             Vec::new()
         } else {
-            let strength = s.noise_strength;
-            s.extra_mics
+            let strength = s.mix.noise_strength;
+            s.mix
+                .extra_mics
                 .iter()
                 .map(|m| ExtraInput {
                     device: m.device.clone(),
@@ -652,21 +653,25 @@ impl Core {
     /// once. A muted source has the volume 0.
     fn apply_levels(&self, s: &Settings) {
         let live = |muted: bool, volume: f64| if muted { 0.0 } else { volume as f32 };
-        self.engine.set_bus_volume(MONITOR, s.monitor_volume as f32);
-        self.engine.set_bus_volume(CABLE, s.cable_volume as f32);
-        for (i, v) in s.out_volume.iter().enumerate() {
+        self.engine
+            .set_bus_volume(MONITOR, s.mix.monitor_volume as f32);
+        self.engine.set_bus_volume(CABLE, s.mix.cable_volume as f32);
+        for (i, v) in s.mix.out_volume.iter().enumerate() {
             self.engine.set_bus_volume(FIRST_ADDED + i, *v as f32);
         }
         self.engine
-            .set_output_volumes(s.bus_volume.map(|v| v as f32));
-        self.engine.set_mic_volume(live(s.mic_muted, s.mic_volume));
+            .set_output_volumes(s.mix.bus_volume.map(|v| v as f32));
+        self.engine
+            .set_mic_volume(live(s.mic_muted, s.mix.mic_volume));
         let volumes: Vec<f32> = s
+            .mix
             .extra_mics
             .iter()
             .map(|m| live(m.muted, m.volume))
             .collect();
         self.engine.set_extra_volumes(&volumes);
-        self.engine.set_app_volume(live(s.app_muted, s.app_volume));
+        self.engine
+            .set_app_volume(live(s.app_muted, s.mix.app_volume));
         self.engine.set_routes(s.routes());
     }
 

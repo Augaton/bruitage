@@ -220,7 +220,7 @@ impl App {
             Sending::SoundsOff => {
                 if primary(ui, "Les envoyer aux autres").clicked() {
                     self.core
-                        .edit(|lib| lib.settings.sounds_sends.set(CABLE, true));
+                        .edit(|lib| lib.settings.mix.sounds_sends.set(CABLE, true));
                     self.core.save();
                     self.core.configure_audio();
                 }

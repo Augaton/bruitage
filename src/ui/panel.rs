@@ -108,7 +108,7 @@ impl App {
             &status.outputs,
         );
         let muted = self.core.engine.output_muted()[CABLE];
-        refined(state, lib.settings.sounds_sends.has(CABLE), muted)
+        refined(state, lib.settings.mix.sounds_sends.has(CABLE), muted)
     }
 
     /// The mixing console, a page of its own, as Voicemod lays it out: three cards, the inputs,
@@ -325,7 +325,8 @@ impl App {
         let mut solo_asked: Option<(usize, bool)> = None;
 
         // Your voice, as Bruitage mixes it in.
-        let (mut muted, mut volume, mut voice_sends) = (s.mic_muted, s.mic_volume, s.mic_sends);
+        let (mut muted, mut volume, mut voice_sends) =
+            (s.mic_muted, s.mix.mic_volume, s.mix.mic_sends);
         if s.cable_device != Cable::Filter && s.mic_enabled {
             let device = if s.mic_device.label.is_empty() {
                 "Micro par défaut de Windows"
@@ -354,7 +355,7 @@ impl App {
             }
         }
 
-        let mut mics = s.extra_mics.clone();
+        let mut mics = s.mix.extra_mics.clone();
         let (mut remove, mut added) = (None, false);
         for (i, m) in mics.iter_mut().enumerate() {
             let name = if m.device.label.is_empty() {
@@ -439,10 +440,10 @@ impl App {
         // rebuilt. A volume or a mute rebuilds nothing.
         let rebuild = added
             || remove.is_some()
-            || voice_sends != s.mic_sends
+            || voice_sends != s.mix.mic_sends
             || mics
                 .iter()
-                .zip(&s.extra_mics)
+                .zip(&s.mix.extra_mics)
                 .any(|(now, before)| now.noise != before.noise || now.sends != before.sends);
         if let Some(i) = remove {
             mics.remove(i);
@@ -451,17 +452,17 @@ impl App {
                 self.core.engine.set_solo(STRIP_EXTRA + k, false);
             }
         }
-        if mics == s.extra_mics
-            && (muted, volume, voice_sends) == (s.mic_muted, s.mic_volume, s.mic_sends)
+        if mics == s.mix.extra_mics
+            && (muted, volume, voice_sends) == (s.mic_muted, s.mix.mic_volume, s.mix.mic_sends)
         {
             return;
         }
         let volume = (volume * 100.0).round() / 100.0;
         self.core.change(|lib| {
             lib.settings.mic_muted = muted;
-            lib.settings.mic_volume = volume;
-            lib.settings.mic_sends = voice_sends;
-            lib.settings.extra_mics = mics;
+            lib.settings.mix.mic_volume = volume;
+            lib.settings.mix.mic_sends = voice_sends;
+            lib.settings.mix.extra_mics = mics;
         });
         if rebuild {
             self.core.configure_audio();
@@ -473,7 +474,7 @@ impl App {
     /// Whether your voice is cleaned of the noise around you: one click to change.
     fn noise_row(&mut self, ui: &mut Ui, lib: &Library) {
         let s = &lib.settings;
-        let mut on = s.mic_noise_suppression;
+        let mut on = s.mix.mic_noise_suppression;
         // With a virtual cable, nothing to clean if your voice is not mixed in.
         let applies = match &s.cable_device {
             Cable::Filter => true,
@@ -499,7 +500,7 @@ impl App {
             .inner;
         if changed {
             self.core
-                .edit(|lib| lib.settings.mic_noise_suppression = on);
+                .edit(|lib| lib.settings.mix.mic_noise_suppression = on);
             self.core.save();
             self.core.configure_audio();
         }
@@ -511,14 +512,14 @@ impl App {
         let shared = self.core.app_source();
         let s = &lib.settings;
         // Captured only while it goes to an output that runs.
-        let can_send = (0..BUSES).any(|b| s.app_sends.has(b) && status.running[b]);
-        let (exist, mut sends) = (s.outputs(), s.app_sends);
+        let can_send = (0..BUSES).any(|b| s.mix.app_sends.has(b) && status.running[b]);
+        let (exist, mut sends) = (s.outputs(), s.mix.app_sends);
         strip_frame(ui, STRIP_INNER, |ui| match &shared {
             Some(exe) => self.replay_live(ui, lib, status, exe, exist, &mut sends),
             None => self.replay_choice(ui, can_send, exist, &mut sends),
         });
-        if sends != s.app_sends {
-            self.core.change(|lib| lib.settings.app_sends = sends);
+        if sends != s.mix.app_sends {
+            self.core.change(|lib| lib.settings.mix.app_sends = sends);
             // Captured only while it goes somewhere that runs: the capture may start or stop.
             self.core.configure_audio();
         }
@@ -620,7 +621,7 @@ impl App {
             }
         });
         send_buttons(ui, sends, exist, "L’appli");
-        let mut v = lib.settings.app_volume as f32;
+        let mut v = lib.settings.mix.app_volume as f32;
         let muted = lib.settings.app_muted;
         let tip = if muted {
             "Remettre l’appli"
@@ -638,7 +639,7 @@ impl App {
         if moved {
             let v = (v * 100.0).round() / 100.0;
             self.core
-                .change(|lib| lib.settings.app_volume = f64::from(v));
+                .change(|lib| lib.settings.mix.app_volume = f64::from(v));
             self.core.refresh_levels();
         }
         if mute {

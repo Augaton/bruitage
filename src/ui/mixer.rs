@@ -56,7 +56,7 @@ impl App {
         let mut visible = [false; STRIPS];
         visible[STRIP_SOUNDS] = true;
         visible[STRIP_VOICE] = somewhere && s.mic_enabled && s.cable_device != Cable::Filter;
-        for i in 0..s.extra_mics.len() {
+        for i in 0..s.mix.extra_mics.len() {
             visible[STRIP_EXTRA + i] = somewhere;
         }
         visible[STRIP_APP] = self.core.app_source().is_some();
@@ -90,12 +90,12 @@ impl App {
         let exist = s.outputs();
         let buses: Vec<usize> = (0..BUSES).filter(|&b| exist.has(b)).collect();
         let solo = self.core.engine.solo()[STRIP_SOUNDS];
-        let mut sends = s.sounds_sends;
+        let mut sends = s.mix.sounds_sends;
         let mut levels: [f32; BUSES] = std::array::from_fn(|bus| {
             (match bus {
-                MONITOR => s.monitor_volume,
-                CABLE => s.cable_volume,
-                _ => s.out_volume[bus - FIRST_ADDED],
+                MONITOR => s.mix.monitor_volume,
+                CABLE => s.mix.cable_volume,
+                _ => s.mix.out_volume[bus - FIRST_ADDED],
             }) as f32
         });
         let (mut clicked, mut dragged, mut soloed) = (false, false, false);
@@ -160,10 +160,10 @@ impl App {
         let round = |v: f32| f64::from((v * 100.0).round() / 100.0);
         self.core.change(|lib| {
             let s = &mut lib.settings;
-            s.sounds_sends = sends;
-            s.monitor_volume = round(levels[MONITOR]);
-            s.cable_volume = round(levels[CABLE]);
-            for (i, v) in s.out_volume.iter_mut().enumerate() {
+            s.mix.sounds_sends = sends;
+            s.mix.monitor_volume = round(levels[MONITOR]);
+            s.mix.cable_volume = round(levels[CABLE]);
+            for (i, v) in s.mix.out_volume.iter_mut().enumerate() {
                 *v = round(levels[FIRST_ADDED + i]);
             }
         });
@@ -177,7 +177,7 @@ impl App {
         let s = &lib.settings;
         let exist = s.outputs();
         let muted = self.core.engine.output_muted();
-        let mut volumes: [f32; BUSES] = s.bus_volume.map(|v| v as f32);
+        let mut volumes: [f32; BUSES] = s.mix.bus_volume.map(|v| v as f32);
         let (mut dragged, mut toggled, mut removed) = (false, None, None);
         for bus in (0..BUSES).filter(|&b| exist.has(b)) {
             let device = output_device(s, status, bus);
@@ -225,7 +225,7 @@ impl App {
         }
         if dragged {
             self.core.change(|lib| {
-                for (v, new) in lib.settings.bus_volume.iter_mut().zip(volumes) {
+                for (v, new) in lib.settings.mix.bus_volume.iter_mut().zip(volumes) {
                     *v = f64::from((new * 100.0).round() / 100.0);
                 }
             });

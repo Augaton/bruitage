@@ -1063,15 +1063,15 @@ impl App {
                         device_combo(ui, "mic", &mut s.mic_device, &status.inputs, "Micro par défaut de Windows");
                         rule(ui);
                     }
-                    toggle_row(ui, &mut s.mic_noise_suppression, "Réduire le bruit de ma voix", "Ventilateur, clavier, souffle.");
-                    if s.mic_noise_suppression {
-                        let effect = match s.noise_strength {
+                    toggle_row(ui, &mut s.mix.mic_noise_suppression, "Réduire le bruit de ma voix", "Ventilateur, clavier, souffle.");
+                    if s.mix.mic_noise_suppression {
+                        let effect = match s.mix.noise_strength {
                             0 => "Le bruit est atténué, le micro reste toujours ouvert. 20 ms de retard.",
                             1 => "Le micro se ferme quand tu ne parles pas. 60 ms de retard.",
                             _ => "Se ferme aussi sur le clavier et le souffle. Baisse d’un cran si ta voix est coupée. 60 ms de retard.",
                         };
                         field_label(ui, "Force");
-                        segmented(ui, &mut s.noise_strength, &["Douce", "Moyenne", "Forte"], "Force de la réduction de bruit");
+                        segmented(ui, &mut s.mix.noise_strength, &["Douce", "Moyenne", "Forte"], "Force de la réduction de bruit");
                         hint(ui, effect);
                         if filter {
                             if filter_status.as_ref().is_some_and(|st| st.outdated) {
@@ -1082,7 +1082,7 @@ impl App {
                         }
                     }
                     rule(ui);
-                    toggle_row(ui, &mut s.ducking, "Baisser les sons et l’appli rejouée quand je parle", "");
+                    toggle_row(ui, &mut s.mix.ducking, "Baisser les sons et l’appli rejouée quand je parle", "");
                 });
 
                 group(ui, "Lecture des sons", "Ce que tu entends, et ce qui se passe quand tu lances un son.");
@@ -1193,9 +1193,9 @@ impl App {
                 || s.cable_device != before.cable_device
                 || s.mic_device != before.mic_device
                 || s.mic_enabled != before.mic_enabled
-                || s.mic_noise_suppression != before.mic_noise_suppression
-                || s.noise_strength != before.noise_strength
-                || s.ducking != before.ducking;
+                || s.mix.mic_noise_suppression != before.mix.mic_noise_suppression
+                || s.mix.noise_strength != before.mix.noise_strength
+                || s.mix.ducking != before.mix.ducking;
             let hotkeys = s.hotkeys != before.hotkeys;
             let to_filter = s.cable_device == Cable::Filter && before.cable_device != Cable::Filter;
             self.core.engine.set_normalize(s.normalize);

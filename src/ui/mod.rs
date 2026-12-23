@@ -1736,7 +1736,7 @@ impl eframe::App for App {
             || self.out_meters.iter().any(|&m| m > 0.0);
         if moving || speaking || self.capture.is_some() {
             ctx.request_repaint_after(Duration::from_millis(33));
-        } else if status.app || status.mic || !snap.lib.settings.extra_mics.is_empty() {
+        } else if status.app || status.mic || !snap.lib.settings.mix.extra_mics.is_empty() {
             // A captured application or an added microphone may make sound at any time: look
             // now and then.
             ctx.request_repaint_after(Duration::from_millis(200));
