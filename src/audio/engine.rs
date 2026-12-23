@@ -150,21 +150,49 @@ const MIC_FAILED: usize = BUSES;
 const APP_FAILED: usize = BUSES + 1;
 const FAILURES: usize = BUSES + 2;
 
+/// A level (0..1) that the audio threads raise and the window reads: the highest one since the
+/// last read. A float that is not negative orders like its bits, which is what lets an atomic
+/// keep the maximum without a lock.
+#[derive(Default)]
+struct Peak(AtomicU32);
+
+impl Peak {
+    /// Raises it to `level` if that is higher. A level that is not above 0 (silence, a NaN from
+    /// a misbehaving device, a negative number) changes nothing: by its bits, a NaN or a -0.0
+    /// would stay on top of every real level until the next read.
+    fn raise(&self, level: f32) {
+        if level > 0.0 {
+            self.0.fetch_max(level.to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    /// The highest level since the last call; it starts again from 0.
+    fn take(&self) -> f32 {
+        f32::from_bits(self.0.swap(0, Ordering::Relaxed))
+    }
+
+    /// The same, without starting again.
+    #[cfg(test)]
+    fn peek(&self) -> f32 {
+        f32::from_bits(self.0.load(Ordering::Relaxed))
+    }
+}
+
 #[derive(Clone)]
 struct Shared {
     mixer: Arc<Mutex<Mixer>>,
-    levels: Arc<[AtomicU32; BUSES]>, // peak since last read, as f32 bits
-    filter_live: Arc<AtomicU32>,     // 0 not loaded, 1 idle, else the microphone's rate
+    levels: Arc<[Peak; BUSES]>,  // what left each output since last read
+    filter_live: Arc<AtomicU32>, // 0 not loaded, 1 idle, else the microphone's rate
     status: Arc<Mutex<Status>>,
     failed: [Arc<AtomicBool>; FAILURES], // each output's, the microphones', the application's
     mic: Arc<Fan>,
-    mic_level: Arc<AtomicU32>, // the main microphone's level since last read, as f32 bits
+    mic_level: Arc<Peak>, // the main microphone's level since last read
     extras: [Arc<Fan>; MAX_EXTRA_MICS], // the added microphones
-    extra_levels: Arc<[AtomicU32; MAX_EXTRA_MICS]>, // each one's level since last read, as f32 bits
-    sounds_level: Arc<AtomicU32>, // the sounds' level since last read, as f32 bits
-    app: Arc<Fan>,             // the captured application, mixed down like your voice
-    app_level: Arc<AtomicU32>, // its level since last read, as f32 bits
-    listen: Arc<Fan>,          // what the others receive, recorded back for your headphones
+    extra_levels: Arc<[Peak; MAX_EXTRA_MICS]>, // each one's level since last read
+    sounds_level: Arc<Peak>, // the sounds' level since last read
+    app: Arc<Fan>,        // the captured application, mixed down like your voice
+    app_level: Arc<Peak>, // its level since last read
+    listen: Arc<Fan>,     // what the others receive, recorded back for your headphones
     history: Arc<Mutex<VecDeque<f32>>>, // the captured application's last seconds, stereo
     events: Events,
 }
@@ -435,14 +463,12 @@ impl Engine {
 
     /// The main microphone's level (0..1) since the last call.
     pub fn take_mic_level(&self) -> f32 {
-        f32::from_bits(self.shared.mic_level.swap(0, Ordering::Relaxed))
+        self.shared.mic_level.take()
     }
 
     /// Each added microphone's level (0..1) since the last call.
     pub fn take_extra_levels(&self) -> [f32; MAX_EXTRA_MICS] {
-        std::array::from_fn(|i| {
-            f32::from_bits(self.shared.extra_levels[i].swap(0, Ordering::Relaxed))
-        })
+        std::array::from_fn(|i| self.shared.extra_levels[i].take())
     }
 
     pub fn set_voice_options(&self, denoise: Option<u8>, ducking: bool) {
@@ -490,12 +516,12 @@ impl Engine {
 
     /// The sounds' level (0..1) since the last call.
     pub fn take_sounds_level(&self) -> f32 {
-        f32::from_bits(self.shared.sounds_level.swap(0, Ordering::Relaxed))
+        self.shared.sounds_level.take()
     }
 
     /// The captured application's level (0..1) since the last call.
     pub fn take_app_level(&self) -> f32 {
-        f32::from_bits(self.shared.app_level.swap(0, Ordering::Relaxed))
+        self.shared.app_level.take()
     }
 
     /// The last seconds of the captured application, 48 kHz stereo; empty when none is.
@@ -505,7 +531,7 @@ impl Engine {
 
     /// Peak level (0..1) that left the output since the last call.
     pub fn take_level(&self, bus: usize) -> f32 {
-        f32::from_bits(self.shared.levels[bus].swap(0, Ordering::Relaxed))
+        self.shared.levels[bus].take()
     }
 
     pub fn filter_live(&self) -> FilterLive {
@@ -1106,14 +1132,14 @@ struct BusDsp {
     bus: usize,
     rate: u32,
     mixer: Arc<Mutex<Mixer>>,
-    levels: Arc<[AtomicU32; BUSES]>,
+    levels: Arc<[Peak; BUSES]>,
     mic: Option<Feed>, // None with the filter: your voice is not Bruitage's to mix in
-    mic_level: Arc<AtomicU32>,
+    mic_level: Arc<Peak>,
     extras: Vec<Feed>, // the added microphones
-    extra_levels: Arc<[AtomicU32; MAX_EXTRA_MICS]>,
-    sounds_level: Arc<AtomicU32>,
+    extra_levels: Arc<[Peak; MAX_EXTRA_MICS]>,
+    sounds_level: Arc<Peak>,
     app: Feed,
-    app_level: Arc<AtomicU32>,
+    app_level: Arc<Peak>,
     ducker: Ducker,
     listen: Option<Feed>, // headphones only
     master: f32,
@@ -1260,8 +1286,7 @@ impl BusDsp {
         // The level of the sounds is read before their volume, like a microphone's.
         let sum: f32 = self.mix.iter().map(|s| s * s).sum();
         let level = (sum / self.mix.len().max(1) as f32).sqrt();
-        self.sounds_level
-            .fetch_max(level.to_bits(), Ordering::Relaxed);
+        self.sounds_level.raise(level);
         // The volume of the sounds first: it must not change what is added after.
         for f in self.mix.as_chunks_mut::<2>().0 {
             self.master += (t.sounds - self.master) * smooth;
@@ -1269,14 +1294,14 @@ impl BusDsp {
             f[1] *= self.master;
         }
         let level = self.app.pull(frames, self.rate);
-        self.app_level.fetch_max(level.to_bits(), Ordering::Relaxed);
+        self.app_level.raise(level);
         self.app.add(&mut self.mix, t.app, self.rate);
         // Your voice: from the cable's microphone, or as the filter hears it. Added after the
         // lowering, which it never undergoes.
         let mut voice = match &mut self.mic {
             Some(feed) => {
                 let level = feed.pull(frames, self.rate);
-                self.mic_level.fetch_max(level.to_bits(), Ordering::Relaxed);
+                self.mic_level.raise(level);
                 // Muted, or not sent here, it does not lower the sounds either.
                 if t.voice > 0.0 { level } else { 0.0 }
             }
@@ -1285,7 +1310,7 @@ impl BusDsp {
         // Whoever speaks lowers the sounds, unless muted: the level is read before the volume.
         for (i, feed) in self.extras.iter_mut().enumerate() {
             let level = feed.pull(frames, self.rate);
-            self.extra_levels[i].fetch_max(level.to_bits(), Ordering::Relaxed);
+            self.extra_levels[i].raise(level);
             if t.extras[i] > 0.0 {
                 voice = voice.max(level);
             }
@@ -1348,8 +1373,7 @@ impl BusDsp {
                 f[2..].fill(0.0);
             }
         }
-        // Positive floats order like their bits.
-        self.levels[self.bus].fetch_max(peak_out.to_bits(), Ordering::Relaxed);
+        self.levels[self.bus].raise(peak_out);
     }
 }
 
@@ -1717,6 +1741,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_peak_keeps_the_highest_level_until_it_is_read() {
+        let peak = Peak::default();
+        assert_eq!(peak.take(), 0.0);
+        for level in [0.2, 0.7, 0.1] {
+            peak.raise(level);
+        }
+        assert_eq!(peak.peek(), 0.7);
+        assert_eq!(peak.take(), 0.7);
+        assert_eq!(peak.take(), 0.0, "read once, then it starts again");
+    }
+
+    #[test]
+    fn a_level_that_is_not_above_zero_never_sticks_on_top() {
+        let peak = Peak::default();
+        peak.raise(0.3);
+        for odd in [f32::NAN, -0.0, -0.5, 0.0, f32::NEG_INFINITY] {
+            peak.raise(odd);
+        }
+        assert_eq!(peak.take(), 0.3);
+        // On its own, a NaN is silence, not a level to show.
+        peak.raise(f32::NAN);
+        assert_eq!(peak.take(), 0.0);
+    }
+
+    #[test]
     fn a_silent_application_leaves_silence_in_the_history() {
         assert_eq!(silence_in(Duration::from_millis(10), 960), 0);
         assert_eq!(silence_in(Duration::from_secs(1), 960), 96000 - 960);
@@ -1879,7 +1928,7 @@ mod tests {
         dsp.render(&mut out, 2);
         assert!(out.iter().all(|s| s.abs() <= LIMIT + 1e-6));
         assert!((out[100] - LIMIT).abs() < 1e-3);
-        let level = f32::from_bits(sh.levels[MONITOR].load(Ordering::Relaxed));
+        let level = sh.levels[MONITOR].peek();
         assert!((level - LIMIT).abs() < 1e-3);
     }
 
@@ -2003,11 +2052,7 @@ mod tests {
         assert!((out[958] - 0.35).abs() < 1e-3, "{}", out[958]);
         assert!((out[959] - 0.35).abs() < 1e-3);
         // Every added microphone's level is measured before its volume, the muted one's too.
-        let levels: Vec<f32> = sh
-            .extra_levels
-            .iter()
-            .map(|l| f32::from_bits(l.load(Ordering::Relaxed)))
-            .collect();
+        let levels: Vec<f32> = sh.extra_levels.iter().map(Peak::peek).collect();
         assert!((levels[0] - 0.2).abs() < 1e-3 && (levels[1] - 0.1).abs() < 1e-3);
         assert!((levels[2] - 0.3).abs() < 1e-3 && levels[3] == 0.0);
     }
@@ -2072,7 +2117,7 @@ mod tests {
         let mut dsp = BusDsp::new(CABLE, RATE, &sh, true);
         let out = feed_blocks(&[(&sh.mic, 0.2)], &mut dsp, 40);
         assert!((out[958] - 0.4).abs() < 1e-2, "sounds whole: {}", out[958]);
-        let level = f32::from_bits(sh.mic_level.load(Ordering::Relaxed));
+        let level = sh.mic_level.peek();
         assert!((level - 0.2).abs() < 1e-3, "the meter still moves: {level}");
         // Back on, it speaks over them again.
         lock(&sh.mixer).mic_volume = 1.0;
@@ -2185,10 +2230,10 @@ mod tests {
         assert!((out[1][958] - 0.1).abs() < 1e-3);
         // Sent back to nobody, the level still shows: its meter does not lie about the micro.
         lock(&sh.mixer).routes.voice = Sends::NONE;
-        sh.mic_level.store(0, Ordering::Relaxed);
+        sh.mic_level.take();
         let out = feed_each(&[(&sh.mic, 0.1)], &mut [&mut mine, &mut theirs], 30);
         assert!(out[1][958].abs() < 1e-3, "{}", out[1][958]);
-        assert!((f32::from_bits(sh.mic_level.load(Ordering::Relaxed)) - 0.1).abs() < 1e-3);
+        assert!((sh.mic_level.peek() - 0.1).abs() < 1e-3);
     }
 
     #[test]
@@ -2248,9 +2293,9 @@ mod tests {
         // Muted, it is silent and its meter says so; the volume it had is kept.
         lock(&sh.mixer).bus_muted[CABLE] = true;
         at(&mut theirs);
-        sh.levels[CABLE].store(0, Ordering::Relaxed);
+        sh.levels[CABLE].take();
         assert!(at(&mut theirs).abs() < 1e-4);
-        assert!(f32::from_bits(sh.levels[CABLE].load(Ordering::Relaxed)) < 1e-4);
+        assert!(sh.levels[CABLE].peek() < 1e-4);
         lock(&sh.mixer).bus_muted[CABLE] = false;
         assert!((at(&mut theirs) - 0.2).abs() < 1e-3);
     }
@@ -2282,7 +2327,7 @@ mod tests {
         assert!((out[0][958] - 0.05).abs() < 1e-3, "{}", out[0][958]);
         // The others hear all three.
         assert!((out[1][958] - 0.45).abs() < 1e-3, "{}", out[1][958]);
-        assert!(f32::from_bits(sh.app_level.load(Ordering::Relaxed)) > 0.04);
+        assert!(sh.app_level.peek() > 0.04);
     }
 
     #[test]
