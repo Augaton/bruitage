@@ -2,6 +2,7 @@
 // even while the window is minimized and draws nothing.
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SendError, Sender};
@@ -167,6 +168,12 @@ fn upload(server: &Server, sound: &Sound, audio: &[u8]) -> Result<(), String> {
 
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What `work` gives, or None if it panicked. For the threads that hold a flag (a check, an
+/// installation under way) until they end: a panic must not leave them dead with it still up.
+fn unwinding<T>(work: impl FnOnce() -> T) -> Option<T> {
+    catch_unwind(AssertUnwindSafe(work)).ok()
 }
 
 impl Core {
@@ -1501,7 +1508,7 @@ impl Core {
         }
         let core = self.clone();
         thread::spawn(move || {
-            core.check_update(true);
+            let _ = unwinding(|| core.check_update(true));
             core.checking.store(false, Ordering::SeqCst);
             core.repaint();
         });
@@ -1534,10 +1541,13 @@ impl Core {
         let core = self.clone();
         thread::spawn(move || {
             let told = core.clone();
-            let result = update::install(&release, &move |stage| {
-                *lock(&told.stage) = Some(stage);
-                told.repaint();
-            });
+            let result = unwinding(|| {
+                update::install(&release, &move |stage| {
+                    *lock(&told.stage) = Some(stage);
+                    told.repaint();
+                })
+            })
+            .unwrap_or_else(|| Err("Mise à jour impossible : erreur inattendue".into()));
             match result {
                 Ok(()) => core.restart.store(true, Ordering::SeqCst), // stays busy until it closes
                 Err(e) => {
@@ -1559,13 +1569,16 @@ impl Core {
         }
         let core = self.clone();
         thread::spawn(move || {
-            let done = crate::installer::install()
-                .map_err(|e| format!("Installation impossible : {e}"))
-                .and_then(|exe| {
-                    crate::relaunch::into(&exe).map_err(|e| {
-                        format!("Bruitage est installé, mais la relance a échoué ({e}) : ouvre-le depuis le menu Démarrer.")
+            let done = unwinding(|| {
+                crate::installer::install()
+                    .map_err(|e| format!("Installation impossible : {e}"))
+                    .and_then(|exe| {
+                        crate::relaunch::into(&exe).map_err(|e| {
+                            format!("Bruitage est installé, mais la relance a échoué ({e}) : ouvre-le depuis le menu Démarrer.")
+                        })
                     })
-                });
+            })
+            .unwrap_or_else(|| Err("Installation impossible : erreur inattendue".into()));
             match done {
                 Ok(()) => core.restart.store(true, Ordering::SeqCst),
                 Err(e) => {

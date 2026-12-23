@@ -1667,7 +1667,11 @@ impl FilterFeed {
                         m.voice = r.voice();
                     }
                     while done + FILTER_BLOCK as u64 <= due {
-                        dsp.render(&mut block, 2);
+                        // As in the output callback: a panic would end this thread, and the
+                        // microphone would be left without its filter. Silence instead.
+                        if catch_unwind(AssertUnwindSafe(|| dsp.render(&mut block, 2))).is_err() {
+                            block.fill(0.0);
+                        }
                         if let Some(r) = ring.as_mut().filter(|r| r.ready()) {
                             r.write(&block);
                         }

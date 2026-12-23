@@ -2,6 +2,7 @@
 // and later): only that application and its child processes, whatever output it uses.
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -364,13 +365,21 @@ pub fn start(
         .name("capture appli".into())
         .spawn(move || {
             let mut ready = Some(ready); // taken once the capture runs
-            if let Err(e) = unsafe { run(pid, &mut push, &quit, &mut ready) } {
-                // A failure to start is told to `start` alone: raising `failed` too would
-                // have the audio thread try again, and fail again, every two seconds.
-                match ready {
-                    Some(r) => drop(r.send(Err(e.message()))),
-                    None => failed.store(true, Ordering::Relaxed),
-                }
+            // A panic would end this thread with `failed` never raised: the application would
+            // stay sent with nothing coming in, and nothing would rebuild the capture.
+            let outcome = catch_unwind(AssertUnwindSafe(|| unsafe {
+                run(pid, &mut push, &quit, &mut ready)
+            }));
+            let error = match outcome {
+                Ok(Ok(())) => return,
+                Ok(Err(e)) => e.message(),
+                Err(_) => "erreur inattendue".to_string(),
+            };
+            // A failure to start is told to `start` alone: raising `failed` too would
+            // have the audio thread try again, and fail again, every two seconds.
+            match ready {
+                Some(r) => drop(r.send(Err(error))),
+                None => failed.store(true, Ordering::Relaxed),
             }
         })
         .map_err(|e| e.to_string())?;
