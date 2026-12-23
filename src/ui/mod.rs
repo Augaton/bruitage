@@ -278,15 +278,7 @@ impl App {
 
     /// No dialog open, no text being typed: the window's own shortcuts may act.
     fn idle(&self, ctx: &Context) -> bool {
-        self.editor.is_none()
-            && !self.settings
-            && !self.update_open
-            && self.confirm.is_none()
-            && self.link.is_none()
-            && self.category_hotkey.is_none()
-            && self.profile.is_none()
-            && self.capture.is_none()
-            && ctx.memory(|m| m.focused().is_none())
+        !self.dialog_open() && ctx.memory(|m| m.focused().is_none())
     }
 
     /// The sounds shown, filtered and sorted again only when the library or the view changed.
@@ -1263,8 +1255,7 @@ impl App {
         } else if self.view == View::Favorites {
             (
                 "Aucun favori".to_string(),
-                "Coche « Favori » dans la fenêtre d’un son (bouton ••• ou clic droit sur le son)."
-                    .to_string(),
+                "Coche « Favori » dans la fenêtre d’un son (bouton ••• ou clic droit sur le son).".to_string(),
             )
         } else {
             ("Catégorie vide".to_string(), "Glisse des fichiers sur cette vue, ou coche cette catégorie dans la fenêtre d’un son.".to_string())

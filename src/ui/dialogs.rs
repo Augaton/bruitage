@@ -483,14 +483,19 @@ impl App {
         }
     }
 
-    /// A dialog is open: it covers the middle of the window.
+    /// A dialog is open, or a hotkey is being typed: it covers the middle of the window, the
+    /// window's own shortcuts stay out of it and the toasts step aside. Every window `dialogs`
+    /// draws is in this list.
     pub(super) fn dialog_open(&self) -> bool {
         self.editor.is_some()
             || self.settings
+            || self.update_open
+            || self.confirm.is_some()
             || self.link.is_some()
             || self.category_hotkey.is_some()
-            || self.confirm.is_some()
+            || self.profile.is_some()
             || self.app_picker
+            || self.capture.is_some()
     }
 
     fn escape(&self, ctx: &Context) -> bool {
