@@ -1,14 +1,13 @@
 // The update, as a window of its own: what a click on "Mettre à jour" says it will do, and once
 // it is going, how far it is (the download, the check, the replacing, the restart). It only draws:
 // the update itself is `update::install`, which `Core::install_update` runs in the background.
-use eframe::egui::{
-    self, Align, Button, Color32, Context, Label, Layout, Margin, RichText, Sense, Spinner, Stroke,
-    Ui, vec2,
-};
+use eframe::egui::{Align, Button, Context, Label, Layout, RichText, Ui};
 
 use super::App;
 use super::theme::*;
-use super::widgets::{hint, modal, primary};
+use super::widgets::{
+    StepState, error_box, fill_bar, glyph, hint, modal, primary, round_icon, step_row,
+};
 use crate::state::{VERSION, lock};
 use crate::update::Stage;
 
@@ -67,13 +66,6 @@ fn megabytes(got: usize, total: usize) -> String {
     format!("{} / {} Mo", mo(got), mo(total))
 }
 
-fn tick(ui: &mut Ui, ink: Color32, icon: &str) {
-    ui.add_sized(
-        vec2(20.0, 20.0),
-        Label::new(RichText::new(icon).font(icon_font(12.0)).color(ink)),
-    );
-}
-
 /// The window. While the update runs it cannot be closed: the app closes by itself at the end.
 pub(super) fn dialog(ctx: &Context, view: &View) -> Ask {
     let mut ask = Ask::Nothing;
@@ -82,16 +74,7 @@ pub(super) fn dialog(ctx: &Context, view: &View) -> Ask {
         ui.spacing_mut().item_spacing.y = 8.0;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 14.0;
-            let (badge, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
-            ui.painter()
-                .circle_filled(badge.center(), 22.0, ACCENT_SOFT);
-            ui.painter().text(
-                badge.center(),
-                egui::Align2::CENTER_CENTER,
-                I_UPDATE,
-                icon_font(20.0),
-                ACCENT,
-            );
+            round_icon(ui, 44.0, I_UPDATE, 20.0, ACCENT);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let title = if view.stage.is_some() {
@@ -136,22 +119,14 @@ fn ask_page(ui: &mut Ui, view: &View, ask: &mut Ask) {
             "Le fichier est vérifié avant d’être installé : sa somme de contrôle doit être celle que GitHub publie.",
         ] {
             ui.horizontal_top(|ui| {
-                tick(ui, OK, I_CHECK);
+                glyph(ui, I_CHECK, OK);
                 ui.add(Label::new(RichText::new(line).color(TEXT_2)).wrap());
             });
         }
     }
     if let Some(error) = view.error {
         ui.add_space(6.0);
-        egui::Frame::new()
-            .fill(WELL)
-            .stroke(Stroke::new(1.0, DANGER))
-            .corner_radius(RADIUS)
-            .inner_margin(Margin::symmetric(12, 9))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.add(Label::new(RichText::new(error).color(TEXT)).wrap());
-            });
+        error_box(ui, error);
     }
     ui.add_space(10.0);
     ui.horizontal(|ui| {
@@ -183,31 +158,14 @@ fn ask_page(ui: &mut Ui, view: &View, ask: &mut Ask) {
 
 fn progress_page(ui: &mut Ui, stage: Stage) {
     let now = step_of(stage);
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 8.0), Sense::hover());
-    ui.painter().rect_filled(rect, 4, WELL);
-    let mut filled = rect;
-    filled.set_width(rect.width() * fraction(stage));
-    ui.painter().rect_filled(filled, 4, ACCENT);
+    fill_bar(ui, fraction(stage), "Avancement de la mise à jour");
     ui.add_space(6.0);
     for (i, name) in STEPS.iter().enumerate() {
-        ui.horizontal(|ui| {
-            match i.cmp(&now) {
-                std::cmp::Ordering::Less => tick(ui, OK, I_CHECK),
-                std::cmp::Ordering::Equal => {
-                    ui.add_sized(vec2(20.0, 20.0), Spinner::new().size(14.0).color(ACCENT));
-                }
-                std::cmp::Ordering::Greater => tick(ui, TEXT_3, "·"),
-            }
-            let ink = if i <= now { TEXT } else { TEXT_3 };
-            ui.label(RichText::new(*name).color(ink));
-            if let (0, Stage::Downloading { got, total }) = (i, stage)
-                && total > 0
-            {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    hint(ui, &megabytes(got, total));
-                });
-            }
-        });
+        let detail = match (i, stage) {
+            (0, Stage::Downloading { got, total }) if total > 0 => Some(megabytes(got, total)),
+            _ => None,
+        };
+        step_row(ui, StepState::of(i, now), name, detail.as_deref());
     }
     ui.add_space(6.0);
     hint(ui, "Ne ferme pas Bruitage : il se relance tout seul.");

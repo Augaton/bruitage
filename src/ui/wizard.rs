@@ -8,11 +8,13 @@ use std::thread;
 
 use eframe::egui::{
     self, Align, Button, CentralPanel, Color32, Context, Frame, Id, Key, Layout, Margin, Order,
-    Panel, Response, RichText, Sense, Spinner, Stroke, StrokeKind, Ui, ViewportCommand, vec2,
+    Panel, Response, RichText, Sense, Stroke, StrokeKind, Ui, ViewportCommand, vec2,
 };
 
 use super::theme::*;
-use super::widgets::{hint, pct, rule, toggle_row};
+use super::widgets::{
+    StepState, error_box, fill_bar, hint, pct, round_icon, rule, step_row, toggle_row,
+};
 use crate::installer::{self, Options};
 use crate::relaunch;
 use crate::state::{VERSION, lock};
@@ -394,12 +396,7 @@ impl Wizard {
                     steps as f32 / installer::STEPS as f32,
                     0.25,
                 );
-                let (rect, _) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), 8.0), Sense::hover());
-                ui.painter().rect_filled(rect, 4, WELL);
-                let mut filled = rect;
-                filled.set_width(rect.width() * shown);
-                ui.painter().rect_filled(filled, 4, ACCENT);
+                fill_bar(ui, shown, "Avancement de l'installation");
                 ui.add_space(18.0);
                 let tasks = [
                     "Copie de Bruitage.exe",
@@ -408,36 +405,12 @@ impl Wizard {
                     options_task(self.options),
                 ];
                 for (i, task) in tasks.iter().enumerate() {
-                    let mark = vec2(18.0, 18.0);
-                    ui.horizontal(|ui| match i.cmp(&steps) {
-                        std::cmp::Ordering::Less => {
-                            let check = RichText::new(I_CHECK).font(icon_font(12.0)).color(OK);
-                            ui.add_sized(mark, egui::Label::new(check));
-                            ui.label(RichText::new(*task).color(TEXT));
-                        }
-                        std::cmp::Ordering::Equal => {
-                            ui.add_sized(mark, Spinner::new().size(13.0).color(ACCENT));
-                            ui.label(RichText::new(*task).color(TEXT));
-                        }
-                        std::cmp::Ordering::Greater => {
-                            ui.add_sized(mark, egui::Label::new(RichText::new("·").color(TEXT_3)));
-                            ui.label(RichText::new(*task).color(TEXT_3));
-                        }
-                    });
+                    step_row(ui, StepState::of(i, steps), task, None);
                     ui.add_space(4.0);
                 }
             }
             Step::Done(_) => {
-                let (badge, _) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::hover());
-                ui.painter()
-                    .circle_filled(badge.center(), 24.0, ACCENT_SOFT);
-                ui.painter().text(
-                    badge.center(),
-                    egui::Align2::CENTER_CENTER,
-                    I_CHECK,
-                    icon_font(22.0),
-                    OK,
-                );
+                round_icon(ui, 48.0, I_CHECK, 22.0, OK);
                 ui.add_space(10.0);
                 title(ui, "Bruitage est installé", 26.0);
                 ui.add_space(8.0);
@@ -458,15 +431,7 @@ impl Wizard {
                     "Rien n'est perdu : tu peux réessayer, ou utiliser Bruitage sans l'installer.",
                 );
                 ui.add_space(14.0);
-                Frame::new()
-                    .fill(WELL)
-                    .stroke(Stroke::new(1.0, DANGER))
-                    .corner_radius(RADIUS)
-                    .inner_margin(Margin::symmetric(14, 12))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.label(RichText::new(error.as_str()).color(TEXT));
-                    });
+                error_box(ui, error);
                 ui.add_space(10.0);
                 if ui
                     .button("Copier le détail")
