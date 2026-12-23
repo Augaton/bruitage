@@ -91,13 +91,7 @@ impl App {
         let buses: Vec<usize> = (0..BUSES).filter(|&b| exist.has(b)).collect();
         let solo = self.core.engine.solo()[STRIP_SOUNDS];
         let mut sends = s.mix.sounds_sends;
-        let mut levels: [f32; BUSES] = std::array::from_fn(|bus| {
-            (match bus {
-                MONITOR => s.mix.monitor_volume,
-                CABLE => s.mix.cable_volume,
-                _ => s.mix.out_volume[bus - FIRST_ADDED],
-            }) as f32
-        });
+        let mut levels: [f32; BUSES] = std::array::from_fn(|bus| s.mix.sound_volume(bus) as f32);
         let (mut clicked, mut dragged, mut soloed) = (false, false, false);
         let meter_level = self.sounds_meter;
         let n = buses.len() as f32;
@@ -161,10 +155,8 @@ impl App {
         self.core.change(|lib| {
             let s = &mut lib.settings;
             s.mix.sounds_sends = sends;
-            s.mix.monitor_volume = round(levels[MONITOR]);
-            s.mix.cable_volume = round(levels[CABLE]);
-            for (i, v) in s.mix.out_volume.iter_mut().enumerate() {
-                *v = round(levels[FIRST_ADDED + i]);
+            for (bus, level) in levels.into_iter().enumerate() {
+                *s.mix.sound_volume_mut(bus) = round(level);
             }
         });
         self.core.refresh_levels();

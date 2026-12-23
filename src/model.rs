@@ -518,6 +518,23 @@ impl Default for Mix {
 }
 
 impl Mix {
+    /// How loud the sounds are in output `bus`: the headphones, the others, then each added one.
+    pub fn sound_volume(&self, bus: usize) -> f64 {
+        match bus {
+            HEADPHONES => self.monitor_volume,
+            OTHERS => self.cable_volume,
+            _ => self.out_volume[bus - FIRST_ADDED],
+        }
+    }
+
+    pub fn sound_volume_mut(&mut self, bus: usize) -> &mut f64 {
+        match bus {
+            HEADPHONES => &mut self.monitor_volume,
+            OTHERS => &mut self.cable_volume,
+            _ => &mut self.out_volume[bus - FIRST_ADDED],
+        }
+    }
+
     /// Stops sending anything to output `bus`.
     fn forget_output(&mut self, bus: usize) {
         for sends in [
@@ -1919,6 +1936,17 @@ mod tests {
             normalize_library(&serde_json::from_str(&text).unwrap()),
             lib
         );
+    }
+
+    #[test]
+    fn the_volume_of_the_sounds_is_found_by_output() {
+        let mut mix = Mix::default();
+        for (bus, volume) in [0.25, 0.5, 0.75, 1.5].into_iter().enumerate() {
+            *mix.sound_volume_mut(bus) = volume;
+            assert_eq!(mix.sound_volume(bus), volume);
+        }
+        assert_eq!((mix.monitor_volume, mix.cable_volume), (0.25, 0.5));
+        assert_eq!(mix.out_volume, [0.75, 1.5]);
     }
 
     #[test]

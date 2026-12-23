@@ -15,7 +15,7 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 use crate::audio::decode::{self, RATE};
 use crate::audio::engine::{AudioConfig, Engine, Event, ExtraInput, PlayRequest};
 use crate::audio::loopback;
-use crate::audio::mixer::{CABLE, MONITOR};
+use crate::audio::mixer::BUSES;
 use crate::filter::{self, FilterAction};
 use crate::hotkeys::Hotkeys;
 use crate::images;
@@ -653,11 +653,9 @@ impl Core {
     /// once. A muted source has the volume 0.
     fn apply_levels(&self, s: &Settings) {
         let live = |muted: bool, volume: f64| if muted { 0.0 } else { volume as f32 };
-        self.engine
-            .set_bus_volume(MONITOR, s.mix.monitor_volume as f32);
-        self.engine.set_bus_volume(CABLE, s.mix.cable_volume as f32);
-        for (i, v) in s.mix.out_volume.iter().enumerate() {
-            self.engine.set_bus_volume(FIRST_ADDED + i, *v as f32);
+        for bus in 0..BUSES {
+            self.engine
+                .set_bus_volume(bus, s.mix.sound_volume(bus) as f32);
         }
         self.engine
             .set_output_volumes(s.mix.bus_volume.map(|v| v as f32));
