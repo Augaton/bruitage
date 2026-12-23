@@ -2,7 +2,7 @@
 use std::ops::RangeInclusive;
 
 use eframe::egui::{
-    self, Align2, Button, Color32, ComboBox, CornerRadius, FontId, Frame, Id, Margin, Rect,
+    self, Align2, Button, Color32, ComboBox, CornerRadius, FontId, Frame, Id, Margin, Modal, Rect,
     Response, RichText, Role, Sense, Stroke, StrokeKind, TextureHandle, Ui, Vec2, WidgetInfo, pos2,
     text::{LayoutJob, TextFormat, TextWrapping},
     vec2,
@@ -368,8 +368,14 @@ pub fn combo<'a>(id_salt: &str) -> ComboBox<'a> {
     })
 }
 
-/// The frame of every dialog: a raised dark card.
-pub fn dialog_frame() -> Frame {
+/// A dialog: a raised dark card over the window, dimmed. `name` tells it from the others.
+pub fn modal(name: &str) -> Modal {
+    Modal::new(Id::unique(name))
+        .frame(dialog_frame())
+        .backdrop_color(Color32::from_black_alpha(150))
+}
+
+fn dialog_frame() -> Frame {
     Frame::new()
         .fill(SURFACE)
         .stroke(Stroke::new(1.0, LINE_STRONG))

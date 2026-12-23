@@ -2,13 +2,13 @@
 // it is going, how far it is (the download, the check, the replacing, the restart). It only draws:
 // the update itself is `update::install`, which `Core::install_update` runs in the background.
 use eframe::egui::{
-    self, Align, Button, Color32, Context, Id, Label, Layout, Margin, Modal, RichText, Sense,
-    Spinner, Stroke, Ui, vec2,
+    self, Align, Button, Color32, Context, Label, Layout, Margin, RichText, Sense, Spinner, Stroke,
+    Ui, vec2,
 };
 
 use super::App;
 use super::theme::*;
-use super::widgets::{dialog_frame, hint, primary};
+use super::widgets::{hint, modal, primary};
 use crate::state::{VERSION, lock};
 use crate::update::Stage;
 
@@ -77,44 +77,41 @@ fn tick(ui: &mut Ui, ink: Color32, icon: &str) {
 /// The window. While the update runs it cannot be closed: the app closes by itself at the end.
 pub(super) fn dialog(ctx: &Context, view: &View) -> Ask {
     let mut ask = Ask::Nothing;
-    let modal = Modal::new(Id::unique("update"))
-        .backdrop_color(Color32::from_black_alpha(150))
-        .frame(dialog_frame())
-        .show(ctx, |ui| {
-            ui.set_width(420.0);
-            ui.spacing_mut().item_spacing.y = 8.0;
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 14.0;
-                let (badge, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
-                ui.painter()
-                    .circle_filled(badge.center(), 22.0, ACCENT_SOFT);
-                ui.painter().text(
-                    badge.center(),
-                    egui::Align2::CENTER_CENTER,
-                    I_UPDATE,
-                    icon_font(20.0),
-                    ACCENT,
-                );
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    let title = if view.stage.is_some() {
-                        format!("Mise à jour vers la version {}", view.version)
-                    } else {
-                        format!("Bruitage {} est disponible", view.version)
-                    };
-                    ui.label(RichText::new(title).family(strong()).size(17.0).color(TEXT));
-                    if let Some(now) = view.current {
-                        hint(ui, &format!("Tu as la version {now}."));
-                    }
-                });
+    let shown = modal("update").show(ctx, |ui| {
+        ui.set_width(420.0);
+        ui.spacing_mut().item_spacing.y = 8.0;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 14.0;
+            let (badge, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
+            ui.painter()
+                .circle_filled(badge.center(), 22.0, ACCENT_SOFT);
+            ui.painter().text(
+                badge.center(),
+                egui::Align2::CENTER_CENTER,
+                I_UPDATE,
+                icon_font(20.0),
+                ACCENT,
+            );
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                let title = if view.stage.is_some() {
+                    format!("Mise à jour vers la version {}", view.version)
+                } else {
+                    format!("Bruitage {} est disponible", view.version)
+                };
+                ui.label(RichText::new(title).family(strong()).size(17.0).color(TEXT));
+                if let Some(now) = view.current {
+                    hint(ui, &format!("Tu as la version {now}."));
+                }
             });
-            ui.add_space(8.0);
-            match view.stage {
-                None => ask_page(ui, view, &mut ask),
-                Some(stage) => progress_page(ui, stage),
-            }
         });
-    if view.stage.is_none() && modal.should_close() {
+        ui.add_space(8.0);
+        match view.stage {
+            None => ask_page(ui, view, &mut ask),
+            Some(stage) => progress_page(ui, stage),
+        }
+    });
+    if view.stage.is_none() && shown.should_close() {
         ask = Ask::Later;
     }
     ask

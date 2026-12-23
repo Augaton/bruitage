@@ -3,7 +3,7 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use eframe::egui::{
-    self, Button, Context, Grid, Id, Key, Modal, RichText, ScrollArea, Stroke, TextEdit, Ui, vec2,
+    self, Button, Context, Grid, Key, RichText, ScrollArea, Stroke, TextEdit, Ui, vec2,
 };
 
 use super::capture::{Capture, Target};
@@ -287,9 +287,7 @@ impl App {
             return;
         };
         let (mut save, mut cancel, mut remove) = (false, escape, false);
-        Modal::new(Id::unique("profile"))
-            .frame(dialog_frame())
-            .backdrop_color(egui::Color32::from_black_alpha(150))
+        modal("profile")
             .show(ctx, |ui| {
                 ui.set_width(400.0);
                 let editing = d.id.is_some();
@@ -401,7 +399,7 @@ impl App {
         let chosen = self.core.app_source().or_else(|| self.app_choice.clone());
         let apps = &self.apps;
         let (mut picked, mut close, mut relaunch) = (None, false, false);
-        Modal::new(Id::unique("app-picker")).frame(dialog_frame()).backdrop_color(egui::Color32::from_black_alpha(150)).show(ctx, |ui| {
+        modal("app-picker").show(ctx, |ui| {
             ui.set_width(496.0);
             ui.label(RichText::new("Quelle appli diffuser ?").heading());
             ui.add_space(4.0);
@@ -651,204 +649,200 @@ impl App {
                 ed.start = ed.start.min(ed.end - MIN_CUT).max(0.0);
             }
         }
-        Modal::new(Id::unique("editor"))
-            .frame(dialog_frame())
-            .backdrop_color(egui::Color32::from_black_alpha(150))
-            .show(ctx, |ui| {
-                ui.set_width(460.0);
-                ui.label(RichText::new("Modifier le son").heading());
-                // The fields scroll in a small window; the buttons stay in sight.
-                let max_height = ui.ctx().content_rect().height() - 150.0;
-                ScrollArea::vertical()
-                    .max_height(max_height)
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        ui.set_width(448.0); // room for the scroll bar
-                        ui.add_space(12.0);
-                        field_label(ui, "Titre");
-                        ui.add(
-                            TextEdit::singleline(&mut ed.title)
-                                .char_limit(200)
-                                .desired_width(f32::INFINITY),
+        modal("editor").show(ctx, |ui| {
+            ui.set_width(460.0);
+            ui.label(RichText::new("Modifier le son").heading());
+            // The fields scroll in a small window; the buttons stay in sight.
+            let max_height = ui.ctx().content_rect().height() - 150.0;
+            ScrollArea::vertical()
+                .max_height(max_height)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.set_width(448.0); // room for the scroll bar
+                    ui.add_space(12.0);
+                    field_label(ui, "Titre");
+                    ui.add(
+                        TextEdit::singleline(&mut ed.title)
+                            .char_limit(200)
+                            .desired_width(f32::INFINITY),
+                    );
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        let (rect, _) =
+                            ui.allocate_exact_size(vec2(56.0, 56.0), egui::Sense::hover());
+                        cover(ui, rect, &ed.title, picture.as_ref());
+                        choose = ui.button("Choisir une image…").clicked();
+                        forget = sound.image && ui.button("Retirer l’image").clicked();
+                        share = shareable
+                            && ui
+                                .button("Partager")
+                                .on_hover_text(
+                                    "Envoie la partie jouée dans la bibliothèque de tes amis",
+                                )
+                                .clicked();
+                    });
+                    ui.add_space(10.0);
+                    ui.columns(2, |cols| {
+                        field_label(
+                            &mut cols[0],
+                            &format!("Volume par défaut   {}", pct(ed.volume)),
                         );
-                        ui.add_space(10.0);
-                        ui.horizontal(|ui| {
-                            let (rect, _) =
-                                ui.allocate_exact_size(vec2(56.0, 56.0), egui::Sense::hover());
-                            cover(ui, rect, &ed.title, picture.as_ref());
-                            choose = ui.button("Choisir une image…").clicked();
-                            forget = sound.image && ui.button("Retirer l’image").clicked();
-                            share = shareable
-                                && ui
-                                    .button("Partager")
-                                    .on_hover_text(
-                                        "Envoie la partie jouée dans la bibliothèque de tes amis",
-                                    )
-                                    .clicked();
-                        });
-                        ui.add_space(10.0);
-                        ui.columns(2, |cols| {
-                            field_label(
-                                &mut cols[0],
-                                &format!("Volume par défaut   {}", pct(ed.volume)),
-                            );
-                            let w = cols[0].available_width() - 8.0;
-                            if slider(
-                                &mut cols[0],
-                                &mut ed.volume,
-                                0.0..=2.0,
-                                w,
-                                "Volume par défaut",
-                            )
-                            .changed()
-                            {
-                                ed.volume = (ed.volume * 100.0).round() / 100.0;
-                            }
-                            field_label(
-                                &mut cols[1],
-                                &format!("Vitesse par défaut   {}", rate_label(ed.rate)),
-                            );
-                            let w = cols[1].available_width();
-                            if slider(
-                                &mut cols[1],
-                                &mut ed.rate,
-                                0.5..=2.0,
-                                w,
-                                "Vitesse par défaut",
-                            )
-                            .changed()
-                            {
-                                ed.rate = (ed.rate * 20.0).round() / 20.0;
-                            }
-                        });
-                        ui.add_space(10.0);
-                        field_label(ui, "Partie jouée");
-                        match &ed.wave {
-                            Some(Ok((peaks, total))) => {
-                                let playhead = heard.map(|t| ed.start + t);
-                                preview |= waveform(
-                                    ui,
-                                    peaks,
-                                    *total as f32,
-                                    &mut ed.start,
-                                    &mut ed.end,
-                                    playhead,
-                                );
-                                hint(
-                                    ui,
-                                    &format!(
-                                        "Début {:.1} s, fin {:.1} s : {:.1} s gardées.",
-                                        ed.start,
-                                        ed.end,
-                                        ed.end - ed.start
-                                    ),
-                                );
-                                ui.add_space(6.0);
-                                ui.columns(2, |cols| {
-                                    for (col, label, value) in [
-                                        (0, "Fondu d’entrée", &mut ed.fade_in),
-                                        (1, "Fondu de sortie", &mut ed.fade_out),
-                                    ] {
-                                        let ui = &mut cols[col];
-                                        field_label(ui, &format!("{label}   {}", fade_label(*value)));
-                                        let w = ui.available_width() - if col == 0 { 8.0 } else { 0.0 };
-                                        let r = slider(ui, value, 0.0..=MAX_FADE as f32, w, label);
-                                        if r.changed() {
-                                            *value = (*value * 10.0).round() / 10.0;
-                                        }
-                                        // Heard again once let go, like the cut.
-                                        preview |= r.drag_stopped() || (r.changed() && !r.dragged());
-                                    }
-                                });
-                                if listening {
-                                    hint(ui, "« M’écouter » est actif : coupe-le pour entendre cet aperçu.");
-                                }
-                            }
-                            Some(Err(e)) => hint(ui, &format!("Son illisible : {e}")),
-                            None if missing => hint(ui, "Fichier introuvable."),
-                            None => hint(ui, "Lecture du son…"),
+                        let w = cols[0].available_width() - 8.0;
+                        if slider(
+                            &mut cols[0],
+                            &mut ed.volume,
+                            0.0..=2.0,
+                            w,
+                            "Volume par défaut",
+                        )
+                        .changed()
+                        {
+                            ed.volume = (ed.volume * 100.0).round() / 100.0;
                         }
-                        ui.add_space(10.0);
-                        field_label(ui, "Si on le relance pendant qu’il joue");
-                        combo("mode")
-                            .selected_text(ed.mode.label())
-                            .width(ui.available_width())
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(
-                                    &mut ed.mode,
-                                    Mode::Default,
-                                    Mode::Default.label(),
-                                );
-                                for m in MODES {
-                                    ui.selectable_value(&mut ed.mode, m, m.label());
-                                }
-                            });
-                        ui.add_space(10.0);
-                        field_label(ui, "Raccourci clavier global");
-                        ui.horizontal(|ui| {
-                            capture = hotkey_button(
+                        field_label(
+                            &mut cols[1],
+                            &format!("Vitesse par défaut   {}", rate_label(ed.rate)),
+                        );
+                        let w = cols[1].available_width();
+                        if slider(
+                            &mut cols[1],
+                            &mut ed.rate,
+                            0.5..=2.0,
+                            w,
+                            "Vitesse par défaut",
+                        )
+                        .changed()
+                        {
+                            ed.rate = (ed.rate * 20.0).round() / 20.0;
+                        }
+                    });
+                    ui.add_space(10.0);
+                    field_label(ui, "Partie jouée");
+                    match &ed.wave {
+                        Some(Ok((peaks, total))) => {
+                            let playhead = heard.map(|t| ed.start + t);
+                            preview |= waveform(
                                 ui,
-                                ed.hotkey.as_ref(),
-                                capturing,
-                                "Raccourci clavier global",
+                                peaks,
+                                *total as f32,
+                                &mut ed.start,
+                                &mut ed.end,
+                                playhead,
                             );
-                            if ed.hotkey.is_some() && ui.button("Effacer").clicked() {
-                                ed.hotkey = None;
-                                ed.error = None;
-                            }
-                        });
-                        if let Some(e) = &ed.error {
-                            ui.label(RichText::new(e).color(DANGER));
-                        }
-                        ui.add_space(10.0);
-                        field_label(ui, "Catégories");
-                        if ed.categories.is_empty() {
                             hint(
                                 ui,
-                                "Aucune catégorie : crée-en une dans la colonne de gauche.",
+                                &format!(
+                                    "Début {:.1} s, fin {:.1} s : {:.1} s gardées.",
+                                    ed.start,
+                                    ed.end,
+                                    ed.end - ed.start
+                                ),
                             );
-                        } else {
-                            ui.horizontal_wrapped(|ui| {
-                                for (_, name, member) in &mut ed.categories {
-                                    ui.checkbox(member, name.as_str());
+                            ui.add_space(6.0);
+                            ui.columns(2, |cols| {
+                                for (col, label, value) in [
+                                    (0, "Fondu d’entrée", &mut ed.fade_in),
+                                    (1, "Fondu de sortie", &mut ed.fade_out),
+                                ] {
+                                    let ui = &mut cols[col];
+                                    field_label(ui, &format!("{label}   {}", fade_label(*value)));
+                                    let w = ui.available_width() - if col == 0 { 8.0 } else { 0.0 };
+                                    let r = slider(ui, value, 0.0..=MAX_FADE as f32, w, label);
+                                    if r.changed() {
+                                        *value = (*value * 10.0).round() / 10.0;
+                                    }
+                                    // Heard again once let go, like the cut.
+                                    preview |= r.drag_stopped() || (r.changed() && !r.dragged());
                                 }
                             });
+                            if listening {
+                                hint(
+                                    ui,
+                                    "« M’écouter » est actif : coupe-le pour entendre cet aperçu.",
+                                );
+                            }
                         }
-                        ui.add_space(6.0);
-                        ui.checkbox(&mut ed.favorite, "Favori");
-                        ui.add_space(6.0);
-                        let path = if missing {
-                            format!("{} (introuvable)", sound.path)
-                        } else {
-                            sound.path.clone()
-                        };
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(path)
-                                    .color(if missing { DANGER } else { TEXT_3 })
-                                    .size(12.0),
-                            )
-                            .wrap(),
+                        Some(Err(e)) => hint(ui, &format!("Son illisible : {e}")),
+                        None if missing => hint(ui, "Fichier introuvable."),
+                        None => hint(ui, "Lecture du son…"),
+                    }
+                    ui.add_space(10.0);
+                    field_label(ui, "Si on le relance pendant qu’il joue");
+                    combo("mode")
+                        .selected_text(ed.mode.label())
+                        .width(ui.available_width())
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut ed.mode, Mode::Default, Mode::Default.label());
+                            for m in MODES {
+                                ui.selectable_value(&mut ed.mode, m, m.label());
+                            }
+                        });
+                    ui.add_space(10.0);
+                    field_label(ui, "Raccourci clavier global");
+                    ui.horizontal(|ui| {
+                        capture = hotkey_button(
+                            ui,
+                            ed.hotkey.as_ref(),
+                            capturing,
+                            "Raccourci clavier global",
                         );
-                        if missing {
-                            find = ui
-                                .button("Chercher dans un dossier…")
-                                .on_hover_text("Retrouve les fichiers déplacés, d’après leur nom")
-                                .clicked();
+                        if ed.hotkey.is_some() && ui.button("Effacer").clicked() {
+                            ed.hotkey = None;
+                            ed.error = None;
                         }
                     });
-                ui.add_space(16.0);
-                ui.horizontal(|ui| {
-                    remove = danger(ui, "Retirer de la bibliothèque").clicked();
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        save = primary(ui, "Enregistrer").clicked();
-                        cancel = ui.button("Annuler").clicked();
-                        preview |= icon_text(ui, I_PLAY, "Écouter")
-                            .on_hover_text("Dans ton casque seulement")
+                    if let Some(e) = &ed.error {
+                        ui.label(RichText::new(e).color(DANGER));
+                    }
+                    ui.add_space(10.0);
+                    field_label(ui, "Catégories");
+                    if ed.categories.is_empty() {
+                        hint(
+                            ui,
+                            "Aucune catégorie : crée-en une dans la colonne de gauche.",
+                        );
+                    } else {
+                        ui.horizontal_wrapped(|ui| {
+                            for (_, name, member) in &mut ed.categories {
+                                ui.checkbox(member, name.as_str());
+                            }
+                        });
+                    }
+                    ui.add_space(6.0);
+                    ui.checkbox(&mut ed.favorite, "Favori");
+                    ui.add_space(6.0);
+                    let path = if missing {
+                        format!("{} (introuvable)", sound.path)
+                    } else {
+                        sound.path.clone()
+                    };
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(path)
+                                .color(if missing { DANGER } else { TEXT_3 })
+                                .size(12.0),
+                        )
+                        .wrap(),
+                    );
+                    if missing {
+                        find = ui
+                            .button("Chercher dans un dossier…")
+                            .on_hover_text("Retrouve les fichiers déplacés, d’après leur nom")
                             .clicked();
-                    });
+                    }
+                });
+            ui.add_space(16.0);
+            ui.horizontal(|ui| {
+                remove = danger(ui, "Retirer de la bibliothèque").clicked();
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    save = primary(ui, "Enregistrer").clicked();
+                    cancel = ui.button("Annuler").clicked();
+                    preview |= icon_text(ui, I_PLAY, "Écouter")
+                        .on_hover_text("Dans ton casque seulement")
+                        .clicked();
                 });
             });
+        });
         if choose
             && let Some(file) = rfd::FileDialog::new()
                 .set_title("Image du son")
@@ -969,7 +963,7 @@ impl App {
         let opened = self.settings_opened;
         let mut other = self.settings_other;
         let mut pending = Device::default(); // the output picked for such a cable, when picked
-        Modal::new(Id::unique("settings")).frame(dialog_frame()).backdrop_color(egui::Color32::from_black_alpha(150)).show(ctx, |ui| {
+        modal("settings").show(ctx, |ui| {
             ui.set_width(width);
             ui.label(RichText::new("Réglages").heading());
             hint(ui, "Les changements sont enregistrés tout de suite.");
@@ -1285,7 +1279,7 @@ impl App {
         let busy = d.pending.is_some();
         let (mut add, mut cancel) = (false, false);
         let dir = crate::store::sounds_dir();
-        Modal::new(Id::unique("link")).frame(dialog_frame()).backdrop_color(egui::Color32::from_black_alpha(150)).show(ctx, |ui| {
+        modal("link").show(ctx, |ui| {
             ui.set_width(480.0);
             ui.label(RichText::new("Ajouter depuis un lien").heading());
             ui.add_space(12.0);
@@ -1354,40 +1348,37 @@ impl App {
             return;
         };
         let (mut capture, mut clear, mut close) = (false, false, false);
-        Modal::new(Id::unique("category-hotkey"))
-            .frame(dialog_frame())
-            .backdrop_color(egui::Color32::from_black_alpha(150))
-            .show(ctx, |ui| {
-                ui.set_width(420.0);
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(format!("Raccourci de « {} »", category.name)).heading(),
-                    )
-                    .wrap(),
-                );
-                ui.add_space(4.0);
-                hint(
+        modal("category-hotkey").show(ctx, |ui| {
+            ui.set_width(420.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(format!("Raccourci de « {} »", category.name)).heading(),
+                )
+                .wrap(),
+            );
+            ui.add_space(4.0);
+            hint(
+                ui,
+                "Il joue un des sons de la catégorie au hasard, jamais deux fois le même de suite.",
+            );
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                capture = hotkey_button(
                     ui,
-                    "Il joue un des sons de la catégorie au hasard, jamais deux fois le même de suite.",
+                    category.hotkey.as_ref(),
+                    capturing,
+                    "Raccourci : un son au hasard",
                 );
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    capture = hotkey_button(
-                        ui,
-                        category.hotkey.as_ref(),
-                        capturing,
-                        "Raccourci : un son au hasard",
-                    );
-                    clear = category.hotkey.is_some() && ui.button("Effacer").clicked();
-                });
-                if let Some(e) = &d.error {
-                    ui.label(RichText::new(e).color(DANGER));
-                }
-                ui.add_space(16.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    close = primary(ui, "Fermer").clicked();
-                });
+                clear = category.hotkey.is_some() && ui.button("Effacer").clicked();
             });
+            if let Some(e) = &d.error {
+                ui.label(RichText::new(e).color(DANGER));
+            }
+            ui.add_space(16.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                close = primary(ui, "Fermer").clicked();
+            });
+        });
         if capture {
             if let Some(d) = &mut self.category_hotkey {
                 d.error = None;
@@ -1468,26 +1459,23 @@ impl App {
             _ => DANGER,
         };
         let (mut yes, mut no) = (false, false);
-        Modal::new(Id::unique("confirm"))
-            .frame(dialog_frame())
-            .backdrop_color(egui::Color32::from_black_alpha(150))
-            .show(ctx, |ui| {
-                ui.set_width(380.0);
-                ui.add(egui::Label::new(RichText::new(title).heading()).wrap());
-                ui.add_space(4.0);
-                ui.label(RichText::new(text).color(TEXT_2));
-                ui.add_space(16.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    yes = ui
-                        .add(
-                            Button::new(RichText::new(verb).color(ACCENT_TEXT).family(strong()))
-                                .fill(fill)
-                                .stroke(Stroke::NONE),
-                        )
-                        .clicked();
-                    no = ui.button("Annuler").clicked();
-                });
+        modal("confirm").show(ctx, |ui| {
+            ui.set_width(380.0);
+            ui.add(egui::Label::new(RichText::new(title).heading()).wrap());
+            ui.add_space(4.0);
+            ui.label(RichText::new(text).color(TEXT_2));
+            ui.add_space(16.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                yes = ui
+                    .add(
+                        Button::new(RichText::new(verb).color(ACCENT_TEXT).family(strong()))
+                            .fill(fill)
+                            .stroke(Stroke::NONE),
+                    )
+                    .clicked();
+                no = ui.button("Annuler").clicked();
             });
+        });
         if no || ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.confirm = None;
             return;
