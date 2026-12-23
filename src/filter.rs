@@ -238,6 +238,17 @@ mod tests {
         assert!(has_mark(b"...bruitage-filtre-4\0") && !has_mark(b"bruitage-filtre-3"));
     }
 
+    /// The mark the app looks for is the one the header gives the DLL to carry.
+    #[test]
+    fn the_mark_is_the_one_of_shared_h() {
+        let header = include_str!("../native/shared.h");
+        let mark = std::str::from_utf8(FILTER_MARK).unwrap();
+        assert!(
+            header.contains(&format!("#define SPI_FILTER_MARK \"{mark}\"")),
+            "{mark}"
+        );
+    }
+
     #[test]
     fn parses_the_script_answer() {
         let s = parse(

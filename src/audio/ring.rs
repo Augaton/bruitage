@@ -19,6 +19,7 @@ const CHANNELS: u32 = 2;
 const CAPACITY: u32 = 32768; // frames, a power of two
 const READER_STALE_MS: u64 = 1000;
 const DENOISE: u32 = 1;
+const DEFAULT_NAME: &str = "Global\\SoundpadImprovedMic";
 
 #[repr(C)]
 pub struct Header {
@@ -45,7 +46,7 @@ pub fn ring_name() -> String {
     std::env::var("SPI_MIC_SHM")
         .ok()
         .filter(|n| !n.is_empty() && n.len() < 128)
-        .unwrap_or_else(|| "Global\\SoundpadImprovedMic".into())
+        .unwrap_or_else(|| DEFAULT_NAME.into())
 }
 
 /// native/shared.h: bit 0 asks for the reduction, bits 1 and 2 say how much softer than the
@@ -188,6 +189,121 @@ mod tests {
     fn flags_match_shared_h() {
         assert_eq!(flags(false, 2), 0);
         assert_eq!((flags(true, 2), flags(true, 1), flags(true, 0)), (1, 3, 5));
+    }
+
+    /// native/shared.h, as text: the DLL is built from it, so this is what it will hold.
+    const SHARED_H: &str = include_str!("../../native/shared.h");
+
+    /// The value of `SPI_X = 0x4D495053,` in the header's enum. A name that is not there fails:
+    /// a renamed constant would otherwise pass unnoticed.
+    fn constant(name: &str) -> u64 {
+        let value = SHARED_H
+            .lines()
+            .map(|line| line.split("//").next().unwrap_or(""))
+            .find_map(|line| {
+                let (left, right) = line.split_once('=')?;
+                (left.trim() == name).then(|| right.trim().trim_end_matches(',').to_string())
+            })
+            .unwrap_or_else(|| panic!("{name} is not in native/shared.h"));
+        match value.strip_prefix("0x") {
+            Some(hex) => u64::from_str_radix(hex, 16),
+            None => value.parse(),
+        }
+        .unwrap_or_else(|_| panic!("{name} = {value}: not a number"))
+    }
+
+    /// `struct SpiRing`: each field with its offset, as a C compiler lays it out on x64 (every
+    /// field aligned to its size), and the size of the struct.
+    fn c_layout() -> (Vec<(String, usize)>, usize) {
+        let body = SHARED_H
+            .split("struct SpiRing {")
+            .nth(1)
+            .and_then(|rest| rest.split("};").next())
+            .expect("struct SpiRing is in native/shared.h");
+        let code: Vec<&str> = body
+            .lines()
+            .map(|line| line.split("//").next().unwrap_or(""))
+            .collect();
+        let (mut at, mut align, mut fields) = (0usize, 1usize, Vec::new());
+        for decl in code.join(" ").split(';').map(str::trim) {
+            let Some((kind, names)) = decl.split_once(' ') else {
+                continue;
+            };
+            let size = match kind {
+                "uint32_t" | "float" => 4,
+                "int64_t" | "uint64_t" => 8,
+                other => panic!("a field of type {other}: teach this test its size"),
+            };
+            align = align.max(size);
+            for name in names.split(',').map(str::trim) {
+                let (name, count) = match name.split_once('[') {
+                    // `[3]`, or `[SPI_CAPACITY * SPI_CHANNELS]`.
+                    Some((name, rest)) => (
+                        name,
+                        rest.trim_end_matches(']')
+                            .split('*')
+                            .map(|t| t.trim().parse().unwrap_or_else(|_| constant(t.trim())))
+                            .product::<u64>() as usize,
+                    ),
+                    None => (name, 1),
+                };
+                at = at.next_multiple_of(size);
+                fields.push((name.to_string(), at));
+                at += size * count;
+            }
+        }
+        (fields, at.next_multiple_of(align))
+    }
+
+    /// The two sides read the same memory: if one moves a field or a number without the other,
+    /// the filter would read garbage, or nothing, and say nothing.
+    #[test]
+    fn the_header_and_the_rust_side_agree_on_numbers_and_layout() {
+        for (name, ours) in [
+            ("SPI_MAGIC", MAGIC),
+            ("SPI_VERSION", VERSION),
+            ("SPI_RATE", RATE),
+            ("SPI_CHANNELS", CHANNELS),
+            ("SPI_CAPACITY", CAPACITY),
+            ("SPI_DENOISE", DENOISE),
+        ] {
+            assert_eq!(constant(name), u64::from(ours), "{name}");
+        }
+        // How much softer than the strongest: 2 bits, from this one.
+        let shift = constant("SPI_SOFTER_SHIFT");
+        for strength in 0..=2u32 {
+            let softer = u64::from(2 - strength) << shift;
+            assert_eq!(
+                u64::from(flags(true, strength as u8)),
+                constant("SPI_DENOISE") | softer
+            );
+        }
+        let ours = [
+            ("magic", std::mem::offset_of!(Header, magic)),
+            ("version", std::mem::offset_of!(Header, version)),
+            ("rate", std::mem::offset_of!(Header, rate)),
+            ("channels", std::mem::offset_of!(Header, channels)),
+            ("capacity", std::mem::offset_of!(Header, capacity)),
+            ("reserved", std::mem::offset_of!(Header, reserved)),
+            ("writePos", std::mem::offset_of!(Header, write_pos)),
+            ("writerTick", std::mem::offset_of!(Header, writer_tick)),
+            ("readerTick", std::mem::offset_of!(Header, reader_tick)),
+            ("readerRate", std::mem::offset_of!(Header, reader_rate)),
+            ("flags", std::mem::offset_of!(Header, flags)),
+            ("voice", std::mem::offset_of!(Header, voice)),
+            ("reserved2", std::mem::offset_of!(Header, reserved2)),
+            ("data", size_of::<Header>()),
+        ];
+        let (theirs, size) = c_layout();
+        let theirs: Vec<(&str, usize)> = theirs.iter().map(|(n, at)| (n.as_str(), *at)).collect();
+        assert_eq!(theirs, ours);
+        assert_eq!(size, SIZE);
+    }
+
+    #[test]
+    fn the_default_name_is_the_one_the_filter_creates() {
+        let in_c = format!("L\"{}\"", DEFAULT_NAME.replace('\\', "\\\\"));
+        assert!(SHARED_H.contains(&in_c), "{in_c}");
     }
 
     #[test]
