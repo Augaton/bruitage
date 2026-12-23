@@ -1,5 +1,5 @@
-// The audio engine: decoding cache, the two outputs, the microphone, another application's sound,
-// and the filter feed.
+// The audio engine: decoding cache, the outputs (two, and up to two more), the microphone,
+// another application's sound, and the filter feed.
 // cpal streams cannot leave the thread that made them, so one "audio" thread owns them all;
 // the rest of the app talks to it through a channel and to the voices through the mixer.
 // This file keeps the types the app sees, the cache, and `Engine` with what it shares with that
