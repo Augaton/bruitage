@@ -11,6 +11,13 @@ on:
 permissions:
   contents: read
 
+# Un push sur une branche qui a une pull request lance le workflow deux fois (push, puis
+# pull_request) : les deux portent le nom de la branche, le second remplace le premier, et un
+# nouveau commit remplace la compilation du précédent. Jamais sur un tag : il publie une Release.
+concurrency:
+  group: ci-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
 # The actions are pinned to a commit, not to a tag that its author can move: a Release made here
 # is installed by the app itself on every user's machine. Dependabot proposes the newer ones.
 jobs:
