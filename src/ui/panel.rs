@@ -562,7 +562,7 @@ impl App {
                 egui::Button::new("Choisir…").min_size(vec2(width, 32.0)),
             )
             .on_disabled_hover_text(
-                "Aucune sortie prête à la recevoir : règle l’envoi aux autres, en haut de la colonne de droite, ou choisis où l’envoyer au-dessus",
+                "Aucune sortie prête à la recevoir : choisis où l’envoyer juste au-dessus, ou règle les sorties dans les Réglages",
             );
         if choose.clicked() {
             self.open_app_picker(ui.ctx());

@@ -1255,7 +1255,7 @@ impl App {
         } else if self.view == View::Favorites {
             (
                 "Aucun favori".to_string(),
-                "Coche « Favori » dans la fenêtre d’un son (bouton ••• ou clic droit sur le son).".to_string(),
+                "Clique sur un son, puis sur l’étoile de la colonne de droite.".to_string(),
             )
         } else {
             ("Catégorie vide".to_string(), "Glisse des fichiers sur cette vue, ou coche cette catégorie dans la fenêtre d’un son.".to_string())
