@@ -52,26 +52,9 @@ pub fn slider(
         v = lo + ((p.x - track.min) / track.span()).clamp(0.0, 1.0) * (hi - lo);
     }
     if resp.has_focus() {
-        keep_arrows(ui, resp.id, true);
-        let step = (hi - lo) / 100.0;
-        ui.input_mut(|i| {
-            if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)
-                || i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)
-            {
-                v = (v + step).min(hi);
-            }
-            if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft)
-                || i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)
-            {
-                v = (v - step).max(lo);
-            }
-        });
+        v = (v + arrows(ui, resp.id, true) * (hi - lo) / 100.0).clamp(lo, hi);
     }
-    if v != *value {
-        *value = v;
-        resp.mark_changed();
-    }
-    resp.widget_info(|| WidgetInfo::slider(enabled, f64::from(v), label));
+    settle(&mut resp, value, v, enabled, label);
 
     let t = if hi > lo { (v - lo) / (hi - lo) } else { 0.0 };
     let x = track.min + t * track.span();
@@ -130,26 +113,9 @@ pub fn vfader(
         v = 1.0f32.clamp(lo, hi);
     }
     if resp.has_focus() {
-        keep_arrows(ui, resp.id, true);
-        let step = (hi - lo) / 100.0;
-        ui.input_mut(|i| {
-            if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)
-                || i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight)
-            {
-                v = (v + step).min(hi);
-            }
-            if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)
-                || i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft)
-            {
-                v = (v - step).max(lo);
-            }
-        });
+        v = (v + arrows(ui, resp.id, true) * (hi - lo) / 100.0).clamp(lo, hi);
     }
-    if v != *value {
-        *value = v;
-        resp.mark_changed();
-    }
-    resp.widget_info(|| WidgetInfo::slider(enabled, f64::from(v), label));
+    settle(&mut resp, value, v, enabled, label);
 
     let at = |v: f32| {
         let t = if hi > lo { (v - lo) / (hi - lo) } else { 0.0 };
@@ -225,14 +191,37 @@ pub fn vfader(
     resp
 }
 
-/// The arrows change the focused control: without this, egui also moves the focus with them.
-fn keep_arrows(ui: &Ui, id: Id, vertical: bool) {
+/// The arrows pressed while a control has the focus, as a direction: 1 for right (and for up when
+/// `vertical`), -1 for left (and for down), 0 for none, or both. They are the control's: without
+/// this, egui also moves the focus with them.
+fn arrows(ui: &Ui, id: Id, vertical: bool) -> f32 {
     let filter = egui::EventFilter {
         horizontal_arrows: true,
         vertical_arrows: vertical,
         ..Default::default()
     };
     ui.memory_mut(|m| m.set_focus_lock_filter(id, filter));
+    ui.input_mut(|i| {
+        let key = |i: &mut egui::InputState, k| i.consume_key(egui::Modifiers::NONE, k);
+        let mut direction = 0.0;
+        if key(i, egui::Key::ArrowRight) || (vertical && key(i, egui::Key::ArrowUp)) {
+            direction += 1.0;
+        }
+        if key(i, egui::Key::ArrowLeft) || (vertical && key(i, egui::Key::ArrowDown)) {
+            direction -= 1.0;
+        }
+        direction
+    })
+}
+
+/// The end of a drag control, `v` being its value now: told to the caller if it moved, and to
+/// screen readers.
+fn settle(resp: &mut Response, value: &mut f32, v: f32, enabled: bool, label: &str) {
+    if v != *value {
+        *value = v;
+        resp.mark_changed();
+    }
+    resp.widget_info(|| WidgetInfo::slider(enabled, f64::from(v), label));
 }
 
 pub const MIN_CUT: f32 = 0.1; // seconds
@@ -320,17 +309,7 @@ pub fn waveform(
         let grip = Rect::from_center_size(pos2(at, rect.center().y), vec2(GRIP, rect.height()));
         let resp = ui.interact(grip, area.id.with(label), Sense::focusable_noninteractive());
         if resp.has_focus() {
-            keep_arrows(ui, resp.id, false);
-            let step = ui.input_mut(|i| {
-                let mut step = 0.0;
-                if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight) {
-                    step += MIN_CUT;
-                }
-                if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft) {
-                    step -= MIN_CUT;
-                }
-                step
-            });
+            let step = arrows(ui, resp.id, false) * MIN_CUT;
             if step != 0.0 {
                 let from = if is_end { *end } else { *start };
                 move_end(start, end, total, is_end, from + step);
@@ -1408,22 +1387,9 @@ pub fn bar_slider(
         v = 1.0f32.clamp(lo, hi);
     }
     if resp.has_focus() {
-        keep_arrows(ui, resp.id, false);
-        let step = (hi - lo) / 100.0;
-        ui.input_mut(|i| {
-            if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight) {
-                v = (v + step).min(hi);
-            }
-            if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft) {
-                v = (v - step).max(lo);
-            }
-        });
+        v = (v + arrows(ui, resp.id, false) * (hi - lo) / 100.0).clamp(lo, hi);
     }
-    if v != *value {
-        *value = v;
-        resp.mark_changed();
-    }
-    resp.widget_info(|| WidgetInfo::slider(enabled, f64::from(v), label));
+    settle(&mut resp, value, v, enabled, label);
     let t = if hi > lo { (v - lo) / (hi - lo) } else { 0.0 };
     let p = ui.painter();
     let hot = resp.hovered() || resp.dragged();
@@ -1568,6 +1534,133 @@ mod tests {
         press(Some(egui::Key::ArrowRight));
         let (a, b) = press(Some(egui::Key::ArrowRight));
         assert!((a - 1.2).abs() < 1e-4 && b == 4.0, "{a} {b}");
+    }
+
+    type Control = fn(&mut Ui, &mut f32) -> Response;
+
+    /// The three drag controls, over 0..=2, and whether the up and down arrows move them.
+    const CONTROLS: [(&str, Control, bool); 3] = [
+        ("slider", |ui, v| slider(ui, v, 0.0..=2.0, 200.0, "s"), true),
+        (
+            "fader",
+            |ui, v| vfader(ui, v, 0.0..=2.0, 150.0, "f", ACCENT),
+            true,
+        ),
+        (
+            "bar",
+            |ui, v| bar_slider(ui, v, 0.0..=2.0, vec2(240.0, 40.0), "", "b"),
+            false,
+        ),
+    ];
+
+    fn key(key: egui::Key) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    fn button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    /// A control in a window of its own, one frame at a time: `frame(events)` gives where it is
+    /// drawn and its value.
+    fn drive(control: Control, start: f32) -> impl FnMut(Vec<egui::Event>) -> (Rect, f32) {
+        let ctx = egui::Context::default();
+        let (mut value, mut time) = (start, 0.0);
+        move |events| {
+            time += 0.016;
+            let input = egui::RawInput {
+                events,
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut rect = Rect::NOTHING;
+            let mut frame = ctx.run_ui(input, |ui| rect = control(ui, &mut value).rect);
+            frame.textures_delta.clear(); // nothing draws them here
+            (rect, value)
+        }
+    }
+
+    #[test]
+    fn the_arrows_step_a_drag_control_by_a_hundredth_of_its_range() {
+        use egui::Key::*;
+        for (name, control, vertical) in CONTROLS {
+            let mut frame = drive(control, 1.0);
+            frame(vec![]);
+            frame(vec![key(Tab)]); // the control
+            frame(vec![]);
+            let mut after = |keys: &[egui::Key]| frame(keys.iter().map(|k| key(*k)).collect()).1;
+            let near = |got: f32, want: f32| (got - want).abs() < 1e-4;
+            assert!(near(after(&[ArrowRight]), 1.02), "{name}");
+            assert!(near(after(&[ArrowLeft]), 1.0), "{name}");
+            // Up and down: the same for those that are vertical, nothing for the bar.
+            assert!(
+                near(after(&[ArrowUp]), if vertical { 1.02 } else { 1.0 }),
+                "{name}"
+            );
+            assert!(near(after(&[ArrowDown]), 1.0), "{name}");
+            // Both ways at once cancel out.
+            assert!(near(after(&[ArrowRight, ArrowLeft]), 1.0), "{name}");
+            // And the ends hold.
+            for _ in 0..150 {
+                after(&[ArrowRight]);
+            }
+            assert_eq!(after(&[ArrowRight]), 2.0, "{name}");
+            for _ in 0..300 {
+                after(&[ArrowLeft]);
+            }
+            assert_eq!(after(&[ArrowLeft]), 0.0, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_click_sets_the_value_where_it_lands() {
+        for (name, control, _) in CONTROLS {
+            let at = |fraction: f32| {
+                let mut frame = drive(control, 1.0);
+                let rect = frame(vec![]).0;
+                let pos = rect.lerp_inside(vec2(fraction, fraction));
+                frame(vec![egui::Event::PointerMoved(pos)]);
+                frame(vec![button(pos, true)]).1
+            };
+            let (early, late) = (at(0.1), at(0.9));
+            // The fader is vertical: its top is the high end.
+            if name == "fader" {
+                assert!(early > 1.5 && late < 0.5, "{name}: {early} {late}");
+            } else {
+                assert!(early < 0.5 && late > 1.5, "{name}: {early} {late}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_double_click_brings_a_fader_and_a_bar_back_to_100_percent_not_a_slider() {
+        for (name, control, _) in CONTROLS {
+            let resets = name != "slider";
+            let mut frame = drive(control, 0.3);
+            let rect = frame(vec![]).0;
+            let pos = rect.lerp_inside(vec2(0.25, 0.25));
+            frame(vec![egui::Event::PointerMoved(pos)]);
+            frame(vec![button(pos, true)]);
+            frame(vec![button(pos, false)]);
+            frame(vec![button(pos, true)]);
+            let value = frame(vec![button(pos, false)]).1;
+            if resets {
+                assert_eq!(value, 1.0, "{name}");
+            } else {
+                assert!((value - 1.0).abs() > 0.1, "{name}: {value}");
+            }
+        }
     }
 
     #[test]
