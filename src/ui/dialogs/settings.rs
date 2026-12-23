@@ -1,0 +1,315 @@
+// The settings window: the outputs, the microphones, the hotkeys, the updates.
+
+use super::*;
+
+impl App {
+    pub(super) fn settings_ui(&mut self, ctx: &Context, snap: &Snapshot, status: &Status) {
+        let before = snap.lib.settings.clone();
+        let mut s = before.clone();
+        let capturing = self.capture.as_ref().and_then(|c| match c.target {
+            Target::Global(a) => Some(a),
+            Target::Sound | Target::Category => None,
+        });
+        let mut autostart = self.autostart;
+        let (mut find, mut install) = (false, false);
+        let (mut check, mut update) = (false, false);
+        let (filter_status, busy) = {
+            let f = lock(&self.core.filter);
+            (f.status.clone(), f.busy)
+        };
+        let live = self.core.engine.filter_live();
+        let (mut close, mut import, mut capture, mut filter_action) = (false, false, None, None);
+        // One page: as wide and as tall as the window allows, with its scroll bar.
+        let width = (ctx.content_rect().width() - 120.0).clamp(420.0, 620.0);
+        let height = (ctx.content_rect().height() - 190.0).clamp(240.0, 680.0);
+        let cable_name = status.outputs.iter().find(|n| is_virtual_cable(n)).cloned();
+        let opened = self.settings_opened;
+        let mut other = self.settings_other;
+        let mut pending = Device::default(); // the output picked for such a cable, when picked
+        modal("settings").show(ctx, |ui| {
+            ui.set_width(width);
+            ui.label(RichText::new("Réglages").heading());
+            hint(ui, "Les changements sont enregistrés tout de suite.");
+            // The warnings send you here: each opening starts at the top, at the sending.
+            ScrollArea::vertical().id_salt(opened).min_scrolled_height(height).max_height(height).auto_shrink(false).show(ui, |ui| {
+                ui.set_width(width - 14.0);
+
+                group(ui, "Ce que les autres entendent", "Comment tes sons arrivent dans Discord, les jeux et OBS.");
+                let filter = s.cable_device == Cable::Filter;
+                let device = matches!(s.cable_device, Cable::Device(_));
+                if choice_card(
+                    ui,
+                    filter && !other,
+                    "Mon micro, avec le filtre (comme Soundpad)",
+                    "Windows ajoute les sons à ton vrai micro. Dans Discord, garde ton micro habituel.",
+                    |ui| {
+                        let text = if busy { "Windows demande l’autorisation dans sa fenêtre de contrôle de compte…".to_string() } else { filter_message(filter_status.as_ref(), live) };
+                        ui.add(egui::Label::new(RichText::new(text).size(13.0).color(TEXT_2)).wrap());
+                        if let Some(st) = filter_status.as_ref().filter(|st| st.ok) {
+                            let can_install = st.eligible.iter().any(|n| !st.installed.contains(n));
+                            let can_remove = !st.installed.is_empty() || st.dll;
+                            ui.add_enabled_ui(!busy, |ui| {
+                                ui.horizontal(|ui| {
+                                    if (st.outdated || can_install) && primary(ui, if st.outdated { "Mettre à jour le filtre" } else { "Installer le filtre" }).clicked() {
+                                        filter_action = Some(FilterAction::Install);
+                                    }
+                                    if can_remove && ui.button("Retirer le filtre").clicked() {
+                                        filter_action = Some(FilterAction::Uninstall);
+                                    }
+                                });
+                            });
+                        }
+                    },
+                ) {
+                    s.cable_device = Cable::Filter;
+                    other = false;
+                }
+                ui.add_space(8.0);
+                // A cable of another make is chosen from the list of outputs. Nothing is saved
+                // until one is picked: a pick is the only thing that sends sounds somewhere.
+                let known = matches!(&s.cable_device, Cable::Device(d) if is_virtual_cable(&d.id));
+                let exotic = (device && !known) || other;
+                let cable_text = if exotic {
+                    "Dans Discord, choisis comme entrée le côté « sortie » de ton câble."
+                } else if cable_name.is_some() || device {
+                    "Gratuit. Dans Discord, Périphérique d’entrée : « CABLE Output (VB-Audio Virtual Cable) »."
+                } else {
+                    "Aucun câble reconnu. VB-Cable est gratuit (vb-audio.com) : installe-le puis redémarre le PC. Tu en as déjà un autre ? Choisis-le ici."
+                };
+                let picked = ui
+                    .add_enabled_ui(!status.outputs.is_empty() || device, |ui| {
+                        choice_card(ui, device || other, "Un câble virtuel (VB-Cable)", cable_text, |ui| {
+                            let target = match &mut s.cable_device {
+                                Cable::Device(d) => d,
+                                _ => &mut pending,
+                            };
+                            cable_device_combo(ui, target, &status.outputs);
+                            if !is_virtual_cable(&target.id) {
+                                hint(ui, "Choisis la sortie de ton câble : tout ce qu’elle reçoit part vers les autres, pas vers tes enceintes.");
+                            }
+                        })
+                    })
+                    .inner;
+                if picked {
+                    match &cable_name {
+                        Some(n) => s.cable_device = Cable::Device(Device::named(n)),
+                        None => other = true,
+                    }
+                }
+                if pending != Device::default() {
+                    s.cable_device = Cable::Device(std::mem::take(&mut pending));
+                    other = false;
+                }
+                ui.add_space(8.0);
+                if choice_card(
+                    ui,
+                    s.cable_device == Cable::Off && !other,
+                    "Seulement dans mon casque",
+                    "Rien n’est envoyé aux autres : tu es le seul à entendre les sons.",
+                    |_| {},
+                ) {
+                    s.cable_device = Cable::Off;
+                    other = false;
+                }
+                if filter || device {
+                    ui.add_space(8.0);
+                    hint(ui, "Dans Discord, coupe la suppression de bruit (Krisp) : elle prend la musique pour du bruit et l’efface. Celle de Bruitage, plus bas, ne touche qu’à ta voix.");
+                }
+
+                group(ui, "Ma voix", "Ce qui touche ta voix, pas les sons.");
+                card(ui, |ui| {
+                    if device {
+                        toggle_row(ui, &mut s.mic_enabled, "Mélanger ma voix dans le micro virtuel", "");
+                        field_label(ui, "Micro");
+                        device_combo(ui, "mic", &mut s.mic_device, &status.inputs, "Micro par défaut de Windows");
+                        rule(ui);
+                    }
+                    toggle_row(ui, &mut s.mix.mic_noise_suppression, "Réduire le bruit de ma voix", "Ventilateur, clavier, souffle.");
+                    if s.mix.mic_noise_suppression {
+                        let effect = match s.mix.noise_strength {
+                            0 => "Le bruit est atténué, le micro reste toujours ouvert. 20 ms de retard.",
+                            1 => "Le micro se ferme quand tu ne parles pas. 60 ms de retard.",
+                            _ => "Se ferme aussi sur le clavier et le souffle. Baisse d’un cran si ta voix est coupée. 60 ms de retard.",
+                        };
+                        field_label(ui, "Force");
+                        segmented(ui, &mut s.mix.noise_strength, &["Douce", "Moyenne", "Forte"], "Force de la réduction de bruit");
+                        hint(ui, effect);
+                        if filter {
+                            if filter_status.as_ref().is_some_and(|st| st.outdated) {
+                                hint(ui, "Mets d’abord le filtre à jour, plus haut.");
+                            } else {
+                                hint(ui, "Active tant que Bruitage est ouvert.");
+                            }
+                        }
+                    }
+                    rule(ui);
+                    toggle_row(ui, &mut s.mix.ducking, "Baisser les sons et l’appli rejouée quand je parle", "");
+                });
+
+                group(ui, "Lecture des sons", "Ce que tu entends, et ce qui se passe quand tu lances un son.");
+                card(ui, |ui| {
+                    field_label(ui, "Ce que tu entends, dans");
+                    device_combo(ui, "monitor", &mut s.monitor_device, &status.outputs, "Sortie par défaut de Windows");
+                    rule(ui);
+                    field_label(ui, "Quand on relance un son qui joue déjà");
+                    combo("default-mode").selected_text(s.default_mode.label()).width(ui.available_width()).show_ui(ui, |ui| {
+                        for m in MODES {
+                            ui.selectable_value(&mut s.default_mode, m, m.label());
+                        }
+                    });
+                    rule(ui);
+                    toggle_row(ui, &mut s.exclusive, "Un seul son à la fois", "Un nouveau son coupe les autres, comme dans Soundpad.");
+                    rule(ui);
+                    toggle_row(ui, &mut s.normalize, "Égaliser le volume des sons", "Les sons trop forts sont baissés, les faibles remontés.");
+                    rule(ui);
+                    egui::CollapsingHeader::new("Options avancées").show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Sons simultanés au maximum").color(TEXT_2));
+                            ui.add(egui::DragValue::new(&mut s.max_voices).range(1..=64));
+                        });
+                    });
+                });
+
+                group(ui, "Raccourcis clavier globaux", "Ils marchent partout, même en jeu. Ceux de chaque son se règlent sur le son.");
+                card(ui, |ui| {
+                    Grid::new("global-hotkeys").num_columns(3).spacing(vec2(12.0, 8.0)).show(ui, |ui| {
+                        for a in GlobalAction::ALL {
+                            ui.label(RichText::new(a.label()).color(TEXT));
+                            if hotkey_button(ui, s.hotkeys.get(a).as_ref(), capturing == Some(a), a.label()) {
+                                capture = Some(a);
+                            }
+                            if s.hotkeys.get(a).is_some() && ui.button("Effacer").clicked() {
+                                *s.hotkeys.get_mut(a) = None;
+                            }
+                            ui.end_row();
+                        }
+                    });
+                    if let Some(e) = &self.settings_error {
+                        ui.label(RichText::new(e).color(DANGER));
+                    }
+                    if capturing.is_some() {
+                        hint(ui, "Échap pour annuler.");
+                    }
+                });
+                ui.add_space(8.0);
+                hint(ui, "La touche choisie n’arrive plus aux autres applis tant que Bruitage est ouvert. Préfère le pavé numérique, Pause, F13 à F24 ou une combinaison avec Ctrl ou Alt.");
+
+                group(ui, "Général", "");
+                card(ui, |ui| {
+                    toggle_row(ui, &mut s.close_to_tray, "Fermer la fenêtre la range dans la zone de notification", "Les raccourcis restent actifs. Clic droit sur l’icône pour quitter pour de bon.");
+                    rule(ui);
+                    toggle_row(ui, &mut autostart, "Lancer avec Windows", "Rangé dans la zone de notification.");
+                    rule(ui);
+                    if crate::installer::offered() {
+                        ui.label(RichText::new("Installer Bruitage").family(strong()).color(TEXT));
+                        hint(ui, "Sur cet ordinateur, pour ton compte : menu Démarrer, liste des applications, mises à jour depuis l’appli.");
+                        install = ui.button("Installer…").clicked();
+                        rule(ui);
+                    } else if crate::installer::installed() {
+                        hint(ui, "Bruitage est installé. Pour le désinstaller : Paramètres de Windows, Applications installées.");
+                        rule(ui);
+                    } else if crate::installer::installed_elsewhere() {
+                        hint(ui, "Bruitage est déjà installé : ouvre-le depuis le menu Démarrer. Cet exe-ci peut être supprimé.");
+                        rule(ui);
+                    }
+                    ui.label(RichText::new("Bibliothèque").family(strong()).color(TEXT));
+                    hint(ui, "Les sons, catégories et raccourcis de Soundpad. Son fichier est seulement lu, jamais modifié.");
+                    import = ui.button("Importer depuis Soundpad").clicked();
+                    let missing = snap.missing.len();
+                    if missing > 0 {
+                        rule(ui);
+                        ui.label(format!("{missing} son{} introuvable{0} : fichier déplacé, renommé ou supprimé.", if missing > 1 { "s" } else { "" }));
+                        find = ui.button("Chercher dans un dossier…").on_hover_text("Retrouve les fichiers déplacés, d’après leur nom").clicked();
+                    }
+                    rule(ui);
+                    hint(ui, &format!("Ta bibliothèque : {}. Celle d’avant le dernier lancement est gardée dans library.json.bak.", crate::store::data_dir().join("library.json").display()));
+                    rule(ui);
+                    ui.label(RichText::new("Mises à jour").family(strong()).color(TEXT));
+                    let found = lock(&self.core.update).as_ref().map(|r| r.version.clone());
+                    match (crate::state::VERSION, found) {
+                        (None, _) => hint(ui, "Cette version est compilée depuis les sources : elle ne se met pas à jour toute seule."),
+                        (Some(now), Some(version)) => {
+                            hint(ui, &format!("Bruitage {version} est disponible. Tu as la version {now}."));
+                            update = ui.button("Mettre à jour…").clicked();
+                        }
+                        (Some(now), None) => {
+                            hint(ui, &format!("Bruitage {now}. Il cherche une nouvelle version au lancement, puis toutes les six heures."));
+                            let checking = self.core.checking_update();
+                            let text = if checking { "Vérification…" } else { "Vérifier maintenant" };
+                            check = ui.add_enabled(!checking, Button::new(text)).clicked();
+                        }
+                    }
+                });
+                ui.add_space(4.0);
+            });
+            ui.add_space(14.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                close = primary(ui, "Fermer").clicked();
+            });
+        });
+
+        self.settings_other = other;
+        if s != before {
+            let audio = s.monitor_device != before.monitor_device
+                || s.cable_device != before.cable_device
+                || s.mic_device != before.mic_device
+                || s.mic_enabled != before.mic_enabled
+                || s.mix.mic_noise_suppression != before.mix.mic_noise_suppression
+                || s.mix.noise_strength != before.mix.noise_strength
+                || s.mix.ducking != before.mix.ducking;
+            let hotkeys = s.hotkeys != before.hotkeys;
+            let to_filter = s.cable_device == Cable::Filter && before.cable_device != Cable::Filter;
+            self.core.engine.set_normalize(s.normalize);
+            self.core.engine.set_max_voices(s.max_voices as usize);
+            self.core.change(|lib| lib.settings = s);
+            if audio {
+                self.core.configure_audio();
+            }
+            if hotkeys {
+                self.core.apply_hotkeys();
+            }
+            if to_filter {
+                let core = self.core.clone();
+                std::thread::spawn(move || core.refresh_filter());
+            }
+        }
+        if let Some(a) = capture {
+            self.settings_error = None;
+            self.start_capture(Target::Global(a));
+        }
+        if autostart != self.autostart {
+            match crate::autostart::set(autostart) {
+                Ok(()) => self.autostart = autostart,
+                Err(e) => self
+                    .core
+                    .toast(format!("Lancement avec Windows : {e}"), true),
+            }
+        }
+        if let Some(action) = filter_action {
+            self.core.run_filter(action);
+        }
+        if install {
+            self.confirm = Some(Confirm::Install);
+        }
+        if check {
+            self.core.check_update_now();
+        }
+        if update {
+            // One window at a time: the settings step aside for the update's.
+            self.settings = false;
+            self.update_open = true;
+        }
+        if import {
+            self.import_soundpad();
+        }
+        if find {
+            self.find_missing();
+        }
+        if close || self.escape(ctx) {
+            if capturing.is_some() {
+                self.finish_capture(None);
+            }
+            self.settings = false;
+        }
+    }
+}
