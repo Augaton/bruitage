@@ -197,6 +197,19 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
    installation (Réglages, « Installer… » le propose de nouveau). Le fichier téléchargé n'est pas
    touché : tu peux le supprimer après l'installation.
 
+### Mises à jour
+
+Bruitage cherche une nouvelle version au lancement, puis toutes les six heures (une version
+compilée depuis les sources ne cherche pas). Quand il y en a une, le bouton « Mettre à jour vers… »
+apparaît en bas de la colonne de gauche ; si la fenêtre est rangée dans la zone de notification, une
+notification le dit une fois. Le bouton ouvre une fenêtre qui explique ce qui va se passer
+(Bruitage se ferme et se relance, les sons en cours s'arrêtent, la bibliothèque et les réglages ne
+bougent pas) et mène à la page des nouveautés de la version. « Mettre à jour » télécharge le fichier
+avec son avancement (taille et pourcentage), vérifie sa somme SHA-256, le remplace, puis relance. Si
+une étape échoue, la fenêtre revient à la question et dit pourquoi : l'exe qui tourne reste en place.
+Une version publiée sans fichier vérifiable n'est pas installée par l'appli : la fenêtre ouvre sa page.
+Réglages, « Mises à jour », permet de vérifier tout de suite.
+
 Chaque version publiée est compilée et testée par la [CI](.github/workflows/ci.yml) à partir de ce
 dépôt, filtre micro compris.
 
@@ -416,7 +429,9 @@ Bruitage est écrit en Rust : [egui](https://github.com/emilk/egui) pour l'inter
 | `src/images.rs`, `src/online.rs`, `server/` | Les images des sons, la bibliothèque entre amis et son serveur |
 | `src/autostart.rs` | Le lancement avec Windows (clé `Run` de l'utilisateur) |
 | `src/installer.rs` | L'installation pour l'utilisateur (copie dans `%LOCALAPPDATA%\Programs\Bruitage`, raccourci du menu Démarrer, entrée de « Applications installées ») et `--uninstall` |
-| `src/update.rs` | La mise à jour : lecture de la dernière Release, vérification de la somme SHA-256, remplacement de l'exe (celui qui tourne passe en `.old`, Windows le permet) |
+| `src/update.rs` | La mise à jour : lecture de la dernière Release, téléchargement par étapes (`Stage`), vérification de la somme SHA-256, remplacement de l'exe (celui qui tourne passe en `.old`, Windows le permet) |
+| `src/ui/updater.rs` | La fenêtre de la mise à jour : la question, puis l'avancement étape par étape |
+| `src/ui/wizard.rs` | L'assistant d'installation du premier lancement |
 | `src/relaunch.rs` | Relancer l'exe par l'Explorateur (mise à jour, ou « Relancer Bruitage à part ») : l'instance qui ferme laisse une note, le nouvel exe attend sa fermeture avant de prendre la place. Sans PowerShell ; seul le retrait du dossier à la désinstallation en utilise un |
 | `src/model.rs`, `src/keys.rs`, `src/soundpad.rs`, `src/store.rs` | La bibliothèque, les noms de touches, l'import Soundpad, les fichiers |
 | `native/apo.cpp` | Le filtre : un APO d'effet de point de terminaison chargé par `audiodg.exe`. Il réduit le bruit de la voix si l'appli le demande (`native/rnnoise/`), puis ajoute au micro le son lu dans la mémoire partagée, avec un rééchantillonnage qui suit la dérive entre l'horloge de l'appli et celle du micro |

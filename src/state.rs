@@ -27,12 +27,14 @@ use crate::model::{
 use crate::online::{Remote, Server};
 use crate::soundpad;
 use crate::store;
-use crate::update::{self, Release};
+use crate::update::{self, Release, Stage};
 
 pub const VOLUME_STEP: f32 = 0.1;
 const SAVE_DELAY: Duration = Duration::from_millis(400);
-pub const RELEASES: &str = "https://github.com/Augaton/bruitage/releases/latest";
 const LATEST_RELEASE_API: &str = "https://api.github.com/repos/Augaton/bruitage/releases/latest";
+/// How often a running Bruitage looks for a newer version: it can stay in the notification area
+/// for days, and would otherwise only learn of one at its next start.
+const UPDATE_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 /// The version CI gives the exe ("0.2.13"); None for a build from the sources.
 pub const VERSION: Option<&str> = option_env!("SPI_VERSION");
 
@@ -87,6 +89,9 @@ pub struct Core {
     pub soundpad_count: Mutex<usize>, // sounds in Soundpad's list, shown while the library is empty
     pub update: Mutex<Option<Release>>, // a newer version published on GitHub
     installing: AtomicBool,           // it is being downloaded, or installed and about to start
+    stage: Mutex<Option<Stage>>,      // where that is, while it is
+    checking: AtomicBool,             // a check for a newer version, asked for, is under way
+    update_error: Mutex<Option<String>>, // why the last update failed, until the next one starts
     restart: AtomicBool, // the update is in place: the window closes, the new exe starts
     next_random: Mutex<HashMap<String, String>>, // category id -> its hotkey's next sound, decoded ahead
     toasts: Mutex<Vec<Toast>>,
@@ -189,6 +194,9 @@ impl Core {
                 soundpad_count: Mutex::new(0),
                 update: Mutex::default(),
                 installing: AtomicBool::new(false),
+                stage: Mutex::new(None),
+                checking: AtomicBool::new(false),
+                update_error: Mutex::new(None),
                 restart: AtomicBool::new(false),
                 next_random: Mutex::default(),
                 toasts: Mutex::default(),
@@ -277,7 +285,10 @@ impl Core {
             update::clean();
             crate::installer::refresh();
             core.repaint();
-            core.check_update();
+            loop {
+                core.check_update(false);
+                thread::sleep(UPDATE_EVERY);
+            }
         });
     }
 
@@ -1419,19 +1430,57 @@ impl Core {
     }
 
     /// Asks GitHub for the latest release; a newer one is offered in the window. A build from
-    /// the sources has no version and does not ask.
-    fn check_update(&self) {
+    /// the sources has no version and does not ask. `say`: the check was asked for, so its
+    /// answer is told, whatever it is; otherwise only a newer version shows.
+    fn check_update(&self, say: bool) {
         let Some(current) = VERSION else { return };
-        let Ok(response) = link::get(LATEST_RELEASE_API, 1024 * 1024) else {
-            return;
-        };
-        let latest = serde_json::from_slice(&response.body)
-            .ok()
-            .and_then(|v| Release::from_api(&v));
-        if let Some(release) = latest.filter(|r| is_newer(&r.version, current)) {
-            *lock(&self.update) = Some(release);
-            self.repaint();
+        let latest = link::get(LATEST_RELEASE_API, 1024 * 1024)
+            .and_then(|response| {
+                serde_json::from_slice(&response.body).map_err(|_| "réponse illisible".to_string())
+            })
+            .and_then(|json| Release::from_api(&json).ok_or_else(|| "réponse inattendue".into()));
+        match latest {
+            Ok(release) if is_newer(&release.version, current) => {
+                if say {
+                    self.toast(
+                        format!("Bruitage {} est disponible", release.version),
+                        false,
+                    );
+                }
+                *lock(&self.update) = Some(release);
+            }
+            Ok(_) if say => self.toast(format!("Bruitage {current} est à jour"), false),
+            Err(e) if say => self.toast(format!("Vérification impossible : {e}"), true),
+            _ => {}
         }
+        self.repaint();
+    }
+
+    /// The same, on a click: in the background, once at a time.
+    pub fn check_update_now(self: &Arc<Core>) {
+        if self.checking.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let core = self.clone();
+        thread::spawn(move || {
+            core.check_update(true);
+            core.checking.store(false, Ordering::SeqCst);
+            core.repaint();
+        });
+    }
+
+    pub fn checking_update(&self) -> bool {
+        self.checking.load(Ordering::SeqCst)
+    }
+
+    /// Where the update being installed is, while there is one.
+    pub fn update_stage(&self) -> Option<Stage> {
+        *lock(&self.stage)
+    }
+
+    /// Why the last update failed, for the window that offers it again.
+    pub fn update_error(&self) -> Option<String> {
+        lock(&self.update_error).clone()
     }
 
     /// The window offers it, and a click installs it: downloaded and checked in the background,
@@ -1443,11 +1492,19 @@ impl Core {
         if self.installing.swap(true, Ordering::SeqCst) {
             return;
         }
+        *lock(&self.update_error) = None;
         let core = self.clone();
         thread::spawn(move || {
-            match update::install(&release) {
+            let told = core.clone();
+            let result = update::install(&release, &move |stage| {
+                *lock(&told.stage) = Some(stage);
+                told.repaint();
+            });
+            match result {
                 Ok(()) => core.restart.store(true, Ordering::SeqCst), // stays busy until it closes
                 Err(e) => {
+                    *lock(&core.stage) = None;
+                    *lock(&core.update_error) = Some(e.clone());
                     core.installing.store(false, Ordering::SeqCst);
                     core.toast(e, true);
                 }

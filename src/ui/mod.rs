@@ -11,6 +11,7 @@ mod sound_panel;
 mod strips;
 mod theme;
 mod tray;
+mod updater;
 mod widgets;
 mod wizard;
 
@@ -96,7 +97,9 @@ pub struct App {
     open_voices: HashSet<u64>, // voices whose volume, speed and loop are shown
     editor: Option<Editor>,
     settings: bool,
-    settings_opened: u32, // times opened: a new page of settings starts at its top
+    update_open: bool,           // the update's window
+    update_seen: Option<String>, // the version the user was told about, in the window or by the tray
+    settings_opened: u32,        // times opened: a new page of settings starts at its top
     settings_other: bool, // choosing the output of a cable Bruitage does not know: nothing saved yet
     settings_error: Option<String>,
     autostart: bool, // read from the registry when the settings open
@@ -214,6 +217,8 @@ impl App {
             open_voices: HashSet::new(),
             editor: None,
             settings: false,
+            update_open: false,
+            update_seen: None,
             settings_opened: 0,
             settings_other: false,
             settings_error: None,
@@ -275,6 +280,7 @@ impl App {
     fn idle(&self, ctx: &Context) -> bool {
         self.editor.is_none()
             && !self.settings
+            && !self.update_open
             && self.confirm.is_none()
             && self.link.is_none()
             && self.category_hotkey.is_none()
@@ -643,32 +649,24 @@ impl App {
             if let Some(release) = update {
                 ui.add_space(6.0);
                 let busy = self.core.installing_update();
-                // What a click does is said on the button: it closes the window and starts the
-                // new version, which must not be a surprise in the middle of a call.
+                // A click opens the window that says what the update does, and only then does
+                // it start: closing Bruitage must not be a surprise in the middle of a call.
                 let (text, hover) = match (busy, release.asset.is_some()) {
-                    (true, _) => ("Mise à jour…".to_string(), ""),
+                    (true, _) => ("Mise à jour…".to_string(), "Voir où en est la mise à jour"),
                     (false, true) => (
                         format!("Mettre à jour vers {}", release.version),
-                        "Télécharge la nouvelle version, vérifie le fichier, puis ferme Bruitage et le relance",
+                        "Voir ce que fait la mise à jour, puis la lancer",
                     ),
                     (false, false) => (
                         format!("Version {} disponible", release.version),
-                        "Ouvre la page de téléchargement",
+                        "Voir cette version sur GitHub",
                     ),
                 };
-                let clicked = ui
-                    .add_enabled_ui(!busy, |ui| {
-                        icon_toggle(ui, I_UPDATE, &text, true)
-                            .on_hover_text(hover)
-                            .clicked()
-                    })
-                    .inner;
-                if clicked {
-                    if release.asset.is_some() {
-                        self.core.install_update();
-                    } else {
-                        crate::open_url(crate::state::RELEASES);
-                    }
+                if icon_toggle(ui, I_UPDATE, &text, true)
+                    .on_hover_text(hover)
+                    .clicked()
+                {
+                    self.update_open = true;
                 }
             }
         });
@@ -1593,6 +1591,19 @@ impl eframe::App for App {
             return; // closing the wizard's window ends the app, it does not hide it
         }
         let Some(tray) = &self.tray else { return };
+        // A new version found while the window is in the notification area: said once, there.
+        let found = lock(&self.core.update).as_ref().map(|r| r.version.clone());
+        if found.is_some() && found != self.update_seen {
+            if self.hidden.load(Ordering::Relaxed)
+                && let Some(version) = &found
+            {
+                tray.notify(
+                    &format!("Bruitage {version} est disponible"),
+                    "Ouvre la fenêtre et clique sur « Mettre à jour ».",
+                );
+            }
+            self.update_seen = found;
+        }
         if ctx.input(|i| i.viewport().close_requested())
             && self.core.read(|l| l.settings.close_to_tray)
         {

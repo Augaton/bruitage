@@ -3,8 +3,7 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use eframe::egui::{
-    self, Button, Context, Frame, Grid, Id, Key, Margin, Modal, RichText, ScrollArea, Stroke,
-    TextEdit, Ui, vec2,
+    self, Button, Context, Grid, Id, Key, Modal, RichText, ScrollArea, Stroke, TextEdit, Ui, vec2,
 };
 
 use super::capture::{Capture, Target};
@@ -185,20 +184,6 @@ pub enum Confirm {
     Install,
 }
 
-fn dialog_frame() -> Frame {
-    Frame::new()
-        .fill(SURFACE)
-        .stroke(Stroke::new(1.0, LINE_STRONG))
-        .corner_radius(10)
-        .inner_margin(Margin::same(22))
-        .shadow(egui::Shadow {
-            offset: [0, 10],
-            blur: 32,
-            spread: 0,
-            color: egui::Color32::from_black_alpha(150),
-        })
-}
-
 const MODES: [Mode; 3] = [Mode::Overlap, Mode::Restart, Mode::Toggle];
 
 fn hotkey_button(ui: &mut Ui, hotkey: Option<&String>, capturing: bool, label: &str) -> bool {
@@ -288,6 +273,7 @@ impl App {
         if self.confirm.is_some() {
             self.confirm_ui(ctx);
         }
+        self.update_dialog(ctx);
         if self.app_picker {
             self.app_picker_ui(ctx);
         }
@@ -964,6 +950,7 @@ impl App {
         });
         let mut autostart = self.autostart;
         let (mut find, mut install) = (false, false);
+        let (mut check, mut update) = (false, false);
         let (filter_status, busy) = {
             let f = lock(&self.core.filter);
             (f.status.clone(), f.busy)
@@ -1174,8 +1161,21 @@ impl App {
                     }
                     rule(ui);
                     hint(ui, &format!("Ta bibliothèque : {}. Celle d’avant le dernier lancement est gardée dans library.json.bak.", crate::store::data_dir().join("library.json").display()));
-                    if let Some(v) = crate::state::VERSION {
-                        hint(ui, &format!("Bruitage {v}"));
+                    rule(ui);
+                    ui.label(RichText::new("Mises à jour").family(strong()).color(TEXT));
+                    let found = lock(&self.core.update).as_ref().map(|r| r.version.clone());
+                    match (crate::state::VERSION, found) {
+                        (None, _) => hint(ui, "Cette version est compilée depuis les sources : elle ne se met pas à jour toute seule."),
+                        (Some(now), Some(version)) => {
+                            hint(ui, &format!("Bruitage {version} est disponible. Tu as la version {now}."));
+                            update = ui.button("Mettre à jour…").clicked();
+                        }
+                        (Some(now), None) => {
+                            hint(ui, &format!("Bruitage {now}. Il cherche une nouvelle version au lancement, puis toutes les six heures."));
+                            let checking = self.core.checking_update();
+                            let text = if checking { "Vérification…" } else { "Vérifier maintenant" };
+                            check = ui.add_enabled(!checking, Button::new(text)).clicked();
+                        }
                     }
                 });
                 ui.add_space(4.0);
@@ -1229,6 +1229,14 @@ impl App {
         }
         if install {
             self.confirm = Some(Confirm::Install);
+        }
+        if check {
+            self.core.check_update_now();
+        }
+        if update {
+            // One window at a time: the settings step aside for the update's.
+            self.settings = false;
+            self.update_open = true;
         }
         if import {
             self.import_soundpad();

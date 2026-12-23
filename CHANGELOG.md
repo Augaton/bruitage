@@ -13,11 +13,22 @@ de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un ta
   favori. La page Mixage prend toute la largeur, en trois cartes (Entrées, Sources, Sorties), avec
   des vumètres à points, des faders jaunes (ce que tu entends) ou turquoise (ce que les autres
   entendent), et le muet et la valeur sous chaque fader.
+- **Une mise à jour qui se montre** : le bouton « Mettre à jour » ouvre une fenêtre qui dit ce qui
+  va se passer (Bruitage se ferme et se relance, les sons en cours s'arrêtent, la bibliothèque ne
+  bouge pas) avant de partir, avec « Plus tard » et un lien vers les nouveautés. Une fois lancée, elle
+  montre le téléchargement (barre, pourcentage, Mo), la vérification du fichier, l'installation et
+  le redémarrage. En cas d'échec, la fenêtre revient à la question et dit pourquoi. Bruitage
+  cherche maintenant une nouvelle version toutes les six heures et non plus seulement au lancement,
+  le dit par une notification quand sa fenêtre est rangée, et Réglages, « Mises à jour », permet de
+  vérifier tout de suite. La vérification du fichier (SHA-256)
+  et le remplacement de l'exe n'ont pas changé.
 - **Un assistant d'installation** à la place de la boîte de dialogue : au premier lancement d'un
   exe pas encore installé, une fenêtre aux couleurs de l'appli (Bienvenue, Options, Installation,
-  Terminé) propose un raccourci sur le Bureau et le lancement avec Windows, montre l'avancement et
-  lance l'appli installée. « Pas maintenant » ouvre Bruitage sans l'installer. Toujours sans droits
-  administrateur, toujours un seul exe.
+  Terminé) propose un raccourci sur le Bureau et le lancement avec Windows, montre l'avancement
+  (la tâche en cours tourne, le pourcentage s'affiche) et lance l'appli installée. Si l'installation
+  échoue, le message est dans un cadre avec « Copier le détail ». Entrée passe à l'étape suivante
+  quand aucun bouton n'a le focus. « Pas maintenant » ouvre Bruitage sans l'installer. Toujours
+  sans droits administrateur, toujours un seul exe.
 - **La carte du haut ne ment plus** : si tu retires « Autres » de la bande Sons, ou si tu coupes la
   sortie « Les autres », elle le dit (« Tes sons restent chez toi », « Les autres ne t'entendent
   pas ») avec un bouton pour revenir, au lieu de « Les autres t'entendent ».

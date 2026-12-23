@@ -368,6 +368,21 @@ pub fn combo<'a>(id_salt: &str) -> ComboBox<'a> {
     })
 }
 
+/// The frame of every dialog: a raised dark card.
+pub fn dialog_frame() -> Frame {
+    Frame::new()
+        .fill(SURFACE)
+        .stroke(Stroke::new(1.0, LINE_STRONG))
+        .corner_radius(10)
+        .inner_margin(Margin::same(22))
+        .shadow(egui::Shadow {
+            offset: [0, 10],
+            blur: 32,
+            spread: 0,
+            color: Color32::from_black_alpha(150),
+        })
+}
+
 pub fn primary(ui: &mut Ui, text: &str) -> Response {
     ui.add(
         Button::new(RichText::new(text).color(ACCENT_TEXT).family(strong()))

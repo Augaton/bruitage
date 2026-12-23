@@ -17,6 +17,19 @@ const ASSETS: &str = "https://github.com/Augaton/bruitage/releases/download/";
 /// The exe is about 15 MB; far more than that is not this app.
 const MAX_SIZE: usize = 64 * 1024 * 1024;
 
+/// Where an update is, for the window to tell.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Stage {
+    /// `got` of `total` bytes are in.
+    Downloading { got: usize, total: usize },
+    /// The SHA-256 of the file is compared with the one GitHub publishes.
+    Checking,
+    /// The new exe is put in place, and seen to start.
+    Installing,
+    /// The new exe is started; this window closes.
+    Restarting,
+}
+
 /// A version published on GitHub.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Release {
@@ -64,9 +77,13 @@ impl Asset {
         })
     }
 
-    /// The exe, downloaded and checked.
-    fn fetch(&self) -> Result<Vec<u8>, String> {
-        let bytes = link::get(&self.url, MAX_SIZE)?.body;
+    /// The exe, downloaded and checked. `stage` is told how it goes.
+    fn fetch(&self, stage: &dyn Fn(Stage)) -> Result<Vec<u8>, String> {
+        let total = self.size;
+        let got = |got: usize| stage(Stage::Downloading { got, total });
+        got(0);
+        let bytes = link::get_with_progress(&self.url, MAX_SIZE, &got)?.body;
+        stage(Stage::Checking);
         self.verify(&bytes)?;
         Ok(bytes)
     }
@@ -188,19 +205,21 @@ fn confirm(current: &Path, target: &Path, size: usize, wait: Duration) -> Result
 /// has closed. The caller closes the window when this returns Ok; an Err is a sentence for the
 /// user. The exe that was running is left alone, so that whatever happens to the new one (an
 /// antivirus, a build that does not start), a working Bruitage remains.
-pub fn install(release: &Release) -> Result<(), String> {
+pub fn install(release: &Release, stage: &dyn Fn(Stage)) -> Result<(), String> {
     let put = || {
         let asset = release
             .asset
             .as_ref()
             .ok_or("version sans fichier vérifiable")?;
         let current = std::env::current_exe().map_err(|e| e.to_string())?;
-        let bytes = asset.fetch()?;
+        let bytes = asset.fetch(stage)?;
+        stage(Stage::Installing);
         let start = swap(&current, &target(&current, &release.version), &bytes)?;
         confirm(&current, &start, bytes.len(), SETTLE)?;
         Ok::<_, String>(start)
     };
     let start = put().map_err(|e| format!("Mise à jour impossible : {e}"))?;
+    stage(Stage::Restarting);
     relaunch::into(&start).map_err(|e| {
         format!("Mise à jour installée, mais la relance a échoué ({e}) : rouvre Bruitage.")
     })
@@ -339,7 +358,7 @@ mod tests {
         let asset = release
             .asset
             .expect("the latest release has a checkable exe");
-        let bytes = asset.fetch().unwrap();
+        let bytes = asset.fetch(&|_| {}).unwrap();
         assert_eq!(bytes.len(), asset.size);
         // And the check really bites: one byte off is refused.
         let mut altered = bytes;

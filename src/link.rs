@@ -498,6 +498,15 @@ pub fn get(url: &str, max: usize) -> Result<Response, String> {
     send("GET", url, None, &[], max)
 }
 
+/// `get`, telling how many bytes of the body are in so far, as they come.
+pub fn get_with_progress(
+    url: &str,
+    max: usize,
+    progress: &dyn Fn(usize),
+) -> Result<Response, String> {
+    send_with("GET", url, None, &[], max, Some(progress))
+}
+
 /// A request over HTTPS. With a `code` (the shared library's), no redirect is followed, so it
 /// reaches nobody else.
 pub fn send(
@@ -506,6 +515,17 @@ pub fn send(
     code: Option<&str>,
     body: &[u8],
     max: usize,
+) -> Result<Response, String> {
+    send_with(method, url, code, body, max, None)
+}
+
+fn send_with(
+    method: &str,
+    url: &str,
+    code: Option<&str>,
+    body: &[u8],
+    max: usize,
+    progress: Option<&dyn Fn(usize)>,
 ) -> Result<Response, String> {
     let u = parse_https(url)?;
     let (host, path) = (wide(&u.host), wide(&u.path));
@@ -616,6 +636,9 @@ pub fn send(
             body.extend_from_slice(&buf[..n as usize]);
             if body.len() > max {
                 return Err("fichier trop gros".into());
+            }
+            if let Some(progress) = progress {
+                progress(body.len());
             }
         }
         Ok(Response { content_type, body })

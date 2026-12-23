@@ -7,12 +7,12 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use eframe::egui::{
-    self, Align, Button, CentralPanel, Color32, Context, Frame, Id, Layout, Margin, Order, Panel,
-    Response, RichText, Sense, Stroke, StrokeKind, Ui, ViewportCommand, vec2,
+    self, Align, Button, CentralPanel, Color32, Context, Frame, Id, Key, Layout, Margin, Order,
+    Panel, Response, RichText, Sense, Spinner, Stroke, StrokeKind, Ui, ViewportCommand, vec2,
 };
 
 use super::theme::*;
-use super::widgets::{hint, rule, toggle_row};
+use super::widgets::{hint, pct, rule, toggle_row};
 use crate::installer::{self, Options};
 use crate::relaunch;
 use crate::state::{VERSION, lock};
@@ -151,7 +151,10 @@ impl Wizard {
                 ui.horizontal_centered(|ui| {
                     hint(ui, "Pour ton compte seulement, sans droits administrateur.");
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if let Some(next) = self.footer(ui, &ctx) {
+                        // Enter goes on, unless a button or a switch has the focus: it has its own.
+                        let enter = ctx.input(|i| i.key_pressed(Key::Enter))
+                            && ctx.memory(|m| m.focused().is_none());
+                        if let Some(next) = self.footer(ui, &ctx, enter) {
                             outcome = next;
                         }
                     });
@@ -192,11 +195,11 @@ impl Wizard {
     }
 
     /// The buttons, from the right: the one that goes on first.
-    fn footer(&mut self, ui: &mut Ui, ctx: &Context) -> Option<Outcome> {
+    fn footer(&mut self, ui: &mut Ui, ctx: &Context, enter: bool) -> Option<Outcome> {
         let mut outcome = None;
         match &self.step {
             Step::Welcome => {
-                if button(ui, "Suivant", true).clicked() {
+                if button(ui, "Suivant", true).clicked() || enter {
                     self.step = Step::Options;
                 }
                 if button(ui, "Pas maintenant", false)
@@ -207,7 +210,7 @@ impl Wizard {
                 }
             }
             Step::Options => {
-                if button(ui, "Installer", true).clicked() {
+                if button(ui, "Installer", true).clicked() || enter {
                     self.start(ctx);
                 }
                 if button(ui, "Retour", false).clicked() {
@@ -221,7 +224,7 @@ impl Wizard {
                 );
             }
             Step::Done(exe) => {
-                if button(ui, "Terminer", true).clicked() {
+                if button(ui, "Terminer", true).clicked() || enter {
                     // The installed app starts once this one has closed. If it cannot, it is in
                     // the Start menu.
                     if self.launch {
@@ -231,7 +234,7 @@ impl Wizard {
                 }
             }
             Step::Failed(_) => {
-                if button(ui, "Réessayer", true).clicked() {
+                if button(ui, "Réessayer", true).clicked() || enter {
                     self.step = Step::Options;
                 }
                 if button(ui, "Continuer sans installer", false).clicked() {
@@ -253,6 +256,7 @@ impl Wizard {
             hint(ui, &format!("Version {v}"));
         }
         ui.add_space(28.0);
+        ui.spacing_mut().item_spacing.y = 0.0;
         let now = self.position();
         for (i, name) in STEP_NAMES.iter().enumerate() {
             let (rect, _) =
@@ -301,7 +305,18 @@ impl Wizard {
                 egui::FontId::new(13.0, family),
                 colour,
             );
-            ui.add_space(8.0);
+            if i + 1 < STEP_NAMES.len() {
+                // The line to the next step: lit once this one is over.
+                let (gap, _) = ui.allocate_exact_size(vec2(22.0, 14.0), Sense::hover());
+                let ink = if i < now { ACCENT } else { LINE_STRONG };
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(gap.left() + 11.0, gap.top() + 1.0),
+                        egui::pos2(gap.left() + 11.0, gap.bottom() - 1.0),
+                    ],
+                    Stroke::new(1.5, ink),
+                );
+            }
         }
     }
 
@@ -366,9 +381,14 @@ impl Wizard {
                 );
             }
             Step::Working(progress) => {
-                title(ui, "Installation en cours", 22.0);
-                ui.add_space(16.0);
                 let steps = progress.steps.load(Ordering::Relaxed);
+                ui.horizontal(|ui| {
+                    title(ui, "Installation en cours", 22.0);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        hint(ui, &pct(steps as f32 / installer::STEPS as f32));
+                    });
+                });
+                ui.add_space(16.0);
                 let shown = ctx.animate_value_with_time(
                     ui.scope_id().with("bar"),
                     steps as f32 / installer::STEPS as f32,
@@ -385,26 +405,39 @@ impl Wizard {
                     "Copie de Bruitage.exe",
                     "Raccourci du menu Démarrer",
                     "Entrée dans Applications installées",
-                    "Options",
+                    options_task(self.options),
                 ];
                 for (i, task) in tasks.iter().enumerate() {
-                    let done = steps > i;
-                    ui.horizontal(|ui| {
-                        ui.add_sized(
-                            vec2(18.0, 18.0),
-                            egui::Label::new(if done {
-                                RichText::new(I_CHECK).font(icon_font(12.0)).color(OK)
-                            } else {
-                                RichText::new("·").color(TEXT_3)
-                            }),
-                        );
-                        ui.label(RichText::new(*task).color(if done { TEXT } else { TEXT_3 }));
+                    let mark = vec2(18.0, 18.0);
+                    ui.horizontal(|ui| match i.cmp(&steps) {
+                        std::cmp::Ordering::Less => {
+                            let check = RichText::new(I_CHECK).font(icon_font(12.0)).color(OK);
+                            ui.add_sized(mark, egui::Label::new(check));
+                            ui.label(RichText::new(*task).color(TEXT));
+                        }
+                        std::cmp::Ordering::Equal => {
+                            ui.add_sized(mark, Spinner::new().size(13.0).color(ACCENT));
+                            ui.label(RichText::new(*task).color(TEXT));
+                        }
+                        std::cmp::Ordering::Greater => {
+                            ui.add_sized(mark, egui::Label::new(RichText::new("·").color(TEXT_3)));
+                            ui.label(RichText::new(*task).color(TEXT_3));
+                        }
                     });
                     ui.add_space(4.0);
                 }
             }
             Step::Done(_) => {
-                ui.label(RichText::new(I_CHECK).font(icon_font(30.0)).color(OK));
+                let (badge, _) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::hover());
+                ui.painter()
+                    .circle_filled(badge.center(), 24.0, ACCENT_SOFT);
+                ui.painter().text(
+                    badge.center(),
+                    egui::Align2::CENTER_CENTER,
+                    I_CHECK,
+                    icon_font(22.0),
+                    OK,
+                );
                 ui.add_space(10.0);
                 title(ui, "Bruitage est installé", 26.0);
                 ui.add_space(8.0);
@@ -412,20 +445,48 @@ impl Wizard {
                     RichText::new("Tu le trouveras dans le menu Démarrer. Pour le retirer : Paramètres de Windows, Applications installées, Bruitage.")
                         .color(TEXT_2),
                 );
-                ui.add_space(16.0);
-                ui.checkbox(&mut self.launch, "Lancer Bruitage maintenant");
+                ui.add_space(18.0);
+                rule(ui);
+                ui.add_space(8.0);
+                toggle_row(ui, &mut self.launch, "Lancer Bruitage maintenant", "");
             }
             Step::Failed(error) => {
                 title(ui, "L'installation a échoué", 22.0);
-                ui.add_space(10.0);
-                ui.label(RichText::new(error.as_str()).color(DANGER));
-                ui.add_space(10.0);
+                ui.add_space(8.0);
                 hint(
                     ui,
                     "Rien n'est perdu : tu peux réessayer, ou utiliser Bruitage sans l'installer.",
                 );
+                ui.add_space(14.0);
+                Frame::new()
+                    .fill(WELL)
+                    .stroke(Stroke::new(1.0, DANGER))
+                    .corner_radius(RADIUS)
+                    .inner_margin(Margin::symmetric(14, 12))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(RichText::new(error.as_str()).color(TEXT));
+                    });
+                ui.add_space(10.0);
+                if ui
+                    .button("Copier le détail")
+                    .on_hover_text("Copie le message, pour le coller dans un signalement")
+                    .clicked()
+                {
+                    ctx.copy_text(error.clone());
+                }
             }
         }
+    }
+}
+
+/// What the last step of the installation does, said from the options chosen.
+fn options_task(options: Options) -> &'static str {
+    match (options.desktop, options.boot) {
+        (true, true) => "Raccourci du Bureau et lancement avec Windows",
+        (true, false) => "Raccourci du Bureau",
+        (false, true) => "Lancement avec Windows",
+        (false, false) => "Options : aucune choisie",
     }
 }
 
@@ -462,4 +523,21 @@ fn note(ui: &mut Ui, icon: &str, ink: Color32, head: &str, text: &str) {
                 });
             });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_last_task_names_the_options_chosen() {
+        let with = |desktop, boot| options_task(Options { desktop, boot });
+        assert_eq!(with(false, false), "Options : aucune choisie");
+        assert_eq!(with(true, false), "Raccourci du Bureau");
+        assert_eq!(with(false, true), "Lancement avec Windows");
+        assert_eq!(
+            with(true, true),
+            "Raccourci du Bureau et lancement avec Windows"
+        );
+    }
 }
