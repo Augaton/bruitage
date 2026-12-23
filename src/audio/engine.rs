@@ -1273,15 +1273,6 @@ impl BusDsp {
             f[0] *= self.master;
             f[1] *= self.master;
         }
-        // An audition is for your ears: at your headphones' volume for the sounds, sent or not.
-        if self.bus == MONITOR {
-            let heard = self.mix.as_chunks_mut::<2>().0.iter_mut();
-            for (f, l) in heard.zip(self.local.as_chunks::<2>().0) {
-                self.audition += (t.level - self.audition) * smooth;
-                f[0] += l[0] * self.audition;
-                f[1] += l[1] * self.audition;
-            }
-        }
         let level = self.app.pull(frames, self.rate);
         self.app_level.fetch_max(level.to_bits(), Ordering::Relaxed);
         self.app.add(&mut self.mix, t.app, self.rate);
@@ -1320,6 +1311,17 @@ impl BusDsp {
                 self.mix.fill(0.0);
                 feed.pull(frames, self.rate);
                 feed.add(&mut self.mix, t.level, self.rate);
+            }
+        }
+        // An audition is for your ears: at your headphones' volume for the sounds, sent or not.
+        // Added after what you listen back to, which starts again from nothing: the others never
+        // receive an audition, so it is not in what comes back.
+        if self.bus == MONITOR {
+            let heard = self.mix.as_chunks_mut::<2>().0.iter_mut();
+            for (f, l) in heard.zip(self.local.as_chunks::<2>().0) {
+                self.audition += (t.level - self.audition) * smooth;
+                f[0] += l[0] * self.audition;
+                f[1] += l[1] * self.audition;
             }
         }
         if self.bus == MONITOR {
@@ -2127,6 +2129,39 @@ mod tests {
                 0,
             )
             .unwrap();
+    }
+
+    #[test]
+    fn an_audition_is_still_heard_while_you_listen_to_yourself() {
+        // Listening back replaces the headphones' mix by what the others receive. An audition
+        // (the preview of a sound) is not part of it: it must come on top, not be wiped out.
+        let heard = |listening: bool| {
+            let sh = Shared::new(Arc::new(|_| {}));
+            quiet_mixer(&sh, [true; BUSES]);
+            let id = lock(&sh.mixer)
+                .start(
+                    "s",
+                    "t",
+                    Arc::new(Pcm::new(&vec![0.3; 480_000 * 2], 1.0)),
+                    1.0,
+                    1.0,
+                    0,
+                )
+                .unwrap()
+                .unwrap();
+            lock(&sh.mixer).make_local(id);
+            let mut mine = BusDsp::new(MONITOR, RATE, &sh, true);
+            let mut fans = Vec::new();
+            if listening {
+                sh.listen.reset(true);
+                fans.push((&sh.listen, 0.1));
+            }
+            feed_each(&fans, &mut [&mut mine], 20)[0][958]
+        };
+        let alone = heard(false);
+        assert!((alone - 0.3).abs() < 1e-2, "{alone}");
+        let listening = heard(true);
+        assert!((listening - (alone + 0.1)).abs() < 1e-2, "{listening}");
     }
 
     #[test]
