@@ -14,20 +14,18 @@
 // installed would no longer be fed, and "Retirer le filtre" would not find the microphone's
 // original effect to give back.
 use std::fs;
-use std::os::windows::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
 use serde_json::Value;
 use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
-use windows::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
-use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
 use windows::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::model::FilterStatus;
+use crate::winutil::{powershell, quote, run_script, sha256};
 
 const SCRIPT: &str = include_str!("../native/mic-filter.ps1");
 #[cfg(apo_dll)]
@@ -51,7 +49,6 @@ fn outdated() -> bool {
     DLL.is_some_and(has_mark) && fs::read(installed).is_ok_and(|dll| !has_mark(&dll))
 }
 
-pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const TAMPERED: u32 = 3; // the launcher's exit code when the script on disk is not ours
 /// mic-filter.ps1's exit codes for its known errors.
 const SCRIPT_ERRORS: [(u32, &str); 4] = [
@@ -65,26 +62,6 @@ const SCRIPT_ERRORS: [(u32, &str); 4] = [
 pub enum FilterAction {
     Install,
     Uninstall,
-}
-
-/// SHA-256 in upper-case hex, as Get-FileHash writes it.
-pub(crate) fn sha256(data: &[u8]) -> String {
-    let mut out = [0u8; 32];
-    let status = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut out) };
-    assert!(status.is_ok(), "SHA-256 indisponible ({status:?})");
-    out.iter().map(|b| format!("{b:02X}")).collect()
-}
-
-/// System32's PowerShell, never one found next to the exe or on the PATH.
-pub(crate) fn powershell() -> PathBuf {
-    let mut buf = [0u16; 260];
-    let n = unsafe { GetSystemDirectoryW(Some(&mut buf)) } as usize;
-    let system = if n > 0 && n < buf.len() {
-        PathBuf::from(String::from_utf16_lossy(&buf[..n]))
-    } else {
-        PathBuf::from(r"C:\Windows\System32")
-    };
-    system.join(r"WindowsPowerShell\v1.0\powershell.exe")
 }
 
 /// A folder made for one run: the script, and the DLL when installing.
@@ -135,11 +112,6 @@ impl Drop for Staged {
     }
 }
 
-/// A PowerShell single-quoted string.
-pub(crate) fn quote(p: &Path) -> String {
-    format!("'{}'", p.to_string_lossy().replace('\'', "''"))
-}
-
 fn failed(error: &str) -> FilterStatus {
     FilterStatus {
         ok: false,
@@ -176,18 +148,7 @@ fn parse(text: &str) -> FilterStatus {
 
 /// PowerShell running the staged script as the user, without a window.
 fn as_user(staged: &Staged, args: &str) -> Command {
-    let mut command = Command::new(powershell());
-    command
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            &staged.command(args),
-        ])
-        .creation_flags(CREATE_NO_WINDOW);
-    command
+    run_script(&staged.command(args))
 }
 
 fn status_from(staged: &Staged) -> FilterStatus {
@@ -293,20 +254,6 @@ mod tests {
     }
 
     #[test]
-    fn sha256_matches_the_standard() {
-        assert_eq!(
-            sha256(b"abc"),
-            "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD"
-        );
-    }
-
-    #[test]
-    fn powershell_comes_from_system32() {
-        let p = powershell();
-        assert!(p.is_absolute() && p.exists(), "{}", p.display());
-    }
-
-    #[test]
     fn the_script_runs_only_unchanged() {
         let staged = Staged::new(false).unwrap();
         let s = status_from(&staged);
@@ -348,13 +295,5 @@ mod tests {
         let text = String::from_utf8_lossy(&out.stdout);
         assert!(!text.contains("hijacked"), "{text}");
         assert!(parse(&text).error != "no-result", "{text}");
-    }
-
-    #[test]
-    fn quotes_survive_an_apostrophe() {
-        assert_eq!(
-            quote(Path::new(r"C:\Users\O'Brien\x.ps1")),
-            r"'C:\Users\O''Brien\x.ps1'"
-        );
     }
 }

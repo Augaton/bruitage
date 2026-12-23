@@ -8,9 +8,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::filter;
 use crate::link;
 use crate::relaunch;
+use crate::winutil::sha256;
 
 /// Where a release file can come from: this project's Releases, nowhere else.
 const ASSETS: &str = "https://github.com/Augaton/bruitage/releases/download/";
@@ -109,7 +109,7 @@ impl Asset {
         if bytes.len() != self.size || !bytes.starts_with(b"MZ") {
             return Err("le fichier reçu n’est pas celui de la version".into());
         }
-        if filter::sha256(bytes) != self.sha256 {
+        if sha256(bytes) != self.sha256 {
             return Err("le fichier reçu est altéré (somme de contrôle différente)".into());
         }
         Ok(())
@@ -343,7 +343,7 @@ mod tests {
             size,
             sha256: sha,
         };
-        let good = filter::sha256(bytes);
+        let good = sha256(bytes);
         assert!(asset(bytes.len(), good.clone()).verify(bytes).is_ok());
         // One byte changed: the size is the same, the sum is not.
         let mut altered = bytes.to_vec();
@@ -352,11 +352,7 @@ mod tests {
         // Truncated, or a page of an error instead of a program, even with the right sum.
         assert!(asset(bytes.len() + 1, good).verify(bytes).is_err());
         let page = b"<html>404</html>";
-        assert!(
-            asset(page.len(), filter::sha256(page))
-                .verify(page)
-                .is_err()
-        );
+        assert!(asset(page.len(), sha256(page)).verify(page).is_err());
     }
 
     /// Against the real GitHub: the latest Release is described by its digest, and the exe that
@@ -501,7 +497,7 @@ mod tests {
         fs::copy(r"C:\Windows\System32\cmd.exe", &current).unwrap();
         let mut running = Command::new(&current)
             .args(["/c", "ping -n 30 127.0.0.1 >nul"])
-            .creation_flags(crate::filter::CREATE_NO_WINDOW)
+            .creation_flags(crate::winutil::CREATE_NO_WINDOW)
             .spawn()
             .unwrap();
         std::thread::sleep(std::time::Duration::from_millis(500));

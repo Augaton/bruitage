@@ -5,17 +5,15 @@
 // Explorer to open the new exe at once; the new exe, finding the note, waits for the old instance
 // to close (its mutex goes) before it takes over. Also removing the folder of an exe that is
 // running, once it has exited, which does need a process that outlives it.
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use windows::Win32::Foundation::CloseHandle;
-use windows::Win32::System::SystemInformation::GetWindowsDirectoryW;
 use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
 use windows::core::{HSTRING, PCWSTR, Param};
 
-use crate::filter::{CREATE_NO_WINDOW, powershell, quote};
+use crate::winutil::{quote, run_script, windows_dir};
 
 /// A note older than this is not about the start that finds it (the relaunch failed, or the app
 /// was closed since): an ordinary double-click must never wait on it.
@@ -77,14 +75,7 @@ fn wait_until(marker: &Path, instance: &HSTRING, limit: Duration) {
 
 /// Explorer from the Windows folder, never one found next to the exe or on the PATH.
 fn explorer() -> PathBuf {
-    let mut buf = [0u16; 260];
-    let n = unsafe { GetWindowsDirectoryW(Some(&mut buf)) } as usize;
-    let windows = if n > 0 && n < buf.len() {
-        PathBuf::from(String::from_utf16_lossy(&buf[..n]))
-    } else {
-        PathBuf::from(r"C:\Windows")
-    };
-    windows.join("explorer.exe")
+    windows_dir().join("explorer.exe")
 }
 
 /// Asks the running Explorer to open `start`: it becomes the parent of the new process.
@@ -109,16 +100,7 @@ fn removal_script(pid: u32, dir: &Path) -> String {
 }
 
 fn run(script: &str) -> Result<(), String> {
-    Command::new(powershell())
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            script,
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
+    run_script(script)
         .spawn()
         .map(drop)
         .map_err(|e| e.to_string())

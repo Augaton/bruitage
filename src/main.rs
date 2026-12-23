@@ -19,6 +19,7 @@ mod state;
 mod store;
 mod ui;
 mod update;
+mod winutil;
 
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
 use windows::Win32::System::Threading::CreateMutexW;
