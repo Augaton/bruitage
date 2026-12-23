@@ -1,8 +1,29 @@
 // The library file, read back: untrusted JSON, of which only what is well formed is kept.
 
+use serde::Serialize;
 use serde_json::Value;
 
 use super::*;
+
+/// A library file as it is written: the library, and the version of Bruitage that wrote it
+/// (`savedBy`; none from a build made from the sources).
+#[derive(Serialize)]
+pub struct Saved<'a> {
+    #[serde(flatten)]
+    pub library: &'a Library,
+    #[serde(rename = "savedBy", skip_serializing_if = "Option::is_none")]
+    pub saved_by: Option<&'a str>,
+}
+
+/// The version that wrote the library file `src`, when it is a later feature release than
+/// `current`: this one does not know all that the file holds, and saving would erase it. The
+/// patch number is left out, being a build number: going back by a build loses nothing. None for
+/// a file with no stamp (written before this check existed) and for a build made from the
+/// sources (`current` is None).
+pub fn newer_writer(src: &Value, current: Option<&str>) -> Option<String> {
+    let saved = src.get("savedBy")?.as_str()?;
+    is_newer_minor(saved, current?).then(|| saved.to_string())
+}
 
 fn num(v: Option<&Value>, min: f64, max: f64) -> Option<f64> {
     v.and_then(Value::as_f64)

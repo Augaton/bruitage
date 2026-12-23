@@ -67,6 +67,13 @@ de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un ta
   dossier `soundpad-improved` est toujours déplacé vers `bruitage` quand rien ne le tient ; si
   l'ancienne appli tourne encore, Bruitage utilise son dossier, et les deux peuvent écrire la même
   bibliothèque.
+- **Une bibliothèque plus récente n'est plus écrasée** : `library.json` garde la version de Bruitage
+  qui l'a écrite. Une version plus ancienne (après un retour en arrière, ou un vieil exe resté
+  quelque part) qui trouve une bibliothèque écrite par une version plus récente (la 0.12 devant une
+  bibliothèque écrite par la 0.13) l'ouvre sans rien enregistrer, le dit au lancement et à la
+  première modification, et ne supprime ni clip ni image. Seuls les deux premiers numéros comptent :
+  une compilation plus ancienne de la même version écrit comme avant. Les versions déjà publiées ne connaissent pas ce garde-fou : il
+  protège à partir de celle-ci.
 
 ## 0.11 — 10 décembre 2026
 

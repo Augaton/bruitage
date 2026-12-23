@@ -160,6 +160,62 @@ fn is_newer_compares_dotted_numbers() {
     assert!(!is_newer("", "0.2.13"));
 }
 
+#[test]
+fn a_later_feature_release_is_told_from_a_later_build() {
+    assert!(is_newer_minor("0.12.0", "0.11.9"));
+    assert!(is_newer_minor("1.0.0", "0.99.9"));
+    assert!(
+        !is_newer_minor("0.11.60", "0.11.57"),
+        "a build number is not a release"
+    );
+    assert!(!is_newer_minor("0.12.0", "0.12.5"));
+    assert!(!is_newer_minor("0.11.7", "0.12.0"));
+    for odd in ["", "12", "0.x.1", "v0.12.0-beta"] {
+        assert!(!is_newer_minor(odd, "0.11.0"), "{odd:?}");
+    }
+    assert!(!is_newer_minor("0.12.0", "0"));
+}
+
+#[test]
+fn a_library_of_a_later_release_is_left_unwritten() {
+    let file = |saved: serde_json::Value| json!({ "sounds": [], "savedBy": saved });
+    let later = file(json!("0.12.0"));
+    assert_eq!(
+        newer_writer(&later, Some("0.11.3")),
+        Some("0.12.0".to_string())
+    );
+    // Writable: the same release, an older one, a build from the sources, no stamp, or a stamp
+    // that is not a text.
+    assert_eq!(newer_writer(&later, Some("0.12.4")), None);
+    assert_eq!(newer_writer(&later, Some("0.13.0")), None);
+    assert_eq!(newer_writer(&later, None), None);
+    assert_eq!(newer_writer(&json!({ "sounds": [] }), Some("0.11.3")), None);
+    assert_eq!(newer_writer(&file(json!(12)), Some("0.11.3")), None);
+    assert_eq!(newer_writer(&file(json!("beta")), Some("0.11.3")), None);
+}
+
+#[test]
+fn the_stamp_is_the_only_thing_the_saved_file_adds() {
+    let mut library = Library::default();
+    library.sounds.push(Sound::new("C:\\sons\\a.wav"));
+    let text = |saved_by| {
+        serde_json::to_string_pretty(&Saved {
+            library: &library,
+            saved_by,
+        })
+        .unwrap()
+    };
+    // A build from the sources writes the file as it always did.
+    assert_eq!(text(None), serde_json::to_string_pretty(&library).unwrap());
+    let mut stamped: serde_json::Value = serde_json::from_str(&text(Some("0.12.0"))).unwrap();
+    assert_eq!(
+        newer_writer(&stamped, Some("0.11.0")),
+        Some("0.12.0".to_string())
+    );
+    stamped.as_object_mut().unwrap().remove("savedBy");
+    assert_eq!(stamped, serde_json::to_value(&library).unwrap());
+}
+
 fn sine(amp: f32, seconds: usize) -> Vec<f32> {
     (0..seconds * 48000)
         .map(|i| amp * (2.0 * std::f32::consts::PI * 440.0 * i as f32 / 48000.0).sin())

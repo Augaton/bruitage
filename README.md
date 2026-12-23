@@ -273,6 +273,10 @@ virtuel gratuit, que Discord écoute comme un micro.
 - La bibliothèque et les réglages sont dans `%APPDATA%\bruitage\library.json`.
 - À chaque lancement, la bibliothèque est copiée dans `library.json.bak`. Après une erreur, quitte
   Bruitage (clic droit sur son icône, « Quitter ») et remets ce fichier à la place de `library.json`.
+- `library.json` garde la version de Bruitage qui l'a écrite (`savedBy`). Une version plus ancienne
+  (la 0.12 devant une bibliothèque écrite par la 0.13) l'ouvre sans rien enregistrer et le dit, au
+  lieu d'effacer ce qu'elle ne connaît pas : mets Bruitage à jour. Le dernier numéro, celui de la
+  compilation, ne compte pas.
 - Les fichiers audio restent où ils sont : retirer un son ne supprime pas son fichier. Les sons
   ajoutés depuis un lien sont enregistrés dans `%APPDATA%\bruitage\sons`.
 - Seule exception : les clips de « Garder 15 s », dans `%APPDATA%\bruitage\sons\clips`. Retirer le

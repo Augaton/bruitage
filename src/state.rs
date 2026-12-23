@@ -79,8 +79,9 @@ pub struct Core {
     lib: Mutex<Library>,
     missing: Mutex<HashSet<String>>,
     failed_hotkeys: Mutex<HashSet<String>>,
-    revision: AtomicU64, // moves with every change the window shows
-    writable: bool,      // false when library.json exists but could not be read: never overwrite it
+    revision: AtomicU64,      // moves with every change the window shows
+    writable: bool, // false when library.json could not be read, or a later release wrote it: never overwrite it
+    unsaved_told: AtomicBool, // the toast that says nothing is saved has been shown
     pub engine: Arc<Engine>,
     // The application sent to the others, by its exe. Never saved: it only starts by hand.
     app_source: Mutex<Option<String>>,
@@ -192,6 +193,7 @@ impl Core {
                 failed_hotkeys: Mutex::default(),
                 revision: AtomicU64::new(0),
                 writable: loaded.writable,
+                unsaved_told: AtomicBool::new(false),
                 engine,
                 app_source: Mutex::default(),
                 last_app: Mutex::default(),
@@ -390,7 +392,15 @@ impl Core {
 
     pub fn save_now(&self) {
         if !self.writable {
-            return; // the file on disk could not be read: writing would erase it
+            // Writing would erase the file on disk. The warning of the start is long gone by the
+            // first change: this one says it again, once.
+            if !self.unsaved_told.swap(true, Ordering::Relaxed) {
+                self.toast(
+                    "La bibliothèque est en lecture seule : ce que tu changes n’est pas enregistré.",
+                    true,
+                );
+            }
+            return;
         }
         let _w = lock(&self.write_lock);
         let snapshot = lock(&self.lib).clone();

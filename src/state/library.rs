@@ -201,7 +201,10 @@ impl Core {
     }
 
     pub fn remove_image(&self, id: &str) {
-        images::remove(id);
+        // Not when the library on disk is left as it was: it still names this picture.
+        if self.writable {
+            images::remove(id);
+        }
         self.edit(|lib| {
             if let Some(s) = lib.sound_mut(id) {
                 s.image = false;
@@ -316,11 +319,13 @@ impl Core {
         }
         for s in &removed {
             self.engine.forget(&s.path);
-            images::remove(&s.id);
         }
         self.save_now();
         // Never when the library on disk is left as it was: it still names these files.
         if self.writable {
+            for s in &removed {
+                images::remove(&s.id);
+            }
             let dead = self.read(|l| orphan_clips(&removed, &l.sounds, &store::clips_dir()));
             for path in dead {
                 if let Err(e) = std::fs::remove_file(&path)

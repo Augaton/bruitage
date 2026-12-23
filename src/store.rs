@@ -7,7 +7,8 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 
-use crate::model::{Library, normalize_library};
+use crate::model::{Library, Saved, newer_writer, normalize_library};
+use crate::state::VERSION;
 use crate::winutil::write_synced;
 
 pub const AUDIO_EXT: [&str; 10] = [
@@ -77,12 +78,13 @@ pub fn soundpad_file() -> PathBuf {
 pub struct Loaded {
     pub lib: Library,
     pub warning: Option<String>,
-    pub writable: bool, // false: library.json is still there, unread; saving would erase it
+    pub writable: bool, // false: library.json is still there, unread or not all known; saving would erase it
 }
 
 /// The library. A file that is not JSON is kept aside; one that cannot be read at all (locked,
-/// no access) stays where it is and nothing is saved over it. A good one is copied to
-/// library.json.bak: the library as it was at launch, should something be removed by mistake.
+/// no access) stays where it is and nothing is saved over it, nor over one that a later release
+/// wrote: it holds what this one does not know. A good one is copied to library.json.bak: the
+/// library as it was at launch, should something be removed by mistake.
 pub fn load_library() -> Loaded {
     let file = library_file();
     let text = match fs::read_to_string(&file) {
@@ -109,6 +111,7 @@ pub fn load_library() -> Loaded {
         Ok(v) => {
             let _ = fs::write(file.with_extension("json.bak"), &text);
             let mut lib = normalize_library(&v);
+            let newer = newer_writer(&v, VERSION);
             // Sounds saved from a link lived in the former folder, now moved.
             let (from, to) = (former_dir(), data_dir());
             if from != to {
@@ -120,14 +123,19 @@ pub fn load_library() -> Loaded {
                         moved = true;
                     }
                 }
-                if moved {
+                if moved && newer.is_none() {
                     let _ = save_library(&lib);
                 }
             }
             Loaded {
                 lib,
-                warning: None,
-                writable: true,
+                warning: newer.as_ref().map(|saved| {
+                    format!(
+                        "Cette bibliothèque a été enregistrée par Bruitage {saved}, plus récent que cette version ({}) : elle s’ouvre sans rien enregistrer, pour ne pas perdre ce que cette version ne connaît pas. Mets Bruitage à jour.",
+                        VERSION.unwrap_or_default()
+                    )
+                }),
+                writable: newer.is_none(),
             }
         }
         Err(_) => {
@@ -161,7 +169,11 @@ pub fn load_library() -> Loaded {
 pub fn save_library(lib: &Library) -> io::Result<()> {
     let file = library_file();
     fs::create_dir_all(data_dir())?;
-    let text = serde_json::to_string_pretty(lib).map_err(io::Error::other)?;
+    let saved = Saved {
+        library: lib,
+        saved_by: VERSION,
+    };
+    let text = serde_json::to_string_pretty(&saved).map_err(io::Error::other)?;
     let tmp = file.with_extension("json.tmp");
     write_synced(&tmp, text.as_bytes())?;
     fs::rename(&tmp, &file)

@@ -101,6 +101,15 @@ fn version_numbers(v: &str) -> Option<Vec<u64>> {
         .collect()
 }
 
+/// Whether `saved` ("0.12.3") is a later feature release than `current` ("0.11.7"): the first
+/// two numbers only, for the third is a build number.
+pub fn is_newer_minor(saved: &str, current: &str) -> bool {
+    match (version_numbers(saved), version_numbers(current)) {
+        (Some(s), Some(c)) if s.len() >= 2 && c.len() >= 2 => s[..2] > c[..2],
+        _ => false,
+    }
+}
+
 /// Whether the release `latest` ("v0.2.14") is newer than the running `current` ("0.2.13").
 /// Anything but dotted numbers is never newer.
 pub fn is_newer(latest: &str, current: &str) -> bool {
