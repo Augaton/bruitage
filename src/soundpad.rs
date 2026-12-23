@@ -1,9 +1,7 @@
 // Import of Soundpad's soundlist.spl: sounds, hotkeys and (nested) categories.
-use std::collections::HashSet;
-
 use crate::keys;
 use crate::model::{
-    Category, Library, Sound, clean_title, new_id, parse_duration, title_from_path,
+    Action, Category, Library, Sound, clean_title, new_id, parse_duration, title_from_path,
 };
 
 #[derive(Debug, PartialEq)]
@@ -230,14 +228,10 @@ pub fn parse_soundpad_list(text: &str) -> Parsed {
 }
 
 /// Adds an imported list to the library. Sounds already present (same path, any case) are
-/// reused, never duplicated; a hotkey is only taken over when no other sound uses it.
-/// Returns (added, skipped).
+/// reused, never duplicated; a hotkey is only taken over when nothing else uses it: no other
+/// sound (those imported just before included), no category, no global action. Returns
+/// (added, skipped).
 pub fn merge_import(library: &mut Library, parsed: &Parsed) -> (usize, usize) {
-    let mut used: HashSet<String> = library
-        .sounds
-        .iter()
-        .filter_map(|s| s.hotkey.clone())
-        .collect();
     let mut added = 0;
     let ids: Vec<String> = parsed
         .sounds
@@ -250,13 +244,14 @@ pub fn merge_import(library: &mut Library, parsed: &Parsed) -> (usize, usize) {
             {
                 return existing.id.clone();
             }
-            let hotkey = p.hotkey.clone().filter(|h| !used.contains(h));
-            if let Some(h) = &hotkey {
-                used.insert(h.clone());
-            }
             let mut sound = Sound::new(&p.path);
             sound.title = p.title.clone();
-            sound.hotkey = hotkey;
+            // The sound is not in the library yet: no owner to leave out of the search.
+            sound.hotkey = p.hotkey.clone().filter(|h| {
+                library
+                    .hotkey_owner(h, &Action::Play(String::new()))
+                    .is_none()
+            });
             sound.duration = p.duration;
             let id = sound.id.clone();
             library.sounds.push(sound);
@@ -386,6 +381,48 @@ mod tests {
         assert_eq!(merge_import(&mut lib, &parsed), (0, 3));
         assert_eq!(lib.categories.len(), 2);
         assert_eq!(mes_sons(&lib), vec![tom.id, "mine".to_string()]);
+    }
+
+    #[test]
+    fn an_imported_hotkey_never_takes_the_place_of_a_category_or_a_global_one() {
+        // "Pause" is a category's, and Ctrl+num0 stop-all's, written another way than the list's.
+        let mut lib = normalize_library(&json!({
+            "sounds": [{ "id": "a", "path": "C:\\a.mp3" }],
+            "categories": [{ "id": "c", "name": "Memes", "soundIds": ["a"], "hotkey": "Pause" }],
+            "settings": { "hotkeys": { "stopAll": "Control+num0" } },
+        }));
+        let sound = |name: &str, hotkey: &str| ParsedSound {
+            path: format!("C:\\{name}.mp3"),
+            title: name.into(),
+            hotkey: Some(hotkey.into()),
+            duration: None,
+        };
+        let parsed = Parsed {
+            sounds: vec![
+                sound("b", "Pause"),
+                sound("c", "Ctrl+num0"),
+                sound("d", "F20"),
+                sound("e", "F20"), // the same key as the one before, in the same list
+                sound("f", "ctrl+F21"),
+                sound("g", "Control+F21"),
+            ],
+            categories: Vec::new(),
+        };
+        assert_eq!(merge_import(&mut lib, &parsed), (6, 0));
+        let hotkey = |title: &str| {
+            let sound = lib.sounds.iter().find(|s| s.title == title).unwrap();
+            sound.hotkey.clone()
+        };
+        assert_eq!(hotkey("b"), None, "the category's");
+        assert_eq!(hotkey("c"), None, "stop-all's");
+        assert_eq!(hotkey("d"), Some("F20".into()));
+        assert_eq!(hotkey("e"), None, "taken by the sound imported just before");
+        assert_eq!(hotkey("f"), Some("ctrl+F21".into()));
+        assert_eq!(
+            hotkey("g"),
+            None,
+            "the same key as the one before, spelled another way"
+        );
     }
 
     #[test]
