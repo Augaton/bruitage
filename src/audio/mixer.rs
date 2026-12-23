@@ -7,8 +7,6 @@ use crate::model::{HEADPHONES, MAX_EXTRA_MICS, OTHERS, OUTPUTS, Routes};
 
 pub const MONITOR: usize = HEADPHONES; // what you hear
 pub const CABLE: usize = OTHERS; // what the others hear
-/// The first output added beside those two; the others follow.
-pub const FIRST_ADDED: usize = 2;
 pub const BUSES: usize = OUTPUTS;
 
 /// The sources, for the solo: the sounds, your voice, each added microphone, the application.
@@ -563,6 +561,7 @@ impl Mixer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::FIRST_ADDED;
 
     fn pcm(frames: usize, value: f32) -> Arc<Pcm> {
         Arc::new(Pcm::new(&vec![value; frames * 2], 0.5))

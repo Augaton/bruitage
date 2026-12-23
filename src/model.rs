@@ -131,7 +131,9 @@ pub const MAX_EXTRA_MICS: usize = 4;
 pub const OUTPUTS: usize = 4;
 pub const HEADPHONES: usize = 0;
 pub const OTHERS: usize = 1;
-pub const MAX_OUTPUTS: usize = OUTPUTS - 2;
+/// The first output added beside those two; the others follow.
+pub const FIRST_ADDED: usize = 2;
+pub const MAX_OUTPUTS: usize = OUTPUTS - FIRST_ADDED;
 
 /// A set of outputs, one bit each: where a source is sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -365,7 +367,7 @@ impl Settings {
             matches!(self.cable_device, Cable::Filter | Cable::Device(_)),
         );
         for (i, device) in self.extra_outputs.iter().enumerate() {
-            set.set(2 + i, device.is_some());
+            set.set(FIRST_ADDED + i, device.is_some());
         }
         set
     }
@@ -378,7 +380,7 @@ impl Settings {
         }
         if device.is_none() {
             let mut mix = Mix::of(self);
-            mix.forget_output(2 + slot);
+            mix.forget_output(FIRST_ADDED + slot);
             mix.apply(self);
         }
         self.extra_outputs[slot] = device;
@@ -635,7 +637,7 @@ impl Library {
         self.settings.set_output(slot, device);
         if removed {
             for p in &mut self.profiles {
-                p.mix.forget_output(2 + slot);
+                p.mix.forget_output(FIRST_ADDED + slot);
             }
         }
     }

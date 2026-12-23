@@ -16,11 +16,11 @@ use nnnoiseless::DenoiseState;
 
 use super::decode::{self, Pcm, RATE};
 use super::loopback;
-use super::mixer::{BUSES, CABLE, FIRST_ADDED, MONITOR, Mixer, STOP_FADE, Targets, VoiceInfo};
+use super::mixer::{BUSES, CABLE, MONITOR, Mixer, STOP_FADE, Targets, VoiceInfo};
 use super::ring::{self, Ring};
 use crate::model::{
-    Cable, Device, FilterLive, MAX_EXTRA_MICS, MAX_OUTPUTS, Routes, Sends, is_cable_capture,
-    resolve_device,
+    Cable, Device, FIRST_ADDED, FilterLive, MAX_EXTRA_MICS, MAX_OUTPUTS, Routes, Sends,
+    is_cable_capture, resolve_device,
 };
 
 const CACHE_LIMIT_BYTES: usize = 768 * 1024 * 1024; // decoded PCM is large: ~11 MB per minute
@@ -283,13 +283,8 @@ impl Engine {
     }
 
     fn decode(&self, path: &str, cell: &Decoded) -> Result<Arc<Pcm>, String> {
-        // A decoder bug on a damaged file must not take the thread down (nor the preloader).
         let result = cell
-            .get_or_init(|| {
-                catch_unwind(|| decode::decode(path))
-                    .unwrap_or_else(|_| Err("fichier illisible".into()))
-                    .map(Arc::new)
-            })
+            .get_or_init(|| decode::decode(path).map(Arc::new))
             .clone();
         lock(&self.cache).settle();
         result

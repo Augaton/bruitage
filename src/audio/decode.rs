@@ -135,7 +135,13 @@ impl Pcm {
     }
 }
 
+/// Reads a whole audio file. A bug of the decoder on a damaged file is an error like any other: it
+/// must not take down the thread that asked (the audio control, the preloader, a download).
 pub fn decode(path: &str) -> Result<Pcm, String> {
+    std::panic::catch_unwind(|| read(path)).unwrap_or_else(|_| Err("fichier illisible".into()))
+}
+
+fn read(path: &str) -> Result<Pcm, String> {
     if !crate::store::is_audio_path(Path::new(path)) {
         return Err("fichier audio refusé".into());
     }

@@ -10,9 +10,9 @@ use super::theme::*;
 use super::widgets::*;
 use crate::audio::engine::Status;
 use crate::audio::mixer::{
-    BUSES, CABLE, FIRST_ADDED, MONITOR, STRIP_APP, STRIP_EXTRA, STRIP_SOUNDS, STRIP_VOICE, STRIPS,
+    BUSES, CABLE, MONITOR, STRIP_APP, STRIP_EXTRA, STRIP_SOUNDS, STRIP_VOICE, STRIPS,
 };
-use crate::model::{Cable, Device, Library, MAX_OUTPUTS, resolve_device};
+use crate::model::{Cable, Device, FIRST_ADDED, Library, MAX_OUTPUTS, resolve_device};
 
 /// A level, kept a moment so that a meter falls slowly.
 fn smooth(meter: &mut f32, level: f32) {

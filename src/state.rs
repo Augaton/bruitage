@@ -14,14 +14,14 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 use crate::audio::decode::{self, RATE};
 use crate::audio::engine::{AudioConfig, Engine, Event, ExtraInput, PlayRequest};
 use crate::audio::loopback;
-use crate::audio::mixer::{CABLE, FIRST_ADDED, MONITOR};
+use crate::audio::mixer::{CABLE, MONITOR};
 use crate::filter::{self, FilterAction};
 use crate::hotkeys::Hotkeys;
 use crate::images;
 use crate::keys;
 use crate::link;
 use crate::model::{
-    Action, Cable, Device, FilterStatus, GlobalAction, Library, Mode, Settings, Sound,
+    Action, Cable, Device, FIRST_ADDED, FilterStatus, GlobalAction, Library, Mode, Settings, Sound,
     effective_mode, is_newer, is_virtual_cable, pick_random, plan_play, relink,
 };
 use crate::online::{Remote, Server};
@@ -123,8 +123,7 @@ fn shared_audio(sound: &Sound) -> Result<Vec<u8>, String> {
     }
     if sound.altered() {
         // What was cut away never leaves the computer, and the fades are part of what is heard.
-        let pcm = std::panic::catch_unwind(|| decode::decode(&sound.path))
-            .unwrap_or_else(|_| Err("fichier illisible".into()))?;
+        let pcm = decode::decode(&sound.path)?;
         let audio = pcm.wav_between(sound.start, sound.end, sound.fade_in, sound.fade_out);
         if audio.len() > link::MAX_SOUND_BYTES {
             return Err(too_long(sound).into());

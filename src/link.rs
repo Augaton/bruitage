@@ -5,7 +5,6 @@
 use std::ffi::c_void;
 use std::fs;
 use std::io::Write;
-use std::panic::catch_unwind;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -87,9 +86,7 @@ pub fn keep(
     let ext = extension(url, &audio.content_type).ok_or("format audio non reconnu")?;
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let path = save_new(dir, &file_stem(title), ext, &audio.body)?;
-    let decoded = catch_unwind(|| crate::audio::decode::decode(&path.to_string_lossy()))
-        .unwrap_or_else(|_| Err("fichier illisible".into()));
-    match decoded {
+    match crate::audio::decode::decode(&path.to_string_lossy()) {
         Ok(pcm) => Ok((path, pcm.duration())),
         Err(e) => {
             let _ = fs::remove_file(&path);
