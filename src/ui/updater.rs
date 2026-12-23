@@ -12,9 +12,6 @@ use super::widgets::{dialog_frame, hint, primary};
 use crate::state::{VERSION, lock};
 use crate::update::Stage;
 
-/// The page of a version on GitHub, where its news are.
-const NEWS: &str = "https://github.com/Augaton/bruitage/releases/tag/v";
-
 /// The steps of an update, in the order they happen.
 const STEPS: [&str; 4] = [
     "Téléchargement",
@@ -247,7 +244,7 @@ impl App {
             Ask::Nothing => {}
             Ask::Start => self.core.install_update(),
             Ask::Later => self.update_open = false,
-            Ask::News => crate::open_url(&format!("{NEWS}{}", release.version)),
+            Ask::News => crate::open_url(&crate::update::page(&release.version)),
         }
     }
 }

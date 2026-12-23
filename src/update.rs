@@ -14,6 +14,10 @@ use crate::relaunch;
 
 /// Where a release file can come from: this project's Releases, nowhere else.
 const ASSETS: &str = "https://github.com/Augaton/bruitage/releases/download/";
+/// The latest Release, as the API of GitHub describes it.
+const LATEST: &str = "https://api.github.com/repos/Augaton/bruitage/releases/latest";
+/// The page of a Release on GitHub, where its news are.
+const TAG_PAGE: &str = "https://github.com/Augaton/bruitage/releases/tag/v";
 /// The exe is about 15 MB; far more than that is not this app.
 const MAX_SIZE: usize = 64 * 1024 * 1024;
 
@@ -44,6 +48,18 @@ pub struct Asset {
     url: String,
     size: usize,
     sha256: String, // upper-case hex
+}
+
+/// Asks GitHub for the latest Release.
+pub fn latest() -> Result<Release, String> {
+    let response = link::get(LATEST, 1024 * 1024)?;
+    let json = serde_json::from_slice(&response.body).map_err(|_| "réponse illisible")?;
+    Release::from_api(&json).ok_or_else(|| "réponse inattendue".into())
+}
+
+/// The page of a version on GitHub.
+pub fn page(version: &str) -> String {
+    format!("{TAG_PAGE}{version}")
 }
 
 impl Release {
@@ -349,12 +365,7 @@ mod tests {
     #[test]
     #[ignore = "downloads the latest release"]
     fn the_published_exe_downloads_and_matches_its_digest() {
-        let api = link::get(
-            "https://api.github.com/repos/Augaton/bruitage/releases/latest",
-            1024 * 1024,
-        )
-        .unwrap();
-        let release = Release::from_api(&serde_json::from_slice(&api.body).unwrap()).unwrap();
+        let release = latest().unwrap();
         let asset = release
             .asset
             .expect("the latest release has a checkable exe");

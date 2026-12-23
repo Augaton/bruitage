@@ -31,7 +31,6 @@ use crate::update::{self, Release, Stage};
 
 pub const VOLUME_STEP: f32 = 0.1;
 const SAVE_DELAY: Duration = Duration::from_millis(400);
-const LATEST_RELEASE_API: &str = "https://api.github.com/repos/Augaton/bruitage/releases/latest";
 /// How often a running Bruitage looks for a newer version: it can stay in the notification area
 /// for days, and would otherwise only learn of one at its next start.
 const UPDATE_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
@@ -1478,12 +1477,7 @@ impl Core {
     /// answer is told, whatever it is; otherwise only a newer version shows.
     fn check_update(&self, say: bool) {
         let Some(current) = VERSION else { return };
-        let latest = link::get(LATEST_RELEASE_API, 1024 * 1024)
-            .and_then(|response| {
-                serde_json::from_slice(&response.body).map_err(|_| "réponse illisible".to_string())
-            })
-            .and_then(|json| Release::from_api(&json).ok_or_else(|| "réponse inattendue".into()));
-        match latest {
+        match update::latest() {
             Ok(release) if is_newer(&release.version, current) => {
                 if say {
                     self.toast(
