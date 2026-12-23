@@ -1,5 +1,4 @@
-// The inputs of the mixing page: your voice and the microphones added, one strip each, and the
-// noise reduction.
+// The inputs of the mixing page: your voice and the microphones added, one strip each.
 
 use super::*;
 
@@ -161,40 +160,6 @@ impl App {
             self.core.configure_audio();
         } else {
             self.core.refresh_levels();
-        }
-    }
-    /// Whether your voice is cleaned of the noise around you: one click to change.
-    pub(super) fn noise_row(&mut self, ui: &mut Ui, lib: &Library) {
-        let s = &lib.settings;
-        let mut on = s.mix.mic_noise_suppression;
-        // With a virtual cable, nothing to clean if your voice is not mixed in.
-        let applies = match &s.cable_device {
-            Cable::Filter => true,
-            Cable::Device(_) => s.mic_enabled,
-            Cable::Off | Cable::Unset => false,
-        };
-        let name = "Réduire le bruit de ma voix";
-        let changed = ui
-            .horizontal(|ui| {
-                ui.label(RichText::new(name).color(if applies { TEXT } else { TEXT_3 }));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.add_enabled(applies, |ui: &mut Ui| switch(ui, &mut on, name))
-                        .on_hover_text(
-                            "Ventilateur, clavier, souffle : le micro se ferme quand tu ne parles pas. Sa force se règle dans les réglages.",
-                        )
-                        .on_disabled_hover_text(
-                            "Ta voix ne passe pas par Bruitage : voir les réglages",
-                        )
-                        .changed()
-                })
-                .inner
-            })
-            .inner;
-        if changed {
-            self.core
-                .edit(|lib| lib.settings.mix.mic_noise_suppression = on);
-            self.core.save();
-            self.core.configure_audio();
         }
     }
 }

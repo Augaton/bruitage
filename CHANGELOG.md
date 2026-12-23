@@ -58,6 +58,10 @@ de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un ta
   mode de relance et le favori ne se règlent plus que dans la colonne de droite, qui montre le son
   qu'on modifie. « Annuler » ne les annule donc plus : la colonne les applique tout de suite, comme
   la table de mixage.
+- **Chaque réglage n'a plus qu'une place** : l'import de Soundpad n'est plus dans Réglages, mais
+  seulement dans « Ajouter des sons » ; le bouton « Mettre à jour… » de Réglages a disparu, celui
+  de la colonne de gauche reste (Réglages dit où il est) ; l'interrupteur « Réduire le bruit de ma
+  voix » n'est plus sur la page Mixage, mais seulement dans Réglages, « Ma voix », avec sa force.
 
 ## 0.11 — 10 décembre 2026
 

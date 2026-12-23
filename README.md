@@ -176,9 +176,8 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
   à points et fader, puis muet et valeur ; le solo (S) est dans l'en-tête de la bande. Le jaune est
   ce que tu entends, le turquoise ce que les autres entendent. Double-clic sur un fader : retour à
   100 %. Les entrées : ta voix et les autres micros (« Micro en plus »). Les sources : « Sons » (un
-  fader par sortie) et l'appli à rejouer (« Garder 15 s », croix pour la couper) ; la réduction de
-  bruit de ta voix est au-dessus. Les sorties : le casque, les autres, et celles que tu ajoutes,
-  chacune avec son fader, son muet et son niveau.
+  fader par sortie) et l'appli à rejouer (« Garder 15 s », croix pour la couper). Les sorties : le
+  casque, les autres, et celles que tu ajoutes, chacune avec son fader, son muet et son niveau.
 - **Les réglages** tiennent sur une page, du plus important au moins important : ce que les autres
   entendent, ta voix, la lecture des sons, les raccourcis globaux, le reste.
 
@@ -225,7 +224,7 @@ ferme Bruitage et le relance. Rien d'autre n'est modifié : ta bibliothèque et 
    avec le filtre »**, puis « Installer le filtre ». Windows demande l'autorisation administrateur, et le son
    du PC se coupe une seconde. Dans Discord, garde ton micro habituel.
 3. **Coupe la suppression de bruit de Discord** (Krisp) : elle prend la musique pour du bruit et
-   l'efface. À la place, allume dans Bruitage « Réduire le bruit de ma voix » (page Mixage).
+   l'efface. À la place, allume dans Bruitage « Réduire le bruit de ma voix » (Réglages, « Ma voix »).
 4. **Donne des raccourcis à tes sons** : clic droit sur un son, « Raccourci clavier global ».
    Préfère le pavé numérique, Pause, F13 à F24 ou une combinaison avec Ctrl ou Alt : la touche
    choisie n'arrive plus aux autres applis tant que Bruitage est ouvert.
@@ -267,7 +266,7 @@ virtuel gratuit, que Discord écoute comme un micro.
    puis redémarre le PC.
 2. Dans Bruitage, Réglages, « Ce que les autres entendent » : « Un câble virtuel (VB-Cable) ».
 3. Dans Discord, périphérique d'entrée : **« CABLE Output (VB-Audio Virtual Cable) »**.
-4. Ta voix passe alors par Bruitage : allume « Réduire le bruit de ma voix » si besoin.
+4. Ta voix passe alors par Bruitage : allume « Réduire le bruit de ma voix » (Réglages, « Ma voix ») si besoin.
 
 ## Données et sauvegarde
 

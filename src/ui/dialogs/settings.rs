@@ -12,13 +12,13 @@ impl App {
         });
         let mut autostart = self.autostart;
         let (mut find, mut install) = (false, false);
-        let (mut check, mut update) = (false, false);
+        let mut check = false;
         let (filter_status, busy) = {
             let f = lock(&self.core.filter);
             (f.status.clone(), f.busy)
         };
         let live = self.core.engine.filter_live();
-        let (mut close, mut import, mut capture, mut filter_action) = (false, false, None, None);
+        let (mut close, mut capture, mut filter_action) = (false, None, None);
         // One page: as wide and as tall as the window allows, with its scroll bar.
         let width = (ctx.content_rect().width() - 120.0).clamp(420.0, 620.0);
         let height = (ctx.content_rect().height() - 190.0).clamp(240.0, 680.0);
@@ -213,15 +213,12 @@ impl App {
                         rule(ui);
                     }
                     ui.label(RichText::new("Bibliothèque").family(strong()).color(TEXT));
-                    hint(ui, "Les sons, catégories et raccourcis de Soundpad. Son fichier est seulement lu, jamais modifié.");
-                    import = ui.button("Importer depuis Soundpad").clicked();
                     let missing = snap.missing.len();
                     if missing > 0 {
-                        rule(ui);
                         ui.label(format!("{missing} son{} introuvable{0} : fichier déplacé, renommé ou supprimé.", if missing > 1 { "s" } else { "" }));
                         find = ui.button("Chercher dans un dossier…").on_hover_text("Retrouve les fichiers déplacés, d’après leur nom").clicked();
+                        rule(ui);
                     }
-                    rule(ui);
                     hint(ui, &format!("Ta bibliothèque : {}. Celle d’avant le dernier lancement est gardée dans library.json.bak.", crate::store::data_dir().join("library.json").display()));
                     rule(ui);
                     ui.label(RichText::new("Mises à jour").family(strong()).color(TEXT));
@@ -229,8 +226,7 @@ impl App {
                     match (crate::state::VERSION, found) {
                         (None, _) => hint(ui, "Cette version est compilée depuis les sources : elle ne se met pas à jour toute seule."),
                         (Some(now), Some(version)) => {
-                            hint(ui, &format!("Bruitage {version} est disponible. Tu as la version {now}."));
-                            update = ui.button("Mettre à jour…").clicked();
+                            hint(ui, &format!("Bruitage {version} est disponible. Tu as la version {now}. Le bouton en bas de la colonne de gauche, au-dessus de « Réglages », la met en place."));
                         }
                         (Some(now), None) => {
                             hint(ui, &format!("Bruitage {now}. Il cherche une nouvelle version au lancement, puis toutes les six heures."));
@@ -293,14 +289,6 @@ impl App {
         }
         if check {
             self.core.check_update_now();
-        }
-        if update {
-            // One window at a time: the settings step aside for the update's.
-            self.settings = false;
-            self.update_open = true;
-        }
-        if import {
-            self.import_soundpad();
         }
         if find {
             self.find_missing();

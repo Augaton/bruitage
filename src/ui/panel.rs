@@ -134,8 +134,6 @@ impl App {
                 legend(ui, HEADPHONES, "Ce que tu entends");
                 ui.add_space(8.0);
                 legend(ui, ACCENT, "Ce que les autres entendent");
-                ui.add_space(24.0);
-                ui.allocate_ui(vec2(300.0, 28.0), |ui| self.noise_row(ui, lib));
             });
             ui.add_space(4.0);
             self.solo_notice(ui);
