@@ -193,8 +193,8 @@ impl App {
                 ui.add(Label::new(RichText::new(mode.label()).size(12.0).color(TEXT_3)).wrap());
             });
             if let Some(m) = chosen {
-                self.core.edit(|lib| lib.sound_mut(&id).map(|s| s.mode = m));
-                self.core.save();
+                self.core
+                    .change(|lib| lib.sound_mut(&id).map(|s| s.mode = m));
             }
         });
 
@@ -204,8 +204,8 @@ impl App {
             let width = ui.available_width() - 8.0;
             if slider(ui, &mut rate, 0.5..=2.0, width, "Vitesse du son").changed() {
                 let r = f64::from((rate * 20.0).round() / 20.0);
-                self.core.edit(|lib| lib.sound_mut(&id).map(|s| s.rate = r));
-                self.core.save();
+                self.core
+                    .change(|lib| lib.sound_mut(&id).map(|s| s.rate = r));
             }
             let cut = ui.add_sized(
                 vec2(ui.available_width(), 34.0),

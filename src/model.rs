@@ -619,6 +619,14 @@ impl Library {
         self.sounds.iter_mut().find(|s| s.id == id)
     }
 
+    pub fn category(&self, id: &str) -> Option<&Category> {
+        self.categories.iter().find(|c| c.id == id)
+    }
+
+    pub fn category_mut(&mut self, id: &str) -> Option<&mut Category> {
+        self.categories.iter_mut().find(|c| c.id == id)
+    }
+
     /// Puts a device in an added output's slot, or empties it. An emptied slot is forgotten by
     /// every profile too: switching to one later must not send anything to a device chosen for
     /// that slot since.

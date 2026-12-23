@@ -160,7 +160,7 @@ impl App {
             return;
         }
         let round = |v: f32| f64::from((v * 100.0).round() / 100.0);
-        self.core.edit(|lib| {
+        self.core.change(|lib| {
             let s = &mut lib.settings;
             s.sounds_sends = sends;
             s.monitor_volume = round(levels[MONITOR]);
@@ -169,7 +169,6 @@ impl App {
                 *v = round(levels[FIRST_ADDED + i]);
             }
         });
-        self.core.save();
         self.core.refresh_levels();
     }
 
@@ -227,12 +226,11 @@ impl App {
             self.core.set_output(slot, None);
         }
         if dragged {
-            self.core.edit(|lib| {
+            self.core.change(|lib| {
                 for (v, new) in lib.settings.bus_volume.iter_mut().zip(volumes) {
                     *v = f64::from((new * 100.0).round() / 100.0);
                 }
             });
-            self.core.save();
             self.core.refresh_levels();
         }
     }

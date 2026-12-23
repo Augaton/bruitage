@@ -180,8 +180,7 @@ impl App {
         core.start(cc.egui_ctx.clone());
         let snap = Arc::new(core.snapshot());
         if wizard {
-            core.edit(|l| l.settings.install_offered = true);
-            core.save();
+            core.change(|l| l.settings.install_offered = true);
         }
         let quitting = Arc::new(AtomicBool::new(false));
         let hidden = Arc::new(AtomicBool::new(false));
@@ -1082,9 +1081,9 @@ impl App {
             return;
         };
         let view = self.view.clone();
-        self.core.edit(|lib| match &view {
+        self.core.change(|lib| match &view {
             View::Category(c) => {
-                if let Some(c) = lib.categories.iter_mut().find(|x| x.id == *c) {
+                if let Some(c) = lib.category_mut(c) {
                     let at = |x: &str| c.sound_ids.iter().position(|s| s == x);
                     if let (Some(from), Some(to)) = (at(&id), at(&target)) {
                         reorder(&mut c.sound_ids, from, to, after);
@@ -1098,7 +1097,6 @@ impl App {
                 }
             }
         });
-        self.core.save();
     }
 
     /// What can be done to the selected sounds at once.
@@ -1128,21 +1126,20 @@ impl App {
                     if ui.button(&c.name).clicked() {
                         let category = c.id.clone();
                         let selected = &self.selected;
-                        self.core.edit(|lib| {
+                        self.core.change(|lib| {
                             let ids: Vec<String> = lib
                                 .sounds
                                 .iter()
                                 .filter(|s| selected.contains(&s.id))
                                 .map(|s| s.id.clone())
                                 .collect();
-                            if let Some(c) = lib.categories.iter_mut().find(|c| c.id == category) {
+                            if let Some(c) = lib.category_mut(&category) {
                                 let present: HashSet<String> =
                                     c.sound_ids.iter().cloned().collect();
                                 c.sound_ids
                                     .extend(ids.into_iter().filter(|id| !present.contains(id)));
                             }
                         });
-                        self.core.save();
                         self.core
                             .toast(format!("Ajouté{plural} à « {} »", c.name), false);
                         ui.close();
@@ -1153,12 +1150,11 @@ impl App {
                 && ui.button("Retirer de la catégorie").clicked()
             {
                 let selected = &self.selected;
-                self.core.edit(|lib| {
-                    if let Some(c) = lib.categories.iter_mut().find(|c| c.id == category) {
+                self.core.change(|lib| {
+                    if let Some(c) = lib.category_mut(&category) {
                         c.sound_ids.retain(|id| !selected.contains(id));
                     }
                 });
-                self.core.save();
                 self.selected.clear();
             }
             let label = if all_favorite {
@@ -1168,12 +1164,11 @@ impl App {
             };
             if ui.button(label).clicked() {
                 let selected = &self.selected;
-                self.core.edit(|lib| {
+                self.core.change(|lib| {
                     for s in lib.sounds.iter_mut().filter(|s| selected.contains(&s.id)) {
                         s.favorite = !all_favorite;
                     }
                 });
-                self.core.save();
             }
             let share = ui
                 .add_enabled(
@@ -1418,8 +1413,8 @@ impl App {
                 .add(link("Seulement dans mon casque, pour l’instant"))
                 .clicked()
             {
-                self.core.edit(|lib| lib.settings.cable_device = Cable::Off);
-                self.core.save();
+                self.core
+                    .change(|lib| lib.settings.cable_device = Cable::Off);
                 self.core.configure_audio();
             }
         });
@@ -1601,8 +1596,7 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.hide(ctx);
             if !self.core.read(|l| l.settings.tray_tip_shown) {
-                self.core.edit(|l| l.settings.tray_tip_shown = true);
-                self.core.save();
+                self.core.change(|l| l.settings.tray_tip_shown = true);
                 tray.notify(
                     "Bruitage reste ouvert",
                     "Tes raccourcis marchent toujours. Clic sur l’icône pour rouvrir la fenêtre, clic droit pour quitter.",

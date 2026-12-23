@@ -456,13 +456,12 @@ impl App {
             return;
         }
         let volume = (volume * 100.0).round() / 100.0;
-        self.core.edit(|lib| {
+        self.core.change(|lib| {
             lib.settings.mic_muted = muted;
             lib.settings.mic_volume = volume;
             lib.settings.mic_sends = voice_sends;
             lib.settings.extra_mics = mics;
         });
-        self.core.save();
         if rebuild {
             self.core.configure_audio();
         } else {
@@ -518,8 +517,7 @@ impl App {
             None => self.replay_choice(ui, can_send, exist, &mut sends),
         });
         if sends != s.app_sends {
-            self.core.edit(|lib| lib.settings.app_sends = sends);
-            self.core.save();
+            self.core.change(|lib| lib.settings.app_sends = sends);
             // Captured only while it goes somewhere that runs: the capture may start or stop.
             self.core.configure_audio();
         }
@@ -638,13 +636,12 @@ impl App {
         );
         if moved {
             let v = (v * 100.0).round() / 100.0;
-            self.core.edit(|lib| lib.settings.app_volume = f64::from(v));
-            self.core.save();
+            self.core
+                .change(|lib| lib.settings.app_volume = f64::from(v));
             self.core.refresh_levels();
         }
         if mute {
-            self.core.edit(|lib| lib.settings.app_muted = !muted);
-            self.core.save();
+            self.core.change(|lib| lib.settings.app_muted = !muted);
             self.core.refresh_levels();
         }
         if soloed {

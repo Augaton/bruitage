@@ -228,6 +228,13 @@ impl Core {
         r
     }
 
+    /// `edit`, then saves: what nearly every change made from the window does.
+    pub fn change<R>(&self, f: impl FnOnce(&mut Library) -> R) -> R {
+        let r = self.edit(f);
+        self.save();
+        r
+    }
+
     pub fn revision(&self) -> u64 {
         self.revision.load(Ordering::Relaxed)
     }
@@ -328,13 +335,12 @@ impl Core {
                             .is_none_or(|s| s.duration == Some(duration))
                     });
                 if !known {
-                    self.edit(|lib| {
+                    self.change(|lib| {
                         if let Some(s) = lib.sound_mut(&sound_id) {
                             s.plays += u64::from(!local); // an audition is not a play
                             s.duration = Some(duration); // the file's own, its leading silence cut
                         }
                     });
-                    self.save();
                 }
                 self.repaint();
             }
@@ -416,7 +422,7 @@ impl Core {
     fn random_candidates(&self, category: &str) -> Vec<(String, String)> {
         let missing = lock(&self.missing).clone();
         self.read(|l| {
-            let Some(c) = l.categories.iter().find(|c| c.id == category) else {
+            let Some(c) = l.category(category) else {
                 return Vec::new();
             };
             let members: HashSet<&String> = c.sound_ids.iter().collect();
@@ -962,8 +968,7 @@ impl Core {
                 .collect();
             let ids: Vec<String> = fresh.iter().map(|s| s.id.clone()).collect();
             lib.sounds.extend(fresh);
-            if let Some(cat) = category.and_then(|c| lib.categories.iter_mut().find(|x| x.id == c))
-            {
+            if let Some(cat) = category.and_then(|c| lib.category_mut(c)) {
                 cat.sound_ids.extend(ids.iter().cloned());
             }
             ids.len()
@@ -1093,7 +1098,7 @@ impl Core {
             let mut s = Sound::new(&path);
             s.title = title.to_string();
             s.duration = Some(duration);
-            if let Some(c) = category.and_then(|c| lib.categories.iter_mut().find(|x| x.id == c)) {
+            if let Some(c) = category.and_then(|c| lib.category_mut(c)) {
                 c.sound_ids.push(s.id.clone());
             }
             let id = s.id.clone();

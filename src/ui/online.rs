@@ -54,8 +54,7 @@ impl App {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(14.0);
                 if ui.button("Changer de serveur").clicked() {
-                    self.core.edit(|l| l.settings.library_code.clear());
-                    self.core.save();
+                    self.core.change(|l| l.settings.library_code.clear());
                     lock(&self.core.online).items.clear();
                 }
                 if ui
@@ -201,11 +200,10 @@ impl App {
                 Ok(server) if clicked || enter => {
                     let (url, code) = server.parts();
                     self.invitation.clear();
-                    self.core.edit(|l| {
+                    self.core.change(|l| {
                         l.settings.library_url = url;
                         l.settings.library_code = code;
                     });
-                    self.core.save();
                     self.core.online_refresh();
                 }
                 Err(e) if !self.invitation.is_empty() => {

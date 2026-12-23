@@ -552,7 +552,7 @@ impl App {
                         let owner = self.core.edit(|lib| {
                             let owner = lib.hotkey_owner(&accel, &Action::Random(id.clone()));
                             if owner.is_none()
-                                && let Some(c) = lib.categories.iter_mut().find(|c| c.id == id)
+                                && let Some(c) = lib.category_mut(&id)
                             {
                                 c.hotkey = Some(accel.clone());
                             }
@@ -925,7 +925,7 @@ impl App {
             let changed = s.hotkey != ed.hotkey;
             s.hotkey = ed.hotkey.clone();
             for (id, _, member) in &ed.categories {
-                if let Some(c) = lib.categories.iter_mut().find(|c| c.id == *id) {
+                if let Some(c) = lib.category_mut(id) {
                     let has = c.sound_ids.contains(&ed.id);
                     if *member && !has {
                         c.sound_ids.push(ed.id.clone());
@@ -1204,8 +1204,7 @@ impl App {
             let to_filter = s.cable_device == Cable::Filter && before.cable_device != Cable::Filter;
             self.core.engine.set_normalize(s.normalize);
             self.core.engine.set_max_voices(s.max_voices as usize);
-            self.core.edit(|lib| lib.settings = s);
-            self.core.save();
+            self.core.change(|lib| lib.settings = s);
             if audio {
                 self.core.configure_audio();
             }
@@ -1350,7 +1349,7 @@ impl App {
         let Some(d) = &self.category_hotkey else {
             return;
         };
-        let Some(category) = lib.categories.iter().find(|c| c.id == d.id) else {
+        let Some(category) = lib.category(&d.id) else {
             self.category_hotkey = None; // removed meanwhile
             return;
         };
@@ -1397,12 +1396,11 @@ impl App {
         }
         if clear {
             let id = category.id.clone();
-            self.core.edit(|lib| {
-                if let Some(c) = lib.categories.iter_mut().find(|c| c.id == id) {
+            self.core.change(|lib| {
+                if let Some(c) = lib.category_mut(&id) {
                     c.hotkey = None;
                 }
             });
-            self.core.save();
             self.core.apply_hotkeys();
         }
         if close || escape {
