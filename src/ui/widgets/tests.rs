@@ -1,0 +1,377 @@
+use super::*;
+
+#[test]
+fn a_meter_lights_from_minus_60_db_to_full_scale() {
+    assert_eq!(lit(0.0), 0.0); // silence: nothing lit, and no log of zero
+    assert_eq!(lit(1e-3), 0.0); // -60 dBFS, the floor
+    assert!((lit(0.1) - 40.0 / 60.0).abs() < 1e-4); // -20 dBFS
+    assert_eq!(lit(1.0), 1.0);
+    assert_eq!(lit(4.0), 1.0); // over full scale stays on the last dot
+}
+
+#[test]
+fn the_top_of_a_meter_warns() {
+    assert_eq!(led(0.2), LED);
+    assert_eq!(led(0.85), HEADPHONES);
+    assert_eq!(led(0.99), DANGER);
+}
+
+#[test]
+fn arrows_move_the_focused_handle_only() {
+    let ctx = egui::Context::default();
+    let (mut start, mut end) = (1.0f32, 4.0f32);
+    let mut press = |key: Option<egui::Key>| {
+        let events = key
+            .map(|key| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            })
+            .into_iter()
+            .collect();
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let mut frame = ctx.run_ui(input, |ui| {
+            waveform(ui, &[0.5; 10], 10.0, &mut start, &mut end, None);
+        });
+        frame.textures_delta.clear(); // nothing draws them here
+        (start, end)
+    };
+    press(None);
+    press(Some(egui::Key::Tab)); // the wave itself
+    press(Some(egui::Key::Tab)); // its start
+    press(None);
+    press(Some(egui::Key::ArrowRight));
+    let (a, b) = press(Some(egui::Key::ArrowRight));
+    assert!((a - 1.2).abs() < 1e-4 && b == 4.0, "{a} {b}");
+}
+
+type Control = fn(&mut Ui, &mut f32) -> Response;
+
+/// The three drag controls, over 0..=2, and whether the up and down arrows move them.
+const CONTROLS: [(&str, Control, bool); 3] = [
+    ("slider", |ui, v| slider(ui, v, 0.0..=2.0, 200.0, "s"), true),
+    (
+        "fader",
+        |ui, v| vfader(ui, v, 0.0..=2.0, 150.0, "f", ACCENT),
+        true,
+    ),
+    (
+        "bar",
+        |ui, v| bar_slider(ui, v, 0.0..=2.0, vec2(240.0, 40.0), "", "b"),
+        false,
+    ),
+];
+
+fn key(key: egui::Key) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+fn button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+/// A control in a window of its own, one frame at a time: `frame(events)` gives where it is
+/// drawn and its value.
+fn drive(control: Control, start: f32) -> impl FnMut(Vec<egui::Event>) -> (Rect, f32) {
+    let ctx = egui::Context::default();
+    let (mut value, mut time) = (start, 0.0);
+    move |events| {
+        time += 0.016;
+        let input = egui::RawInput {
+            events,
+            time: Some(time),
+            ..Default::default()
+        };
+        let mut rect = Rect::NOTHING;
+        let mut frame = ctx.run_ui(input, |ui| rect = control(ui, &mut value).rect);
+        frame.textures_delta.clear(); // nothing draws them here
+        (rect, value)
+    }
+}
+
+#[test]
+fn the_arrows_step_a_drag_control_by_a_hundredth_of_its_range() {
+    use egui::Key::*;
+    for (name, control, vertical) in CONTROLS {
+        let mut frame = drive(control, 1.0);
+        frame(vec![]);
+        frame(vec![key(Tab)]); // the control
+        frame(vec![]);
+        let mut after = |keys: &[egui::Key]| frame(keys.iter().map(|k| key(*k)).collect()).1;
+        let near = |got: f32, want: f32| (got - want).abs() < 1e-4;
+        assert!(near(after(&[ArrowRight]), 1.02), "{name}");
+        assert!(near(after(&[ArrowLeft]), 1.0), "{name}");
+        // Up and down: the same for those that are vertical, nothing for the bar.
+        assert!(
+            near(after(&[ArrowUp]), if vertical { 1.02 } else { 1.0 }),
+            "{name}"
+        );
+        assert!(near(after(&[ArrowDown]), 1.0), "{name}");
+        // Both ways at once cancel out.
+        assert!(near(after(&[ArrowRight, ArrowLeft]), 1.0), "{name}");
+        // And the ends hold.
+        for _ in 0..150 {
+            after(&[ArrowRight]);
+        }
+        assert_eq!(after(&[ArrowRight]), 2.0, "{name}");
+        for _ in 0..300 {
+            after(&[ArrowLeft]);
+        }
+        assert_eq!(after(&[ArrowLeft]), 0.0, "{name}");
+    }
+}
+
+#[test]
+fn a_click_sets_the_value_where_it_lands() {
+    for (name, control, _) in CONTROLS {
+        let at = |fraction: f32| {
+            let mut frame = drive(control, 1.0);
+            let rect = frame(vec![]).0;
+            let pos = rect.lerp_inside(vec2(fraction, fraction));
+            frame(vec![egui::Event::PointerMoved(pos)]);
+            frame(vec![button(pos, true)]).1
+        };
+        let (early, late) = (at(0.1), at(0.9));
+        // The fader is vertical: its top is the high end.
+        if name == "fader" {
+            assert!(early > 1.5 && late < 0.5, "{name}: {early} {late}");
+        } else {
+            assert!(early < 0.5 && late > 1.5, "{name}: {early} {late}");
+        }
+    }
+}
+
+#[test]
+fn a_double_click_brings_a_fader_and_a_bar_back_to_100_percent_not_a_slider() {
+    for (name, control, _) in CONTROLS {
+        let resets = name != "slider";
+        let mut frame = drive(control, 0.3);
+        let rect = frame(vec![]).0;
+        let pos = rect.lerp_inside(vec2(0.25, 0.25));
+        frame(vec![egui::Event::PointerMoved(pos)]);
+        frame(vec![button(pos, true)]);
+        frame(vec![button(pos, false)]);
+        frame(vec![button(pos, true)]);
+        let value = frame(vec![button(pos, false)]).1;
+        if resets {
+            assert_eq!(value, 1.0, "{name}");
+        } else {
+            assert!((value - 1.0).abs() > 0.1, "{name}: {value}");
+        }
+    }
+}
+
+#[test]
+fn a_tile_is_chosen_with_the_keyboard_and_a_dimmed_one_is_skipped() {
+    let ctx = egui::Context::default();
+    let mut chosen = Vec::new();
+    let mut frame = |key: Option<egui::Key>| {
+        let events = key
+            .map(|key| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            })
+            .into_iter()
+            .collect();
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            // A title, none, and the one already chosen: each must lay out and answer alike.
+            // The first one, dimmed, is skipped by the keyboard and never chosen.
+            for (name, title, on, enabled) in [
+                ("Waterfox", "Release", false, false),
+                ("Spotify", "Premium", false, true),
+                ("Steam", "", true, true),
+            ] {
+                let clicked = ui
+                    .add_enabled_ui(enabled, |ui| app_tile(ui, name, title, None, on).clicked())
+                    .inner;
+                if clicked {
+                    chosen.push(name);
+                }
+            }
+        });
+        out.textures_delta.clear();
+    };
+    frame(None);
+    frame(Some(egui::Key::Tab)); // the first tile
+    frame(None);
+    frame(Some(egui::Key::Enter));
+    assert_eq!(chosen, ["Spotify"]);
+}
+
+#[test]
+fn a_picture_is_cropped_to_the_shape_it_fills_never_stretched() {
+    // A square picture on a wide pad: the middle band, full width.
+    let uv = crop_uv(vec2(100.0, 100.0), vec2(150.0, 75.0));
+    assert!((uv.width() - 1.0).abs() < 1e-5 && (uv.height() - 0.5).abs() < 1e-5);
+    assert_eq!(uv.center(), pos2(0.5, 0.5));
+    // A picture wider than its place: the sides are cut.
+    let uv = crop_uv(vec2(200.0, 100.0), vec2(100.0, 100.0));
+    assert!((uv.width() - 0.5).abs() < 1e-5 && (uv.height() - 1.0).abs() < 1e-5);
+    // The same shape: all of it.
+    let uv = crop_uv(vec2(30.0, 20.0), vec2(300.0, 200.0));
+    assert_eq!(uv.size(), vec2(1.0, 1.0));
+    // No height on either side: the whole picture, not NaN.
+    for (picture, target) in [
+        (vec2(10.0, 0.0), vec2(5.0, 5.0)),
+        (vec2(10.0, 10.0), vec2(0.0, 0.0)),
+    ] {
+        let uv = crop_uv(picture, target);
+        assert_eq!((uv.min, uv.max), (pos2(0.0, 0.0), pos2(1.0, 1.0)));
+    }
+}
+
+#[test]
+fn a_switch_and_a_segment_answer_the_keyboard() {
+    let ctx = egui::Context::default();
+    let (mut on, mut strength) = (false, 0u8);
+    let mut frame = |key: Option<egui::Key>| {
+        let events = key
+            .map(|key| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            })
+            .into_iter()
+            .collect();
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            switch(ui, &mut on, "Réduire le bruit");
+            segmented(ui, &mut strength, &["Douce", "Moyenne", "Forte"], "Force");
+        });
+        out.textures_delta.clear();
+    };
+    frame(None);
+    frame(Some(egui::Key::Tab)); // the switch
+    frame(None);
+    frame(Some(egui::Key::Enter));
+    frame(None);
+    frame(Some(egui::Key::Tab)); // the first segment: already the chosen one
+    frame(Some(egui::Key::Tab)); // the second
+    frame(None);
+    frame(Some(egui::Key::Enter));
+    assert!(on);
+    assert_eq!(strength, 1);
+}
+
+#[test]
+fn a_choice_card_answers_only_when_it_is_not_the_picked_one() {
+    let ctx = egui::Context::default();
+    let mut flipped = false;
+    // The cards that answered in this frame, the picked one being `picked`.
+    let mut frame = |key: Option<egui::Key>, picked: usize| {
+        let events = key
+            .map(|key| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            })
+            .into_iter()
+            .collect();
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let mut answers = Vec::new();
+        let mut out = ctx.run_ui(input, |ui| {
+            for i in 0..2 {
+                if choice_card(ui, picked == i, "Choix", "Pourquoi", |_| {}) {
+                    answers.push(i);
+                }
+            }
+            toggle_row(ui, &mut flipped, "Interrupteur", "Sa raison");
+        });
+        out.textures_delta.clear();
+        answers
+    };
+    frame(None, 0);
+    frame(Some(egui::Key::Tab), 0); // the picked card is not a stop: the other one
+    frame(None, 0);
+    assert_eq!(frame(Some(egui::Key::Enter), 0), vec![1]);
+    frame(None, 1);
+    frame(Some(egui::Key::Tab), 1);
+    frame(None, 1);
+    assert_eq!(frame(Some(egui::Key::Enter), 1), vec![0]);
+    assert!(!flipped, "the switch was not reached");
+}
+
+#[test]
+fn a_toggle_row_flips_on_a_click_anywhere_in_the_row_and_nowhere_else() {
+    let ctx = egui::Context::default();
+    let (mut on, row) = (false, std::cell::Cell::new(Rect::NOTHING));
+    let frame = |events: Vec<egui::Event>, on: &mut bool| {
+        let input = egui::RawInput {
+            events,
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 400.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            row.set(ui.available_rect_before_wrap());
+            toggle_row(ui, on, "Un titre", "Sa raison, sur une seconde ligne");
+        });
+        out.textures_delta.clear();
+    };
+    frame(Vec::new(), &mut on);
+    let row = row.get();
+    let click = |at: egui::Pos2, on: &mut bool| {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![egui::Event::PointerMoved(at)], on);
+        frame(vec![button(true)], on);
+        frame(vec![button(false)], on);
+    };
+    // On the switch, at the right end of the row, level with the middle of the two lines.
+    click(pos2(row.right() - 20.0, row.top() + 16.0), &mut on);
+    assert!(on, "the switch");
+    // On the text.
+    click(pos2(row.left() + 20.0, row.top() + 8.0), &mut on);
+    assert!(!on, "the text");
+    // Well under the row: another row's place.
+    click(pos2(row.left() + 20.0, row.top() + 120.0), &mut on);
+    assert!(!on, "outside the row");
+}
+
+#[test]
+fn the_two_ends_of_a_cut_never_cross() {
+    let (mut start, mut end) = (1.0, 4.0);
+    move_end(&mut start, &mut end, 10.0, false, 9.0);
+    assert_eq!((start, end), (4.0 - MIN_CUT, 4.0));
+    move_end(&mut start, &mut end, 10.0, true, -1.0);
+    assert_eq!(end, start + MIN_CUT);
+    move_end(&mut start, &mut end, 10.0, true, 99.0);
+    move_end(&mut start, &mut end, 10.0, false, -3.0);
+    assert_eq!((start, end), (0.0, 10.0));
+}
