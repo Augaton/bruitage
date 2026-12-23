@@ -661,3 +661,64 @@ fn a_source_is_captured_only_when_it_reaches_an_output_that_runs() {
     assert!(sends_to_a_running_output(&sh, Sends::BOTH));
     assert!(sends_to_a_running_output(&sh, stream));
 }
+
+#[test]
+fn a_panic_closes_the_streams_says_so_once_and_waits_for_the_next_configuration() {
+    use std::sync::atomic::AtomicUsize;
+    let errors = Arc::new(AtomicUsize::new(0));
+    let counted = errors.clone();
+    let sh = Shared::new(Arc::new(move |e| {
+        if matches!(e, Event::Error(_)) {
+            counted.fetch_add(1, Ordering::SeqCst);
+        }
+    }));
+    let mixer = sh.mixer.clone();
+    let (tx, rx) = mpsc::channel();
+    let opened = Arc::new(AtomicUsize::new(0));
+    let count = opened.clone();
+    let looks = AtomicUsize::new(0);
+    let thread = thread::spawn(move || {
+        control(
+            &rx,
+            &sh,
+            Duration::from_millis(10),
+            // Devices that change at every look: left alone, each poll would open the streams.
+            || Lists {
+                outputs: vec![looks.fetch_add(1, Ordering::SeqCst).to_string()],
+                ..Lists::default()
+            },
+            |_, _, _| {
+                // The first opening gets an output running, then the driver panics.
+                if count.fetch_add(1, Ordering::SeqCst) == 0 {
+                    sh.set_running(MONITOR, true);
+                    panic!("a driver gone wrong");
+                }
+            },
+        );
+        sh
+    });
+    let wait = |until: &dyn Fn() -> bool| {
+        (0..300).any(|_| {
+            thread::sleep(Duration::from_millis(10));
+            until()
+        })
+    };
+    tx.send(Command::Configure(Box::new(config(&[], &[]))))
+        .unwrap();
+    assert!(wait(&|| errors.load(Ordering::SeqCst) == 1), "said");
+    assert_eq!(lock(&mixer).running, [false; BUSES], "closed");
+    // Many polls go by, and the devices change at each one: nothing is opened again. Nor after
+    // a reset, which is not a configuration.
+    thread::sleep(Duration::from_millis(150));
+    tx.send(Command::Reset).unwrap();
+    thread::sleep(Duration::from_millis(60));
+    assert_eq!(opened.load(Ordering::SeqCst), 1);
+    assert_eq!(errors.load(Ordering::SeqCst), 1, "once");
+    // The next configuration opens them again.
+    tx.send(Command::Configure(Box::new(config(&[], &[]))))
+        .unwrap();
+    assert!(wait(&|| opened.load(Ordering::SeqCst) >= 2));
+    tx.send(Command::Quit).unwrap();
+    thread.join().expect("the thread outlives the panic");
+    assert_eq!(errors.load(Ordering::SeqCst), 1);
+}

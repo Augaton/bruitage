@@ -59,7 +59,7 @@ enum CableOut {
 }
 
 #[derive(Default)]
-struct Outputs {
+pub(super) struct Outputs {
     monitor: Option<String>, // device asked for, open or not
     monitor_stream: Option<cpal::Stream>,
     cable: Option<CableTarget>,
@@ -98,81 +98,140 @@ fn app_process(
 
 pub(super) fn run(rx: Receiver<Command>, sh: Shared) {
     let host = cpal::default_host();
+    control(
+        &rx,
+        &sh,
+        POLL,
+        || device_lists(&host),
+        |c, lists, out| apply(&host, c, lists, out, &sh),
+    );
+}
+
+/// What the audio thread does until it is told to quit: wait for a command, or `poll` long, and
+/// bring the open streams to what the configuration asks. `lists_now` reads the devices and
+/// `open` opens the streams: the two things that reach into the drivers.
+///
+/// A panic in either would end the thread, close every stream and say nothing. It closes the
+/// streams instead, says so once, and waits: nothing is tried again, neither by the poll nor by
+/// a device that comes or goes, until the next configuration.
+pub(super) fn control(
+    rx: &Receiver<Command>,
+    sh: &Shared,
+    poll: Duration,
+    mut lists_now: impl FnMut() -> Lists,
+    mut open: impl FnMut(&AudioConfig, &Lists, &mut Outputs),
+) {
     let mut out = Outputs::default();
     let mut config: Option<AudioConfig> = None;
     let mut known = Lists::default();
+    let mut broken = false;
     loop {
-        let command = rx.recv_timeout(POLL);
-        let lists = device_lists(&host);
-        match command {
-            Ok(Command::Configure(c)) => config = Some(*c),
-            Ok(Command::Reset) => {
+        let command = rx.recv_timeout(poll);
+        if broken && !matches!(command, Ok(Command::Configure(_))) {
+            if matches!(
+                command,
+                Ok(Command::Quit) | Err(RecvTimeoutError::Disconnected)
+            ) {
+                break;
+            }
+            continue;
+        }
+        broken = false;
+        let quit = catch_unwind(AssertUnwindSafe(|| {
+            let lists = lists_now();
+            match command {
+                Ok(Command::Configure(c)) => config = Some(*c),
+                Ok(Command::Reset) => {
+                    out = Outputs::default();
+                    for bus in 0..BUSES {
+                        sh.set_running(bus, false);
+                    }
+                }
+                Ok(Command::Quit) | Err(RecvTimeoutError::Disconnected) => return true,
+                Err(RecvTimeoutError::Timeout) => {
+                    // A stream that failed (device unplugged...) is rebuilt; so is anything whose
+                    // device came, went, or became the Windows default.
+                    let failed: Vec<bool> = sh
+                        .failed
+                        .iter()
+                        .map(|f| f.swap(false, Ordering::Relaxed))
+                        .collect();
+                    if failed[MONITOR] {
+                        out.monitor = None;
+                    }
+                    if failed[CABLE] {
+                        out.cable = None;
+                    }
+                    for (i, added) in out.added.iter_mut().enumerate() {
+                        if failed[FIRST_ADDED + i] {
+                            *added = None;
+                        }
+                    }
+                    if failed[MIC_FAILED] {
+                        out.listen = None;
+                        out.mic = None;
+                        out.extras = Default::default();
+                        out.extra_streams = Default::default();
+                        sh.extras.iter().for_each(|p| p.reset(false));
+                    }
+                    if failed[APP_FAILED] {
+                        out.app = None;
+                    }
+                    // The application closed, or was started again.
+                    let app_moved = config.as_ref().is_some_and(|c| {
+                        c.app.is_some() && sends_to_a_running_output(sh, c.routes.app)
+                    }) && app_process(config.as_ref(), out.app.as_ref()) != out.app;
+                    if lists == known && !failed.contains(&true) && !app_moved {
+                        return false;
+                    }
+                }
+            }
+            known = lists;
+            if let Some(c) = &config {
+                open(c, &known, &mut out);
+            }
+            publish_status(sh, &known, &out, config.as_ref());
+            false
+        }));
+        match quit {
+            Ok(true) => break,
+            Ok(false) => {}
+            Err(_) => {
                 out = Outputs::default();
                 for bus in 0..BUSES {
                     sh.set_running(bus, false);
                 }
-            }
-            Ok(Command::Quit) | Err(RecvTimeoutError::Disconnected) => break,
-            Err(RecvTimeoutError::Timeout) => {
-                // A stream that failed (device unplugged...) is rebuilt; so is anything whose
-                // device came, went, or became the Windows default.
-                let failed: Vec<bool> = sh
-                    .failed
-                    .iter()
-                    .map(|f| f.swap(false, Ordering::Relaxed))
-                    .collect();
-                if failed[MONITOR] {
-                    out.monitor = None;
-                }
-                if failed[CABLE] {
-                    out.cable = None;
-                }
-                for (i, added) in out.added.iter_mut().enumerate() {
-                    if failed[FIRST_ADDED + i] {
-                        *added = None;
-                    }
-                }
-                if failed[MIC_FAILED] {
-                    out.listen = None;
-                    out.mic = None;
-                    out.extras = Default::default();
-                    out.extra_streams = Default::default();
-                    sh.extras.iter().for_each(|p| p.reset(false));
-                }
-                if failed[APP_FAILED] {
-                    out.app = None;
-                }
-                // The application closed, or was started again.
-                let app_moved = config.as_ref().is_some_and(|c| {
-                    c.app.is_some() && sends_to_a_running_output(&sh, c.routes.app)
-                }) && app_process(config.as_ref(), out.app.as_ref()) != out.app;
-                if lists == known && !failed.contains(&true) && !app_moved {
-                    continue;
-                }
+                broken = true;
+                publish_status(sh, &known, &out, None);
+                sh.error(
+                    "Le moteur audio a rencontré une erreur : les sorties et les micros sont fermés. Change un réglage audio pour les rouvrir, ou relance Bruitage."
+                        .into(),
+                );
             }
         }
-        known = lists;
-        if let Some(c) = &config {
-            apply(&host, c, &known, &mut out, &sh);
-        }
-        let status = Status {
-            outputs: known.outputs.clone(),
-            default_output: known.default_out.clone(),
-            inputs: known.inputs.clone(),
-            running: [false; BUSES],
-            mic: out.mic_stream.is_some(),
-            app: out.app_capture.is_some(),
-            extra_choices: config.as_ref().map_or_else(Vec::new, |c| {
-                extra_candidates(c, &known, filter_mode(&out), main_mic(&out))
-            }),
-        };
-        *lock(&sh.status) = status;
-        (sh.events)(Event::Changed);
     }
     drop(out);
     for bus in 0..BUSES {
         sh.set_running(bus, false);
     }
+}
+
+/// What the window reads about the devices and the streams, and the news that it changed.
+/// Without a configuration, there is no microphone to offer.
+fn publish_status(sh: &Shared, known: &Lists, out: &Outputs, config: Option<&AudioConfig>) {
+    let status = Status {
+        outputs: known.outputs.clone(),
+        default_output: known.default_out.clone(),
+        inputs: known.inputs.clone(),
+        running: [false; BUSES],
+        mic: out.mic_stream.is_some(),
+        app: out.app_capture.is_some(),
+        extra_choices: config.map_or_else(Vec::new, |c| {
+            extra_candidates(c, known, filter_mode(out), main_mic(out))
+        }),
+    };
+    *lock(&sh.status) = status;
+    (sh.events)(Event::Changed);
 }
 
 /// Whether a source sent to `sends` reaches an output that is open now.

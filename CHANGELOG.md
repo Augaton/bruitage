@@ -74,6 +74,10 @@ de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un ta
   première modification, et ne supprime ni clip ni image. Seuls les deux premiers numéros comptent :
   une compilation plus ancienne de la même version écrit comme avant. Les versions déjà publiées ne connaissent pas ce garde-fou : il
   protège à partir de celle-ci.
+- **Une erreur du moteur audio se dit** : si le fil qui ouvre les sorties et les micros plante, il
+  ne s'arrête plus en silence avec tous les flux fermés. Bruitage ferme les flux, le dit une fois
+  (« Le moteur audio a rencontré une erreur… ») et ne réessaie qu'au prochain changement d'un réglage
+  audio, au lieu de retomber dans la même erreur toutes les deux secondes.
 
 ## 0.11 — 10 décembre 2026
 
