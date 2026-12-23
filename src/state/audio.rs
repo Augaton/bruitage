@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::audio::engine::{AudioConfig, ExtraInput};
-use crate::audio::mixer::BUSES;
+use crate::audio::mixer::Levels;
 use crate::filter::{self, FilterAction};
 use crate::model::{Cable, Device, FIRST_ADDED, Settings, is_virtual_cable};
 
@@ -62,24 +62,19 @@ impl Core {
     /// once. A muted source has the volume 0.
     fn apply_levels(&self, s: &Settings) {
         let live = |muted: bool, volume: f64| if muted { 0.0 } else { volume as f32 };
-        for bus in 0..BUSES {
-            self.engine
-                .set_bus_volume(bus, s.mix.sound_volume(bus) as f32);
-        }
-        self.engine
-            .set_output_volumes(s.mix.bus_volume.map(|v| v as f32));
-        self.engine
-            .set_mic_volume(live(s.mic_muted, s.mix.mic_volume));
-        let volumes: Vec<f32> = s
-            .mix
-            .extra_mics
-            .iter()
-            .map(|m| live(m.muted, m.volume))
-            .collect();
-        self.engine.set_extra_volumes(&volumes);
-        self.engine
-            .set_app_volume(live(s.app_muted, s.mix.app_volume));
-        self.engine.set_routes(s.routes());
+        self.engine.set_levels(Levels {
+            sounds: std::array::from_fn(|bus| s.mix.sound_volume(bus) as f32),
+            outputs: s.mix.bus_volume.map(|v| v as f32),
+            mic: live(s.mic_muted, s.mix.mic_volume),
+            extra_mics: s
+                .mix
+                .extra_mics
+                .iter()
+                .map(|m| live(m.muted, m.volume))
+                .collect(),
+            app: live(s.app_muted, s.mix.app_volume),
+            routes: s.routes(),
+        });
     }
 
     /// Puts a device in an added output's slot, or empties it.

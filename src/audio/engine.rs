@@ -25,7 +25,7 @@ use crate::model::{
 
 use super::decode::{self, Pcm, RATE};
 use super::loopback;
-use super::mixer::{BUSES, CABLE, MONITOR, Mixer, STOP_FADE, Targets, VoiceInfo};
+use super::mixer::{BUSES, CABLE, Levels, MONITOR, Mixer, STOP_FADE, Targets, VoiceInfo};
 use super::ring::{self, Ring};
 
 mod devices;
@@ -463,22 +463,6 @@ impl Engine {
         self.mixer().max_voices = n;
     }
 
-    pub fn set_bus_volume(&self, bus: usize, volume: f32) {
-        self.mixer().master[bus] = volume;
-    }
-
-    pub fn set_mic_volume(&self, volume: f32) {
-        self.mixer().mic_volume = volume;
-    }
-
-    /// The volume of each added microphone, 0 for a muted one.
-    pub fn set_extra_volumes(&self, volumes: &[f32]) {
-        let mut m = self.mixer();
-        for (slot, v) in m.extra_volume.iter_mut().zip(volumes) {
-            *slot = *v;
-        }
-    }
-
     /// The main microphone's level (0..1) since the last call.
     pub fn take_mic_level(&self) -> f32 {
         self.shared.mic_level.take()
@@ -500,19 +484,9 @@ impl Engine {
         self.mixer().ring_chime(rising);
     }
 
-    /// The application's volume, 0 when it is muted.
-    pub fn set_app_volume(&self, volume: f32) {
-        self.mixer().app_volume = volume;
-    }
-
-    /// Where each source goes.
-    pub fn set_routes(&self, routes: Routes) {
-        self.mixer().routes = routes;
-    }
-
-    /// Each output as a whole: its volume, and whether it is muted.
-    pub fn set_output_volumes(&self, volumes: [f32; BUSES]) {
-        self.mixer().bus_volume = volumes;
+    /// Every volume and route at once (see `Levels`).
+    pub fn set_levels(&self, levels: Levels) {
+        self.mixer().set_levels(levels);
     }
 
     pub fn set_output_muted(&self, bus: usize, muted: bool) {

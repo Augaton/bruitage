@@ -92,6 +92,17 @@ pub struct Targets {
     pub filter_voice: f32, // your voice's level, as the filter reports it
 }
 
+/// Every volume and route the mixer reads, set together: a change is heard at once, and never
+/// half of it. A muted source has the volume 0.
+pub struct Levels {
+    pub sounds: [f32; BUSES],  // the sounds, in each output
+    pub outputs: [f32; BUSES], // each output as a whole
+    pub mic: f32,
+    pub extra_mics: Vec<f32>, // each added microphone, from the first slot
+    pub app: f32,
+    pub routes: Routes, // where each source goes
+}
+
 pub struct Mixer {
     voices: Vec<Voice>,  // oldest first
     retired: Vec<Voice>, // removed by a callback: freed on the control side, not in real time
@@ -426,6 +437,18 @@ impl Mixer {
         }
     }
 
+    pub fn set_levels(&mut self, levels: Levels) {
+        self.master = levels.sounds;
+        self.bus_volume = levels.outputs;
+        self.mic_volume = levels.mic;
+        // A slot with no microphone in the settings keeps what it had: nothing is open there.
+        for (slot, v) in self.extra_volume.iter_mut().zip(levels.extra_mics) {
+            *slot = v;
+        }
+        self.app_volume = levels.app;
+        self.routes = levels.routes;
+    }
+
     /// A bus starts or stops: voices only play on the buses that were running when they started.
     pub fn set_running(&mut self, bus: usize, running: bool) {
         self.running[bus] = running;
@@ -572,6 +595,33 @@ mod tests {
             running: [true, false, false, false],
             ..Mixer::default()
         }
+    }
+
+    #[test]
+    fn levels_are_set_together_and_a_slot_without_a_microphone_keeps_its_volume() {
+        use crate::model::Sends;
+        let mut m = Mixer {
+            extra_volume: [0.1, 0.2, 0.3, 0.4],
+            ..Mixer::default()
+        };
+        let routes = Routes {
+            app: Sends::NONE, // the default sends it to the others
+            ..Routes::default()
+        };
+        m.set_levels(Levels {
+            sounds: [0.1, 0.2, 0.3, 0.4],
+            outputs: [0.5, 0.6, 0.7, 0.8],
+            mic: 0.9,
+            extra_mics: vec![0.0, 0.25],
+            app: 0.75,
+            routes,
+        });
+        assert_eq!(m.master, [0.1, 0.2, 0.3, 0.4]);
+        assert_eq!(m.bus_volume, [0.5, 0.6, 0.7, 0.8]);
+        assert_eq!(m.mic_volume, 0.9);
+        assert_eq!(m.extra_volume, [0.0, 0.25, 0.3, 0.4]);
+        assert_eq!(m.app_volume, 0.75);
+        assert_eq!(m.routes, routes);
     }
 
     #[test]
