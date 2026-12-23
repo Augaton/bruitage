@@ -570,6 +570,8 @@ impl Mix {
 
 /// The profile that always exists once there are any: the library as it was before the first.
 pub const DEFAULT_PROFILE: &str = "default";
+/// What the profile of that id is called.
+const DEFAULT_PROFILE_NAME: &str = "Par défaut";
 pub const MAX_PROFILES: usize = 20;
 
 /// A setup for a game or a scene: its own mix, and the categories it puts aside. Switching to
@@ -699,11 +701,16 @@ impl Library {
             return Err("Donne un nom au profil");
         }
         let same = |p: &&Profile| p.name.to_lowercase() == name.to_lowercase();
-        if self
-            .profiles
-            .iter()
-            .filter(same)
-            .any(|p| Some(p.id.as_str()) != except)
+        // The first profile brings "Par défaut" with it (see `add_profile`): the name is taken
+        // before that profile is there.
+        let default_to_come =
+            self.profiles.is_empty() && name.to_lowercase() == DEFAULT_PROFILE_NAME.to_lowercase();
+        if default_to_come
+            || self
+                .profiles
+                .iter()
+                .filter(same)
+                .any(|p| Some(p.id.as_str()) != except)
         {
             return Err("Un autre profil porte déjà ce nom");
         }
@@ -720,7 +727,7 @@ impl Library {
         if self.profiles.is_empty() {
             self.profiles.push(Profile {
                 id: DEFAULT_PROFILE.into(),
-                name: "Par défaut".into(),
+                name: DEFAULT_PROFILE_NAME.into(),
                 mix: Mix::of(&self.settings),
                 hidden_categories: Vec::new(),
             });
@@ -1152,7 +1159,7 @@ fn profiles(raw: Option<&Value>, categories: &[Category], settings: &Settings) -
             0,
             Profile {
                 id: DEFAULT_PROFILE.into(),
-                name: "Par défaut".into(),
+                name: DEFAULT_PROFILE_NAME.into(),
                 mix: Mix::of(settings),
                 hidden_categories: Vec::new(),
             },
@@ -2168,6 +2175,20 @@ mod tests {
         s.cable_device = Cable::Device(Device::named("CABLE Input"));
         s.mic_enabled = false;
         assert_eq!(s.toggle_mics(), Ok((true, false)));
+    }
+
+    #[test]
+    fn no_profile_can_take_the_name_of_the_default_one() {
+        let mut lib = library_with_categories();
+        // The first profile brings "Par défaut" with it: the same name twice would be read back
+        // as one, and the profile made by the user would be lost at the next start.
+        assert!(lib.add_profile("par défaut", vec![]).is_err());
+        assert!(lib.profiles.is_empty() && lib.settings.profile.is_none());
+        lib.add_profile("Jeu", vec![]).unwrap();
+        assert!(lib.add_profile("PAR DÉFAUT", vec![]).is_err());
+        let json = serde_json::to_value(&lib).unwrap();
+        let back = normalize_library(&json);
+        assert_eq!(back.profiles.len(), 2);
     }
 
     #[test]
