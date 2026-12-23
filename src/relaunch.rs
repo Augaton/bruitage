@@ -13,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::SystemInformation::GetWindowsDirectoryW;
 use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
-use windows::core::PCWSTR;
+use windows::core::{HSTRING, PCWSTR, Param};
 
 use crate::filter::{CREATE_NO_WINDOW, powershell, quote};
 
@@ -41,10 +41,10 @@ fn leave_marker(path: &Path) -> Result<(), String> {
     std::fs::write(path, now().to_string()).map_err(|e| e.to_string())
 }
 
-/// Whether an instance holds the mutex `name`.
-fn held(name: &[u16]) -> bool {
-    // SAFETY: `name` ends with a zero; the handle, if any, is closed at once.
-    match unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, PCWSTR(name.as_ptr())) } {
+/// Whether an instance holds the mutex `name`: Bruitage, or the app under its former name.
+pub fn held(name: impl Param<PCWSTR>) -> bool {
+    // SAFETY: the handle, if any, is closed at once.
+    match unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, name) } {
         Ok(handle) => {
             let _ = unsafe { CloseHandle(handle) };
             true
@@ -55,12 +55,12 @@ fn held(name: &[u16]) -> bool {
 
 /// At the start, before looking for another instance: if the one that started this was asking
 /// for it (a fresh note), waits until it has closed, so that this one takes over instead of
-/// waking it. `instance` is the name of the mutex an instance holds, zero-terminated.
-pub fn wait_for_previous(instance: &[u16]) {
+/// waking it. `instance` is the name of the mutex an instance holds.
+pub fn wait_for_previous(instance: &HSTRING) {
     wait_until(&marker(), instance, CLOSING);
 }
 
-fn wait_until(marker: &Path, instance: &[u16], limit: Duration) {
+fn wait_until(marker: &Path, instance: &HSTRING, limit: Duration) {
     let Ok(text) = std::fs::read_to_string(marker) else {
         return;
     };
@@ -166,19 +166,16 @@ mod tests {
         pid
     }
 
-    /// A mutex name of its own, zero-terminated, as an instance of the app would hold.
-    fn mutex_name(test: &str) -> Vec<u16> {
-        format!("Local\\BruitageTest-{}-{test}", std::process::id())
-            .encode_utf16()
-            .chain([0])
-            .collect()
+    /// A mutex name of its own, as an instance of the app would hold.
+    fn mutex_name(test: &str) -> HSTRING {
+        format!("Local\\BruitageTest-{}-{test}", std::process::id()).into()
     }
 
     /// Holds the mutex `name` for `hold`, in a thread of its own, and returns once it is held.
-    fn instance(name: &[u16], hold: Duration) -> thread::JoinHandle<()> {
-        let (name, (tx, rx)) = (name.to_vec(), mpsc::channel());
+    fn instance(name: &HSTRING, hold: Duration) -> thread::JoinHandle<()> {
+        let (name, (tx, rx)) = (name.clone(), mpsc::channel());
         let thread = thread::spawn(move || {
-            let mutex = unsafe { CreateMutexW(None, false, PCWSTR(name.as_ptr())) }.unwrap();
+            let mutex = unsafe { CreateMutexW(None, false, &name) }.unwrap();
             tx.send(()).unwrap();
             thread::sleep(hold);
             let _ = unsafe { CloseHandle(mutex) };

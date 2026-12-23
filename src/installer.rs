@@ -4,18 +4,12 @@
 // entry in Windows' list of installed applications, whose uninstaller is `Bruitage.exe
 // --uninstall`. The library and the settings stay in %APPDATA%\bruitage, installed or not.
 use std::fs;
-use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
     CoTaskMemFree, IPersistFile,
 };
-use windows::Win32::System::Registry::{
-    HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RegDeleteTreeW, RegSetKeyValueW,
-};
-use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
 use windows::Win32::UI::Shell::{
     FOLDERID_Desktop, IShellLinkW, KF_FLAG_DEFAULT, SHGetKnownFolderPath, ShellLink,
 };
@@ -23,9 +17,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IDYES, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONQUESTION, MB_ICONWARNING, MB_OK,
     MB_SETFOREGROUND, MB_YESNO, MESSAGEBOX_STYLE, MessageBoxW,
 };
-use windows::core::{Interface, PCWSTR, w};
+use windows::core::{HSTRING, Interface, w};
 
 use crate::filter::{self, FilterAction};
+use crate::reg;
 use crate::relaunch;
 use crate::state::VERSION;
 use crate::update::{beside, rename};
@@ -107,39 +102,6 @@ pub fn installed_elsewhere() -> bool {
     !installed() && exe().is_some_and(|e| e.exists())
 }
 
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain([0]).collect()
-}
-
-fn wide_path(p: &Path) -> Vec<u16> {
-    p.as_os_str().encode_wide().chain([0]).collect()
-}
-
-fn set_value(key: &str, name: &str, kind: u32, data: &[u8]) -> Result<(), String> {
-    let (key, name) = (wide(key), wide(name));
-    unsafe {
-        RegSetKeyValueW(
-            HKEY_CURRENT_USER,
-            PCWSTR(key.as_ptr()),
-            PCWSTR(name.as_ptr()),
-            kind,
-            Some(data.as_ptr().cast()),
-            data.len() as u32,
-        )
-    }
-    .ok()
-    .map_err(|e| e.message())
-}
-
-fn set_string(key: &str, name: &str, value: &str) -> Result<(), String> {
-    let bytes: Vec<u8> = wide(value).iter().flat_map(|u| u.to_le_bytes()).collect();
-    set_value(key, name, REG_SZ.0, &bytes)
-}
-
-fn set_number(key: &str, name: &str, value: u32) -> Result<(), String> {
-    set_value(key, name, REG_DWORD.0, &value.to_le_bytes())
-}
-
 /// The entry of Windows' list of installed applications (Settings, Apps).
 fn register(p: &Places, version: Option<&str>) -> Result<(), String> {
     let exe = p.exe();
@@ -155,20 +117,19 @@ fn register(p: &Places, version: Option<&str>) -> Result<(), String> {
         ("URLInfoAbout", ABOUT.to_string()),
     ];
     for (name, value) in strings {
-        set_string(&p.key, name, &value)?;
+        reg::set_string(&p.key, name, &value)?;
     }
     if let Some(v) = version {
-        set_string(&p.key, "DisplayVersion", v)?;
+        reg::set_string(&p.key, "DisplayVersion", v)?;
     }
     for (name, value) in [("NoModify", 1), ("NoRepair", 1), ("EstimatedSize", kb)] {
-        set_number(&p.key, name, value)?;
+        reg::set_number(&p.key, name, value)?;
     }
     Ok(())
 }
 
 fn unregister(p: &Places) {
-    let key = wide(&p.key);
-    let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr())) };
+    reg::delete_tree(&p.key);
 }
 
 /// A `.lnk` file that starts `target`.
@@ -177,24 +138,22 @@ fn shortcut(lnk: &Path, target: &Path) -> Result<(), String> {
     if let Some(folder) = lnk.parent() {
         fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     }
-    let (target_w, lnk_w) = (wide_path(target), wide_path(lnk));
-    let folder_w = target.parent().map(wide_path);
+    let (target_w, lnk_w) = (HSTRING::from(target), HSTRING::from(lnk));
+    let folder_w = target.parent().map(HSTRING::from);
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); // already done is fine
         let link: IShellLinkW =
             CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).map_err(message)?;
-        link.SetPath(PCWSTR(target_w.as_ptr())).map_err(message)?;
-        link.SetIconLocation(PCWSTR(target_w.as_ptr()), 0)
-            .map_err(message)?;
+        link.SetPath(&target_w).map_err(message)?;
+        link.SetIconLocation(&target_w, 0).map_err(message)?;
         link.SetDescription(w!("Soundboard polyphonique"))
             .map_err(message)?;
         if let Some(folder) = &folder_w {
-            link.SetWorkingDirectory(PCWSTR(folder.as_ptr()))
-                .map_err(message)?;
+            link.SetWorkingDirectory(folder).map_err(message)?;
         }
         link.cast::<IPersistFile>()
             .map_err(message)?
-            .Save(PCWSTR(lnk_w.as_ptr()), true)
+            .Save(&lnk_w, true)
             .map_err(message)
     }
 }
@@ -319,11 +278,10 @@ fn remove_from(
 }
 
 fn message_box(text: &str, style: MESSAGEBOX_STYLE) -> bool {
-    let text = wide(text);
     unsafe {
         MessageBoxW(
             None,
-            PCWSTR(text.as_ptr()),
+            &HSTRING::from(text),
             w!("Désinstaller Bruitage"),
             style | MB_SETFOREGROUND,
         ) == IDYES
@@ -353,19 +311,7 @@ fn ask(text: &str, default_no: bool) -> bool {
 
 /// Bruitage is open, here or in the notification area.
 fn running() -> bool {
-    match unsafe {
-        OpenMutexW(
-            SYNCHRONIZATION_SYNCHRONIZE,
-            false,
-            w!("Local\\BruitageInstance"),
-        )
-    } {
-        Ok(handle) => {
-            let _ = unsafe { CloseHandle(handle) };
-            true
-        }
-        Err(_) => false,
-    }
+    crate::relaunch::held(&HSTRING::from(crate::INSTANCE))
 }
 
 /// `Bruitage.exe --uninstall`: asks, then removes everything the installation added. The
@@ -435,8 +381,6 @@ pub fn uninstall() {
 
 #[cfg(test)]
 mod tests {
-    use windows::Win32::System::Registry::{RRF_RT_REG_SZ, RegGetValueW};
-
     use super::*;
 
     /// A whole installation in a folder of its own and a registry key of its own, never the
@@ -458,41 +402,14 @@ mod tests {
         let _ = fs::remove_dir_all(p.dir.parent().and_then(Path::parent).unwrap());
     }
 
-    fn read_string(key: &str, name: &str) -> Option<String> {
-        let (key, name) = (wide(key), wide(name));
-        let mut buf = [0u16; 1024];
-        let mut size = size_of_val(&buf) as u32;
-        unsafe {
-            RegGetValueW(
-                HKEY_CURRENT_USER,
-                PCWSTR(key.as_ptr()),
-                PCWSTR(name.as_ptr()),
-                RRF_RT_REG_SZ,
-                None,
-                Some(buf.as_mut_ptr().cast()),
-                Some(&mut size),
-            )
-        }
-        .ok()
-        .ok()?;
-        Some(
-            String::from_utf16_lossy(&buf[..size as usize / 2])
-                .trim_end_matches('\0')
-                .to_string(),
-        )
-    }
-
     fn link_target(lnk: &Path) -> String {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             let link: IShellLinkW =
                 CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
             let file: IPersistFile = link.cast().unwrap();
-            file.Load(
-                PCWSTR(wide_path(lnk).as_ptr()),
-                windows::Win32::System::Com::STGM_READ,
-            )
-            .unwrap();
+            file.Load(&HSTRING::from(lnk), windows::Win32::System::Com::STGM_READ)
+                .unwrap();
             let mut buf = [0u16; 520];
             link.GetPath(&mut buf, std::ptr::null_mut(), 0).unwrap();
             String::from_utf16_lossy(&buf)
@@ -514,7 +431,7 @@ mod tests {
         // The shortcut starts the installed exe.
         assert!(same(Path::new(&link_target(&p.shortcut)), &exe));
         // The entry of the list of installed applications can uninstall and tells the version.
-        let key = |name: &str| read_string(&p.key, name).unwrap();
+        let key = |name: &str| reg::string(&p.key, name).unwrap();
         assert_eq!(key("DisplayName"), "Bruitage");
         assert_eq!(key("DisplayVersion"), "0.10.30");
         assert_eq!(key("InstallLocation"), p.dir.display().to_string());
@@ -583,7 +500,7 @@ ZoneId=3
         let left = remove_from(&p, None, None).unwrap();
         assert_eq!(left, Leftover::Nothing);
         assert!(!p.dir.exists() && !p.shortcut.exists());
-        assert_eq!(read_string(&p.key, "DisplayName"), None);
+        assert_eq!(reg::string(&p.key, "DisplayName"), None);
         assert!(data.join("library.json").exists());
         // Asked: it goes, but only a folder that is called bruitage.
         let elsewhere = p.dir.parent().unwrap().join("data").join("photos");
@@ -652,7 +569,7 @@ ZoneId=3
         let long = dir.join("a_file_with_a_long_name.exe");
         fs::write(&long, b"MZ").unwrap();
         let mut buf = [0u16; 520];
-        let n = unsafe { GetShortPathNameW(PCWSTR(wide_path(&long).as_ptr()), Some(&mut buf)) };
+        let n = unsafe { GetShortPathNameW(&HSTRING::from(long.as_path()), Some(&mut buf)) };
         let short = PathBuf::from(String::from_utf16_lossy(&buf[..n as usize]));
         assert!(
             same(&long, &short),

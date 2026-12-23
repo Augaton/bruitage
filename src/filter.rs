@@ -25,7 +25,7 @@ use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
 use windows::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
-use windows::core::{PCWSTR, w};
+use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::model::FilterStatus;
 
@@ -244,12 +244,8 @@ pub fn run(action: FilterAction) -> FilterStatus {
 
 /// Runs PowerShell through the UAC prompt; its exit code, or None when refused.
 fn run_elevated(params: &str) -> Option<u32> {
-    let file: Vec<u16> = powershell()
-        .to_string_lossy()
-        .encode_utf16()
-        .chain([0])
-        .collect();
-    let params: Vec<u16> = params.encode_utf16().chain([0]).collect();
+    let file = HSTRING::from(powershell().as_os_str());
+    let params = HSTRING::from(params);
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOCLOSEPROCESS,

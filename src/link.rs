@@ -15,7 +15,7 @@ use windows::Win32::Networking::WinHttp::{
     WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
     WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts,
 };
-use windows::core::{PCWSTR, w};
+use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::soundpad::decode_entities;
 use crate::store::AUDIO_EXT;
@@ -478,10 +478,6 @@ impl Drop for Handle {
     }
 }
 
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain([0]).collect()
-}
-
 fn opened(h: *mut c_void) -> Result<Handle, String> {
     if h.is_null() {
         Err(windows::core::Error::from_thread().message())
@@ -525,7 +521,7 @@ fn send_with(
     progress: Option<&dyn Fn(usize)>,
 ) -> Result<Response, String> {
     let u = parse_https(url)?;
-    let (host, path) = (wide(&u.host), wide(&u.path));
+    let (host, path) = (HSTRING::from(&u.host), HSTRING::from(&u.path));
     let err = |e: windows::core::Error| e.message();
     unsafe {
         let session = opened(WinHttpOpen(
@@ -537,12 +533,12 @@ fn send_with(
         ))?;
         WinHttpSetTimeouts(session.0, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS)
             .map_err(err)?;
-        let connection = opened(WinHttpConnect(session.0, PCWSTR(host.as_ptr()), u.port, 0))?;
-        let method = wide(method);
+        let connection = opened(WinHttpConnect(session.0, &host, u.port, 0))?;
+        let method = HSTRING::from(method);
         let request = opened(WinHttpOpenRequest(
             connection.0,
-            PCWSTR(method.as_ptr()),
-            PCWSTR(path.as_ptr()),
+            &method,
+            &path,
             PCWSTR::null(),
             PCWSTR::null(),
             std::ptr::null(),

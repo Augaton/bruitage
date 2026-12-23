@@ -8,7 +8,7 @@ use windows::Win32::System::Memory::{
     UnmapViewOfFile,
 };
 use windows::Win32::System::SystemInformation::GetTickCount64;
-use windows::core::PCWSTR;
+use windows::core::HSTRING;
 
 use crate::model::FilterLive;
 
@@ -69,12 +69,11 @@ unsafe impl Send for Ring {}
 impl Ring {
     /// Opens the ring the filter created. None while the filter is not loaded.
     pub fn open(name: &str) -> Option<Ring> {
-        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
         unsafe {
             let mapping = OpenFileMappingW(
                 (FILE_MAP_READ | FILE_MAP_WRITE).0,
                 false,
-                PCWSTR(wide.as_ptr()),
+                &HSTRING::from(name),
             )
             .ok()?;
             let view = MapViewOfFile(mapping, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, SIZE);
@@ -194,7 +193,6 @@ mod tests {
     #[test]
     fn writes_wrap_clamp_and_publish() {
         let name = format!("Local\\SpiRingTest{}", std::process::id());
-        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
         // Stands in for the filter: creates the section and fills the header, magic last.
         let section = unsafe {
             CreateFileMappingW(
@@ -203,7 +201,7 @@ mod tests {
                 PAGE_READWRITE,
                 0,
                 SIZE as u32,
-                PCWSTR(wide.as_ptr()),
+                &HSTRING::from(name.as_str()),
             )
         }
         .unwrap();

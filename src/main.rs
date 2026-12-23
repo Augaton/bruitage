@@ -12,6 +12,7 @@ mod keys;
 mod link;
 mod model;
 mod online;
+mod reg;
 mod relaunch;
 mod soundpad;
 mod state;
@@ -19,24 +20,25 @@ mod store;
 mod ui;
 mod update;
 
-use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
-use windows::Win32::System::Threading::{CreateMutexW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
+use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, IsIconic, MB_ICONINFORMATION, MB_OK, MessageBoxW, SW_RESTORE, SW_SHOWNORMAL,
     SetForegroundWindow, ShowWindow,
 };
-use windows::core::{PCWSTR, w};
+use windows::core::{HSTRING, w};
 
 pub const TITLE: &str = "Bruitage";
+/// The name of the mutex an instance holds, in the session of the user.
+pub const INSTANCE: &str = "Local\\BruitageInstance";
 
 pub fn open_url(url: &str) {
-    let url: Vec<u16> = url.encode_utf16().chain([0]).collect();
     unsafe {
         ShellExecuteW(
             None,
             w!("open"),
-            PCWSTR(url.as_ptr()),
+            &HSTRING::from(url),
             None,
             None,
             SW_SHOWNORMAL,
@@ -47,20 +49,20 @@ pub fn open_url(url: &str) {
 /// A second instance would fight the first one over the hotkeys: it brings the first one up,
 /// through its notification-area icon (the window may be hidden there).
 /// A test profile (SPI_USER_DATA) runs beside the everyday one.
-fn instance_name() -> Vec<u16> {
-    let mut name = "Local\\BruitageInstance".to_string();
+fn instance_name() -> HSTRING {
+    let mut name = INSTANCE.to_string();
     if let Some(dir) = std::env::var_os("SPI_USER_DATA") {
         use std::hash::{BuildHasher, BuildHasherDefault};
         let hash = BuildHasherDefault::<std::collections::hash_map::DefaultHasher>::default()
             .hash_one(dir);
         name += &format!("-{hash:x}");
     }
-    name.encode_utf16().chain([0]).collect()
+    name.into()
 }
 
 fn already_running() -> bool {
     let name = instance_name();
-    let mutex = unsafe { CreateMutexW(None, false, PCWSTR(name.as_ptr())) };
+    let mutex = unsafe { CreateMutexW(None, false, &name) };
     if mutex.is_err() || unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
         std::mem::forget(mutex); // held until the process exits
         return false;
@@ -85,16 +87,9 @@ fn former_running() -> bool {
     if std::env::var_os("SPI_USER_DATA").is_some() {
         return false;
     }
-    let Ok(mutex) = (unsafe {
-        OpenMutexW(
-            SYNCHRONIZATION_SYNCHRONIZE,
-            false,
-            w!("Local\\SoundpadImprovedInstance"),
-        )
-    }) else {
+    if !relaunch::held(w!("Local\\SoundpadImprovedInstance")) {
         return false;
-    };
-    let _ = unsafe { CloseHandle(mutex) };
+    }
     unsafe {
         MessageBoxW(
             None,
