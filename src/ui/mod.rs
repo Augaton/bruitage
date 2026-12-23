@@ -436,10 +436,10 @@ impl eframe::App for App {
         let lib = &snap.lib;
         // A clip just kept opens to be cut, once this snapshot holds it.
         if self.editor.is_none() {
-            let mut waiting = lock(&self.core.to_edit);
-            if let Some(sound) = waiting.as_deref().and_then(|id| lib.sound(id)) {
+            let kept = lock(&self.core.to_edit).take_if(|id| lib.sound(id).is_some());
+            if let Some(sound) = kept.as_deref().and_then(|id| lib.sound(id)) {
                 self.editor = Some(Editor::open(sound, lib));
-                *waiting = None;
+                self.set_view(listing::after_keeping(self.view.clone()));
             }
         }
         let status = self.core.engine.status();

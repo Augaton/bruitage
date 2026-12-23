@@ -75,6 +75,16 @@ pub fn visible(lib: &Library, view: &View, query: &str, sort: Sort) -> Vec<usize
     list
 }
 
+/// The view to show once a clip has just been kept. The mixing page, where it was kept, has no
+/// right column, the only place a sound's volume, speed and mode are set: the library takes its
+/// place. Any other view stays, since the person has moved on in the meantime.
+pub fn after_keeping(view: View) -> View {
+    match view {
+        View::Mixer => View::All,
+        other => other,
+    }
+}
+
 /// Ctrl-click: the sound goes into the selection or out of it, and starts the next range.
 pub fn toggle(selected: &mut HashSet<String>, anchor: &mut Option<String>, id: &str) {
     if !selected.remove(id) {
@@ -148,6 +158,19 @@ mod tests {
             .into_iter()
             .map(String::from)
             .collect()
+    }
+
+    #[test]
+    fn a_clip_kept_on_the_mixing_page_goes_to_the_library_and_nowhere_else() {
+        assert!(after_keeping(View::Mixer) == View::All);
+        for stays in [
+            View::All,
+            View::Favorites,
+            View::Category("c".into()),
+            View::Online,
+        ] {
+            assert!(after_keeping(stays.clone()) == stays);
+        }
     }
 
     #[test]

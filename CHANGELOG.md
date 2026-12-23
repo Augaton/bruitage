@@ -57,7 +57,8 @@ de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un ta
   la partie jouée, les fondus, le raccourci, les catégories et le partage. Le volume, la vitesse, le
   mode de relance et le favori ne se règlent plus que dans la colonne de droite, qui montre le son
   qu'on modifie. « Annuler » ne les annule donc plus : la colonne les applique tout de suite, comme
-  la table de mixage.
+  la table de mixage. Depuis la page Mixage, qui n'a pas de colonne de droite, « Garder 15 s »
+  ouvre le clip dans l'éditeur et ramène à la bibliothèque, où la colonne montre ce clip.
 - **Chaque réglage n'a plus qu'une place** : l'import de Soundpad n'est plus dans Réglages, mais
   seulement dans « Ajouter des sons » ; le bouton « Mettre à jour… » de Réglages a disparu, celui
   de la colonne de gauche reste (Réglages dit où il est) ; l'interrupteur « Réduire le bruit de ma
