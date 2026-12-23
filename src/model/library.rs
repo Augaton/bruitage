@@ -304,6 +304,17 @@ impl Library {
             .find(|&a| *except != Action::Global(a) && taken(self.settings.hotkeys.get(a)))
             .map(|a| format!("« {} »", a.label()))
     }
+
+    /// What to tell someone who typed a hotkey that something else already has: None when it is
+    /// free for `except`.
+    pub fn hotkey_conflict(&self, accel: &str, except: &Action) -> Option<String> {
+        self.hotkey_owner(accel, except).map(|owner| {
+            format!(
+                "{} est déjà utilisé par {owner}.",
+                keys::format_accelerator(accel)
+            )
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

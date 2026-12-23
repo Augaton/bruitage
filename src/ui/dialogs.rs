@@ -328,40 +328,25 @@ impl App {
                 Target::Sound => {
                     if let Some(ed) = &mut self.editor {
                         let id = ed.id.clone();
-                        match self
+                        ed.error = self
                             .core
-                            .read(|l| l.hotkey_owner(&accel, &Action::Play(id)))
-                        {
-                            Some(owner) => {
-                                ed.error = Some(format!(
-                                    "{} est déjà utilisé par {owner}.",
-                                    format_accelerator(&accel)
-                                ))
-                            }
-                            None => {
-                                ed.hotkey = Some(accel);
-                                ed.error = None;
-                            }
+                            .read(|l| l.hotkey_conflict(&accel, &Action::Play(id)));
+                        if ed.error.is_none() {
+                            ed.hotkey = Some(accel);
                         }
                     }
                 }
                 Target::Category => {
                     if let Some(d) = &mut self.category_hotkey {
                         let id = d.id.clone();
-                        let owner = self.core.edit(|lib| {
-                            let owner = lib.hotkey_owner(&accel, &Action::Random(id.clone()));
-                            if owner.is_none()
+                        d.error = self.core.edit(|lib| {
+                            let conflict = lib.hotkey_conflict(&accel, &Action::Random(id.clone()));
+                            if conflict.is_none()
                                 && let Some(c) = lib.category_mut(&id)
                             {
                                 c.hotkey = Some(accel.clone());
                             }
-                            owner
-                        });
-                        d.error = owner.map(|owner| {
-                            format!(
-                                "{} est déjà utilisé par {owner}.",
-                                format_accelerator(&accel)
-                            )
+                            conflict
                         });
                         if d.error.is_none() {
                             self.core.save();
@@ -370,24 +355,15 @@ impl App {
                     }
                 }
                 Target::Global(a) => {
-                    let owner = self.core.edit(|lib| {
-                        let owner = lib.hotkey_owner(&accel, &Action::Global(a));
-                        if owner.is_none() {
+                    self.settings_error = self.core.edit(|lib| {
+                        let conflict = lib.hotkey_conflict(&accel, &Action::Global(a));
+                        if conflict.is_none() {
                             *lib.settings.hotkeys.get_mut(a) = Some(accel.clone());
                         }
-                        owner
+                        conflict
                     });
-                    match owner {
-                        Some(owner) => {
-                            self.settings_error = Some(format!(
-                                "{} est déjà utilisé par {owner}.",
-                                format_accelerator(&accel)
-                            ))
-                        }
-                        None => {
-                            self.settings_error = None;
-                            self.core.save();
-                        }
+                    if self.settings_error.is_none() {
+                        self.core.save();
                     }
                 }
             }

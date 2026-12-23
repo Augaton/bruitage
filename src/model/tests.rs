@@ -74,6 +74,30 @@ fn hotkeys_list_sounds_and_global_actions_skipping_invalid_strings() {
 }
 
 #[test]
+fn a_hotkey_taken_is_told_with_the_key_as_it_is_shown_and_its_owner() {
+    let lib = normalize_library(&json!({
+        "sounds": [{ "id": "a", "path": "C:\\a.mp3", "title": "a", "hotkey": "Ctrl+num1" }],
+        "categories": [{ "id": "c", "name": "Memes", "soundIds": ["a"], "hotkey": "F13" }],
+    }));
+    assert_eq!(
+        lib.hotkey_conflict("Ctrl+num1", &Action::Random("c".into()))
+            .as_deref(),
+        Some("Ctrl + Num 1 est déjà utilisé par « a ».")
+    );
+    assert_eq!(
+        lib.hotkey_conflict("F13", &Action::Play("a".into()))
+            .as_deref(),
+        Some("F13 est déjà utilisé par la catégorie « Memes ».")
+    );
+    // Its own key is free to its owner, and so is one nobody has.
+    assert_eq!(
+        lib.hotkey_conflict("F13", &Action::Random("c".into())),
+        None
+    );
+    assert_eq!(lib.hotkey_conflict("F14", &Action::Play("a".into())), None);
+}
+
+#[test]
 fn a_category_hotkey_plays_one_of_its_sounds_at_random() {
     let lib = normalize_library(&json!({
         "sounds": [{ "id": "a", "path": "C:\\a.mp3" }],
