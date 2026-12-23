@@ -62,6 +62,11 @@ de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un ta
   seulement dans « Ajouter des sons » ; le bouton « Mettre à jour… » de Réglages a disparu, celui
   de la colonne de gauche reste (Réglages dit où il est) ; l'interrupteur « Réduire le bruit de ma
   voix » n'est plus sur la page Mixage, mais seulement dans Réglages, « Ma voix », avec sa force.
+- **Deux restes des anciennes versions s'en vont** : le nettoyage des caches de la version Electron
+  dans le dossier de données, et le refus de démarrer tant que « Soundpad Improved » tourne. Le
+  dossier `soundpad-improved` est toujours déplacé vers `bruitage` quand rien ne le tient ; si
+  l'ancienne appli tourne encore, Bruitage utilise son dossier, et les deux peuvent écrire la même
+  bibliothèque.
 
 ## 0.11 — 10 décembre 2026
 

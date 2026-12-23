@@ -25,8 +25,7 @@ use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, IsIconic, MB_ICONINFORMATION, MB_OK, MessageBoxW, SW_RESTORE, SW_SHOWNORMAL,
-    SetForegroundWindow, ShowWindow,
+    FindWindowW, IsIconic, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow,
 };
 use windows::core::{HSTRING, w};
 
@@ -82,34 +81,9 @@ fn already_running() -> bool {
     true
 }
 
-/// The app under its former name, Soundpad Improved, still running (in the notification area
-/// since 0.3): it would hold the hotkeys and keep writing its library, which moves now.
-fn former_running() -> bool {
-    if std::env::var_os("SPI_USER_DATA").is_some() {
-        return false;
-    }
-    if !relaunch::held(w!("Local\\SoundpadImprovedInstance")) {
-        return false;
-    }
-    unsafe {
-        MessageBoxW(
-            None,
-            w!(
-                "Soundpad Improved, l’ancien nom de Bruitage, est encore ouvert, peut-être dans la zone de notification. Quitte-le (clic droit sur son icône, « Quitter »), puis relance Bruitage : il reprendra ta bibliothèque."
-            ),
-            w!("Bruitage"),
-            MB_OK | MB_ICONINFORMATION,
-        );
-    }
-    true
-}
-
 fn main() -> eframe::Result {
     if std::env::args().any(|a| a == installer::UNINSTALL) {
         installer::uninstall();
-        return Ok(());
-    }
-    if former_running() {
         return Ok(());
     }
     // Started again by an instance that is closing (an update, an installation): let it close

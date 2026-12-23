@@ -286,7 +286,6 @@ impl Core {
             // The auditions of the last run.
             let _ =
                 std::fs::remove_dir_all(store::data_dir().join("cache-en-ligne").join("ecoute"));
-            store::remove_electron_leftovers(&store::data_dir());
             core.check_missing();
             core.preload_hotkey_sounds();
             core.start_missing_watch();

@@ -39,7 +39,7 @@ fn leave_marker(path: &Path) -> Result<(), String> {
     std::fs::write(path, now().to_string()).map_err(|e| e.to_string())
 }
 
-/// Whether an instance holds the mutex `name`: Bruitage, or the app under its former name.
+/// Whether an instance holds the mutex `name`.
 pub fn held(name: impl Param<PCWSTR>) -> bool {
     // SAFETY: the handle, if any, is closed at once.
     match unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, name) } {
