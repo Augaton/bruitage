@@ -5,6 +5,14 @@ de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un ta
 
 ## 0.12 — à publier
 
+- **Une fenêtre plus proche de Voicemod** : gris neutres et turquoise à la place des gris bleutés et
+  de l'orange (l'icône et le logo restent orange, comme les avertissements). En bas, une pastille de
+  boutons ronds (tout arrêter, le grand micro qui coupe ce que les autres entendent, « M'écouter »,
+  le dernier son cliqué) ; la carte « qui t'entend » devient une ligne à sa gauche. La colonne de
+  droite montre le dernier son cliqué : image, titre, raccourci, volume, mode de lecture, vitesse,
+  favori. La page Mixage prend toute la largeur, en trois cartes (Entrées, Sources, Sorties), avec
+  des vumètres à points, des faders jaunes (ce que tu entends) ou turquoise (ce que les autres
+  entendent), et le muet et la valeur sous chaque fader.
 - **Un assistant d'installation** à la place de la boîte de dialogue : au premier lancement d'un
   exe pas encore installé, une fenêtre aux couleurs de l'appli (Bienvenue, Options, Installation,
   Terminé) propose un raccourci sur le Bureau et le lancement avec Windows, montre l'avancement et

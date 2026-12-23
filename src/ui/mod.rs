@@ -1,11 +1,14 @@
 // The window: search and actions on top, categories on the left, the sounds (or the friends'
 // shared library) in the middle. At the bottom, what is playing (only while something is), then
 // everything that goes into your microphone and the volumes.
+mod bar;
 mod capture;
 mod dialogs;
 mod mixer;
 mod online;
 mod panel;
+mod sound_panel;
+mod strips;
 mod theme;
 mod tray;
 mod widgets;
@@ -121,7 +124,8 @@ pub struct App {
     warm: HashSet<String>,              // sounds already decoded ahead on hover
     hover: Option<(String, f64)>,       // the sound under the pointer, since when (egui time)
     selected: HashSet<String>,          // sound ids, picked with Ctrl or Shift + click
-    anchor: Option<String>,             // where a Shift + click range starts
+    focus: Option<String>, // the sound played last by a click: the right column shows it
+    anchor: Option<String>, // where a Shift + click range starts
     drag: Option<Drag>,
     focus_search: bool,
     snap: Arc<Snapshot>, // the library as drawn, taken again only when it changed
@@ -238,6 +242,7 @@ impl App {
             warm: HashSet::new(),
             hover: None,
             selected: HashSet::new(),
+            focus: None,
             anchor: None,
             drag: None,
             focus_search: false,
@@ -1051,6 +1056,7 @@ impl App {
                 self.anchor = Some(id.to_string());
             }
         } else {
+            self.focus = Some(id.to_string());
             self.core.trigger(id);
         }
     }
@@ -1678,6 +1684,10 @@ impl eframe::App for App {
             .retain(|id| voices.iter().any(|v| v.id == *id));
 
         let state = self.sending_state(lib, &status);
+        // Each frame, whatever page is shown: the levels all read the same moment, and a solo on
+        // a strip that is not drawn ends.
+        self.read_meters();
+        self.release_hidden_solos(lib);
         // The two columns first, so they run the whole height of the window.
         Panel::left("sidebar")
             .resizable(false)
@@ -1689,18 +1699,22 @@ impl eframe::App for App {
                 bottom: 8,
             }))
             .show(ui, |ui| self.sidebar(ui, &snap));
-        Panel::right("micro")
+        // The mixing has the whole width: the sound shown at the right is not its business.
+        let mixing = self.view == View::Mixer;
+        if !mixing {
+            Panel::right("micro")
+                .resizable(false)
+                .exact_size(MICRO_WIDTH)
+                .frame(Frame::new().fill(theme::SURFACE))
+                .show(ui, |ui| self.micro_panel(ui, lib, &voices));
+            self.top_bar(ui);
+        }
+        Panel::bottom("bar")
             .resizable(false)
-            .exact_size(MICRO_WIDTH)
-            .frame(
-                Frame::new()
-                    .fill(theme::SURFACE)
-                    .inner_margin(Margin::same(16)),
-            )
-            .show(ui, |ui| {
-                self.micro_panel(ui, lib, &voices, &state);
-            });
-        self.top_bar(ui);
+            .exact_size(BAR_HEIGHT)
+            .show_separator_line(false)
+            .frame(Frame::new().fill(BG))
+            .show(ui, |ui| self.command_bar(ui, lib, &state));
         CentralPanel::default()
             // 6 + the 14 kept for the scroll bar: as far from the right edge as from the left.
             .frame(Frame::new().fill(BG).inner_margin(Margin {

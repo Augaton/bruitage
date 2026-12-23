@@ -27,7 +27,7 @@ pub fn rate_label(r: f32) -> String {
     format!("{r:.2}×").replace('.', ",")
 }
 
-/// A thin slider: dark rail, amber fill, small light knob. Drag or click to set; arrow keys
+/// A thin slider: dark rail, accent fill, small light knob. Drag or click to set; arrow keys
 /// step by a hundredth of the range. `label` is its accessible name.
 pub fn slider(
     ui: &mut Ui,
@@ -99,18 +99,19 @@ pub fn slider(
     resp
 }
 
-/// A vertical fader, as on a mixing console: dark rail, amber fill from the bottom, a flat
-/// light cap, a tick at each quarter of the range and a longer one at 100 %. Drag or click to
-/// set, double-click to come back to 100 %; the arrows step by a hundredth of the range.
-/// `label` is its accessible name.
+/// A vertical fader, as on a mixing console: dark rail, `tint` fill from the bottom, a light
+/// cap with a stripe of `tint`, a tick at each quarter of the range and a longer one at 100 %.
+/// Drag or click to set, double-click to come back to 100 %; the arrows step by a hundredth of
+/// the range. `label` is its accessible name.
 pub fn vfader(
     ui: &mut Ui,
     value: &mut f32,
     range: RangeInclusive<f32>,
     height: f32,
     label: &str,
+    tint: Color32,
 ) -> Response {
-    const CAP: Vec2 = vec2(28.0, 12.0);
+    const CAP: Vec2 = vec2(34.0, 20.0);
     let (lo, hi) = (*range.start(), *range.end());
     let enabled = ui.is_enabled();
     let (rect, mut resp) = ui.allocate_exact_size(
@@ -177,26 +178,45 @@ pub fn vfader(
         );
     }
     p.rect_filled(
-        Rect::from_x_y_ranges((x - 2.0)..=(x + 2.0), track.min..=track.max),
-        2,
+        Rect::from_x_y_ranges((x - 4.0)..=(x + 4.0), track.min..=track.max),
+        4,
         WELL,
     );
     p.rect_filled(
-        Rect::from_x_y_ranges((x - 2.0)..=(x + 2.0), y..=track.max),
-        2,
-        fade(ACCENT),
+        Rect::from_x_y_ranges((x - 4.0)..=(x + 4.0), y..=track.max),
+        4,
+        fade(tint),
     );
     let cap = Rect::from_center_size(pos2(x, y), CAP);
     let active = resp.hovered() || resp.dragged();
-    p.rect_filled(cap, 3, fade(if active { TEXT } else { TEXT_2 }));
-    p.line_segment(
-        [pos2(cap.left() + 4.0, y), pos2(cap.right() - 4.0, y)],
-        Stroke::new(2.0, fade(WELL)),
+    let (light, dark) = if active {
+        (TEXT, TEXT_2)
+    } else {
+        (hex(0xd9d9d9), hex(0xb0b0b0))
+    };
+    p.rect_filled(cap, 5, fade(dark));
+    p.rect_filled(
+        Rect::from_min_max(cap.min, pos2(cap.right(), cap.top() + CAP.y * 0.42)),
+        CornerRadius {
+            nw: 5,
+            ne: 5,
+            sw: 0,
+            se: 0,
+        },
+        fade(light),
+    );
+    p.rect_filled(
+        Rect::from_min_max(
+            pos2(cap.left(), cap.top() + CAP.y * 0.42),
+            pos2(cap.right(), cap.top() + CAP.y * 0.58),
+        ),
+        0,
+        fade(tint),
     );
     if resp.has_focus() {
         p.rect_stroke(
             cap.expand(3.0),
-            4,
+            7,
             Stroke::new(1.5, ACCENT),
             egui::StrokeKind::Outside,
         );
@@ -383,7 +403,7 @@ pub fn icon_toggle(ui: &mut Ui, icon: &str, text: &str, on: bool) -> Response {
     ui.add(Button::new(job).selected(on))
 }
 
-/// The main button of the window: amber, with a "+" and a chevron since it opens a menu.
+/// The main button of the window: in the accent, with a "+" and a chevron since it opens a menu.
 pub fn add_button(ui: &mut Ui, text: &str) -> Response {
     let mut job = LayoutJob::default();
     let format = |font_id| TextFormat {
@@ -865,17 +885,13 @@ pub fn side_button(ui: &mut Ui, icon: &str, text: &str, active: bool) -> Respons
 /// The app's icon, drawn: three dark sound bars on an amber rounded square.
 pub fn logo(ui: &Ui, rect: Rect) {
     let p = ui.painter();
-    p.rect_filled(
-        rect,
-        CornerRadius::same((rect.width() * 0.22) as u8),
-        ACCENT,
-    );
+    p.rect_filled(rect, CornerRadius::same((rect.width() * 0.22) as u8), BRAND);
     for (x, height) in [(0.29, 0.40), (0.50, 0.64), (0.71, 0.40)] {
         let bar = Rect::from_center_size(
             rect.min + vec2(x * rect.width(), 0.5 * rect.height()),
             vec2(0.13 * rect.width(), height * rect.height()),
         );
-        p.rect_filled(bar, 1, ACCENT_TEXT);
+        p.rect_filled(bar, 1, BRAND_TEXT);
     }
 }
 
@@ -1162,58 +1178,208 @@ pub fn dashed_rect(ui: &Ui, rect: Rect, stroke: Stroke) {
         .extend(egui::Shape::dashed_line(&corners, stroke, 6.0, 4.0));
 }
 
-/// Peak meter, -60..0 dBFS, in segments; red near full scale.
+/// The colour of a lit dot of a meter at `at` (0 at the floor, 1 at full scale): green, then
+/// yellow, red near the top.
+fn led(at: f32) -> Color32 {
+    if at > 0.93 {
+        DANGER
+    } else if at > 0.78 {
+        HEADPHONES
+    } else {
+        LED
+    }
+}
+
+/// How much of a meter is lit for a peak `level` (0..1 of full scale): -60..0 dBFS.
+fn lit(level: f32) -> f32 {
+    let db = 20.0 * level.max(1e-6).log10();
+    ((db + 60.0) / 60.0).clamp(0.0, 1.0)
+}
+
+/// Peak meter, -60..0 dBFS, a row of dots; red near full scale.
 pub fn meter(ui: &mut Ui, level: f32, label: &str) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 12.0), Sense::hover());
-    let db = 20.0 * level.max(1e-6).log10();
-    let fill = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
+    let fill = lit(level);
     resp.widget_info(|| WidgetInfo::slider(false, f64::from(fill * 100.0), label));
     let p = ui.painter();
     let count = ((rect.width() / 9.0) as usize).clamp(8, 60);
     let step = rect.width() / count as f32;
     for i in 0..count {
         let at = i as f32 / count as f32;
-        let color = if at >= fill {
-            SURFACE_3
-        } else if at > 0.95 {
-            DANGER
-        } else {
-            ACCENT
-        };
-        let segment = Rect::from_min_size(
-            pos2(rect.left() + i as f32 * step, rect.top()),
-            vec2(step - 3.0, rect.height()),
+        let color = if at >= fill { LED_OFF } else { led(at) };
+        p.circle_filled(
+            pos2(rect.left() + (i as f32 + 0.5) * step, rect.center().y),
+            2.4,
+            color,
         );
-        p.rect_filled(segment, CornerRadius::same(2), color);
     }
     resp
 }
 
 /// The same meter, standing: it fills from the bottom, -60..0 dBFS.
 pub fn vmeter(ui: &mut Ui, level: f32, height: f32, label: &str) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(12.0, height), Sense::hover());
-    let db = 20.0 * level.max(1e-6).log10();
-    let fill = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
+    let (rect, resp) = ui.allocate_exact_size(vec2(8.0, height), Sense::hover());
+    let fill = lit(level);
     resp.widget_info(|| WidgetInfo::slider(false, f64::from(fill * 100.0), label));
     let p = ui.painter();
-    let count = ((rect.height() / 7.0) as usize).clamp(8, 60);
+    let count = ((rect.height() / 10.0) as usize).clamp(8, 60);
     let step = rect.height() / count as f32;
     for i in 0..count {
         let at = i as f32 / count as f32;
-        let color = if at >= fill {
-            SURFACE_3
-        } else if at > 0.95 {
-            DANGER
-        } else {
-            ACCENT
-        };
-        let segment = Rect::from_min_size(
-            pos2(rect.left(), rect.bottom() - (i + 1) as f32 * step),
-            vec2(rect.width(), step - 2.0),
-        );
-        p.rect_filled(segment, CornerRadius::same(2), color);
+        let color = if at >= fill { LED_OFF } else { led(at) };
+        let y = rect.bottom() - (i as f32 + 0.5) * step;
+        p.circle_filled(pos2(rect.center().x, y), 2.4, color);
     }
     resp
+}
+
+/// A round button with an icon: the accent when it is on. `diameter` is its size.
+pub fn round_button(ui: &mut Ui, icon: &str, tip: &str, on: bool, diameter: f32) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(diameter, diameter), Sense::click());
+    let enabled = ui.is_enabled();
+    resp.widget_info(|| WidgetInfo::selected(Role::Button, enabled, on, tip));
+    let (fill, ink) = match (on, resp.hovered() && enabled) {
+        (true, _) => (ACCENT, ACCENT_TEXT),
+        (false, true) => (HOVER, TEXT),
+        (false, false) => (SURFACE_3, if enabled { TEXT_2 } else { TEXT_3 }),
+    };
+    let p = ui.painter();
+    if on {
+        p.circle_stroke(
+            rect.center(),
+            diameter / 2.0 + 2.0,
+            Stroke::new(1.0, ACCENT),
+        );
+    }
+    p.circle_filled(rect.center(), diameter / 2.0, fill);
+    p.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        icon,
+        icon_font(diameter * 0.4),
+        ink,
+    );
+    if resp.has_focus() {
+        p.circle_stroke(
+            rect.center(),
+            diameter / 2.0 + 4.0,
+            Stroke::new(1.5, ACCENT),
+        );
+    }
+    resp.on_hover_text(tip)
+}
+
+/// A bar you drag, with its name on it: the part of it up to the value is lit. Drag or click to
+/// set, double-click to come back to 100 %; the arrows step by a hundredth of the range.
+/// `label` is its name on the bar and its accessible name.
+pub fn bar_slider(
+    ui: &mut Ui,
+    value: &mut f32,
+    range: RangeInclusive<f32>,
+    size: Vec2,
+    icon: &str,
+    label: &str,
+) -> Response {
+    let (lo, hi) = (*range.start(), *range.end());
+    let enabled = ui.is_enabled();
+    let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let mut v = value.clamp(lo, hi);
+    if let Some(p) = resp.interact_pointer_pos()
+        && (resp.dragged() || resp.clicked() || resp.is_pointer_button_down_on())
+    {
+        v = lo + ((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0) * (hi - lo);
+    }
+    if resp.double_clicked() {
+        v = 1.0f32.clamp(lo, hi);
+    }
+    if resp.has_focus() {
+        keep_arrows(ui, resp.id, false);
+        let step = (hi - lo) / 100.0;
+        ui.input_mut(|i| {
+            if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight) {
+                v = (v + step).min(hi);
+            }
+            if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft) {
+                v = (v - step).max(lo);
+            }
+        });
+    }
+    if v != *value {
+        *value = v;
+        resp.mark_changed();
+    }
+    resp.widget_info(|| WidgetInfo::slider(enabled, f64::from(v), label));
+    let t = if hi > lo { (v - lo) / (hi - lo) } else { 0.0 };
+    let p = ui.painter();
+    let hot = resp.hovered() || resp.dragged();
+    p.rect_filled(rect, RADIUS, SURFACE_3);
+    let lit = Rect::from_min_max(
+        rect.min,
+        pos2(rect.left() + t * rect.width(), rect.bottom()),
+    );
+    p.rect_filled(lit, RADIUS, if hot { HOVER } else { hex(0x333333) });
+    p.text(
+        pos2(rect.left() + 14.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        icon,
+        icon_font(16.0),
+        TEXT_2,
+    );
+    p.text(
+        pos2(rect.left() + 38.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::new(14.0, strong()),
+        TEXT,
+    );
+    if resp.has_focus() {
+        p.rect_stroke(rect, RADIUS, Stroke::new(1.5, ACCENT), StrokeKind::Outside);
+    }
+    resp
+}
+
+/// The mute button of a strip: a speaker, crossed out and red while it is muted.
+pub fn mute_button(ui: &mut Ui, muted: bool, tip: &str) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+    resp.widget_info(|| WidgetInfo::selected(Role::Button, true, muted, tip));
+    let (fill, ink) = match (muted, resp.hovered()) {
+        (true, _) => (hex(0x4a1f1b), DANGER),
+        (false, true) => (HOVER, TEXT),
+        (false, false) => (SURFACE_3, TEXT_2),
+    };
+    let p = ui.painter();
+    p.rect_filled(rect, 7, fill);
+    p.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        if muted { I_MUTE } else { I_VOLUME },
+        icon_font(14.0),
+        ink,
+    );
+    if resp.has_focus() {
+        p.rect_stroke(
+            rect.expand(2.0),
+            8,
+            Stroke::new(1.5, ACCENT),
+            StrokeKind::Outside,
+        );
+    }
+    resp.on_hover_text(tip)
+}
+
+/// What a fader is set to, in a box of its own: "100" for 100 %.
+pub fn value_box(ui: &mut Ui, v: f32, label: &str) {
+    let (rect, resp) = ui.allocate_exact_size(vec2(52.0, 28.0), Sense::hover());
+    resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{label} : {}", pct(v))));
+    let p = ui.painter();
+    p.rect_filled(rect, 7, SURFACE_3);
+    p.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        format!("{}", (v * 100.0).round()),
+        FontId::new(13.0, strong()),
+        TEXT,
+    );
 }
 
 /// `text` without the characters no font here has: they would show as empty boxes.
@@ -1238,6 +1404,22 @@ pub fn hint(ui: &mut Ui, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_meter_lights_from_minus_60_db_to_full_scale() {
+        assert_eq!(lit(0.0), 0.0); // silence: nothing lit, and no log of zero
+        assert_eq!(lit(1e-3), 0.0); // -60 dBFS, the floor
+        assert!((lit(0.1) - 40.0 / 60.0).abs() < 1e-4); // -20 dBFS
+        assert_eq!(lit(1.0), 1.0);
+        assert_eq!(lit(4.0), 1.0); // over full scale stays on the last dot
+    }
+
+    #[test]
+    fn the_top_of_a_meter_warns() {
+        assert_eq!(led(0.2), LED);
+        assert_eq!(led(0.85), HEADPHONES);
+        assert_eq!(led(0.99), DANGER);
+    }
 
     #[test]
     fn arrows_move_the_focused_handle_only() {

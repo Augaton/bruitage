@@ -8,14 +8,12 @@ use eframe::egui::{
 };
 
 use super::App;
-use super::mixer::{
-    STRIP_INNER, add_card, fader_block, ms_row, send_buttons, strip_frame, strip_header,
-};
+use super::strips::*;
 use super::theme::*;
 use super::widgets::*;
 use crate::audio::engine::Status;
 use crate::audio::loopback;
-use crate::audio::mixer::{BUSES, CABLE, STRIP_APP, STRIP_EXTRA, STRIP_VOICE, VoiceInfo};
+use crate::audio::mixer::{BUSES, CABLE, MONITOR, STRIP_APP, STRIP_EXTRA, STRIP_VOICE, VoiceInfo};
 use crate::model::{
     Cable, ExtraMic, FilterStatus, GlobalAction, Library, MAX_EXTRA_MICS, Sends, format_time,
     is_virtual_cable, resolve_device,
@@ -112,159 +110,42 @@ impl App {
         refined(state, lib.settings.sounds_sends.has(CABLE), muted)
     }
 
-    pub(super) fn micro_panel(
-        &mut self,
-        ui: &mut Ui,
-        lib: &Library,
-        voices: &[VoiceInfo],
-        state: &Sending,
-    ) {
-        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 8.0;
-            self.read_meters();
-            self.status_card(ui, lib, state);
-            // Here and not in the mixing page: a solo has to be undone from wherever you are.
-            self.release_hidden_solos(lib);
-            self.solo_notice(ui);
-            self.now_playing(ui, voices);
-        });
-    }
-
-    /// The mixing console, a page of its own, as Voicemeeter lays it out: the sources side by
-    /// side, a vertical strip each, then the outputs.
+    /// The mixing console, a page of its own, as Voicemod lays it out: three cards, the inputs,
+    /// the sources and the outputs, a vertical strip each.
     pub(super) fn mixer_page(&mut self, ui: &mut Ui, lib: &Library, status: &Status) {
         ScrollArea::both().auto_shrink(false).show(ui, |ui| {
-            ui.add_space(12.0);
-            ui.allocate_ui(vec2(320.0, 28.0), |ui| self.noise_row(ui, lib));
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.label(RichText::new("Mixage").family(strong()).size(17.0));
+                ui.add_space(12.0);
+                legend(ui, HEADPHONES, "Ce que tu entends");
+                ui.add_space(8.0);
+                legend(ui, ACCENT, "Ce que les autres entendent");
+                ui.add_space(24.0);
+                ui.allocate_ui(vec2(300.0, 28.0), |ui| self.noise_row(ui, lib));
+            });
             ui.add_space(4.0);
+            self.solo_notice(ui);
+            ui.add_space(6.0);
             ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                self.mixing(ui, lib, status);
-                ui.separator();
-                self.outputs_section(ui, lib, status);
+                ui.spacing_mut().item_spacing = vec2(14.0, 14.0);
+                if inputs_shown(lib) {
+                    group_card(ui, "Entrées", |ui| self.mics(ui, lib, status));
+                }
+                group_card(ui, "Sources", |ui| {
+                    self.sounds_strip(ui, lib);
+                    self.replay_card(ui, lib, status);
+                });
+                group_card(ui, "Sorties", |ui| self.outputs_section(ui, lib, status));
             });
             ui.add_space(12.0);
         });
-    }
-
-    /// The one thing to know first: do the others hear your sounds?
-    fn status_card(&mut self, ui: &mut Ui, lib: &Library, state: &Sending) {
-        let (fill, line) = match state {
-            Sending::Problem { .. } | Sending::Muted => (ACCENT_SOFT, ACCENT),
-            _ => (SURFACE_2, LINE),
-        };
-        Frame::new()
-            .fill(fill)
-            .stroke(Stroke::new(1.0, line))
-            .corner_radius(RADIUS)
-            .inner_margin(Margin::same(14))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.spacing_mut().item_spacing.y = 10.0;
-                let (icon, tint, title, text): (_, _, _, &str) = match state {
-                    Sending::Live => (
-                        I_CHECK,
-                        OK,
-                        "Les autres t’entendent",
-                        "Tes sons passent dans ton micro.",
-                    ),
-                    Sending::Local => (
-                        I_HEADPHONES,
-                        TEXT_2,
-                        "Seulement dans ton casque",
-                        "Rien n’est envoyé aux autres.",
-                    ),
-                    Sending::SoundsOff => (
-                        I_HEADPHONES,
-                        TEXT_2,
-                        "Tes sons restent chez toi",
-                        "Ils ne vont pas aux autres : « Autres » est éteint dans la bande Sons.",
-                    ),
-                    Sending::Muted => (
-                        I_WARNING,
-                        ACCENT,
-                        "Les autres ne t’entendent pas",
-                        "La sortie « Les autres » est coupée.",
-                    ),
-                    Sending::Problem { reason, .. } => {
-                        (I_WARNING, ACCENT, "Toi seul entends les sons", reason)
-                    }
-                };
-                ui.horizontal_top(|ui| {
-                    ui.add_sized(
-                        vec2(22.0, 22.0),
-                        Label::new(RichText::new(icon).font(icon_font(18.0)).color(tint)),
-                    );
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.label(RichText::new(title).family(strong()).size(15.0).color(TEXT));
-                        ui.add(Label::new(RichText::new(text).size(13.0).color(TEXT_2)).wrap());
-                    });
-                });
-                match state {
-                    Sending::Live => self.listen_row(ui, lib),
-                    Sending::Local => {
-                        if ui.button("Changer").clicked() {
-                            self.open_settings();
-                        }
-                    }
-                    Sending::SoundsOff => {
-                        if primary(ui, "Les envoyer aux autres").clicked() {
-                            self.core
-                                .edit(|lib| lib.settings.sounds_sends.set(CABLE, true));
-                            self.core.save();
-                            self.core.configure_audio();
-                        }
-                    }
-                    Sending::Muted => {
-                        if primary(ui, "Remettre la sortie").clicked() {
-                            self.core.engine.set_output_muted(CABLE, false);
-                        }
-                    }
-                    Sending::Problem { download, .. } => {
-                        ui.horizontal_wrapped(|ui| {
-                            if primary(ui, "Régler").clicked() {
-                                self.open_settings();
-                            }
-                            if *download && ui.button("Obtenir VB-Cable").clicked() {
-                                crate::open_url("https://vb-audio.com/Cable/");
-                            }
-                        });
-                    }
-                }
-            });
-    }
-
-    /// The level sent to the others, and the switch to hear it yourself.
-    fn listen_row(&mut self, ui: &mut Ui, lib: &Library) {
-        let listening = self.core.listening();
-        let sending = !matches!(lib.settings.cable_device, Cable::Off | Cable::Unset);
-        ui.allocate_ui_with_layout(
-            vec2(ui.available_width(), 32.0),
-            Layout::right_to_left(Align::Center),
-            |ui| {
-                ui.spacing_mut().item_spacing.x = 12.0;
-                let listen = ui
-                    .add_enabled(
-                        sending,
-                        egui::Button::new("M’écouter")
-                            .selected(listening)
-                            .min_size(vec2(0.0, 32.0)),
-                    )
-                    .on_hover_text(
-                        "Entends au casque ce que les autres reçoivent, ta voix comprise",
-                    );
-                if listen.clicked() {
-                    self.core.set_listening(!listening);
-                }
-                meter(ui, self.meter, "Niveau envoyé aux autres");
-            },
-        );
     }
 
     /// What plays, newest first, and the button that stops it all. Only while something plays,
     /// or while an application is sent (stopping all cuts it too).
-    fn now_playing(&mut self, ui: &mut Ui, voices: &[VoiceInfo]) {
+    pub(super) fn now_playing(&mut self, ui: &mut Ui, voices: &[VoiceInfo]) {
         if voices.is_empty() && self.core.app_source().is_none() {
             return;
         }
@@ -429,14 +310,6 @@ impl App {
         );
     }
 
-    /// The sources: one strip each, with its fader and its level, and the outputs it goes to.
-    /// The sounds, your voice, the added microphones, another application.
-    fn mixing(&mut self, ui: &mut Ui, lib: &Library, status: &Status) {
-        self.sounds_strip(ui, lib);
-        self.mics(ui, lib, status);
-        self.replay_card(ui, lib, status);
-    }
-
     /// The microphones Bruitage mixes in: your voice (unless the filter has it: it is Windows'
     /// own then) and the added ones, a guest or an instrument. One strip each, with its mute, its
     /// volume, its level and the outputs it goes to; a menu adds the next. Only where there is
@@ -444,7 +317,7 @@ impl App {
     fn mics(&mut self, ui: &mut Ui, lib: &Library, status: &Status) {
         let s = &lib.settings;
         let exist = s.outputs();
-        if !(0..BUSES).any(|b| b != 0 && exist.has(b)) {
+        if !inputs_shown(lib) {
             return;
         }
         let solos = self.core.engine.solo();
@@ -640,7 +513,7 @@ impl App {
         // Captured only while it goes to an output that runs.
         let can_send = (0..BUSES).any(|b| s.app_sends.has(b) && status.running[b]);
         let (exist, mut sends) = (s.outputs(), s.app_sends);
-        strip_frame(ui, STRIP_INNER, shared.is_some(), |ui| match &shared {
+        strip_frame(ui, STRIP_INNER, |ui| match &shared {
             Some(exe) => self.replay_live(ui, lib, status, exe, exist, &mut sends),
             None => self.replay_choice(ui, can_send, exist, &mut sends),
         });
@@ -653,7 +526,15 @@ impl App {
     }
 
     fn replay_choice(&mut self, ui: &mut Ui, can_send: bool, exist: Sends, sends: &mut Sends) {
-        strip_header(ui, "Appli", "Rejouer une appli", false, |_| {});
+        strip_header(
+            ui,
+            I_GRID,
+            TEXT_2,
+            "Appli",
+            "Rejouer une appli",
+            false,
+            |_| {},
+        );
         send_buttons(ui, sends, exist, "L’appli");
         ui.add(
             Label::new(
@@ -702,13 +583,13 @@ impl App {
         let icon = self.app_icon(ui.ctx(), exe, pid.map(|a| a.pid));
         let name = loopback::label(exe);
         let cut_tip = self.global_hint(GlobalAction::ToggleApp);
+        let solo = self.core.engine.solo()[STRIP_APP];
+        let mut soloed = false;
         ui.allocate_ui_with_layout(
             vec2(ui.available_width(), 28.0),
             Layout::right_to_left(Align::Center),
             |ui| {
-                if icon_button(ui, I_CLOSE, &cut_tip, false).clicked() {
-                    self.core.set_app_source(None);
-                }
+                soloed = letter_button(ui, "S", solo, SOLO_TIP).clicked();
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     let button = match &icon {
                         Some(texture) => egui::Button::image_and_text(
@@ -729,21 +610,38 @@ impl App {
                 });
             },
         );
+        let (state, color) = if status.app {
+            ("En direct", ACCENT)
+        } else {
+            ("En attente d’un son", TEXT_3)
+        };
+        strip_note_with(ui, state, color, NOTE_H, |ui| {
+            if icon_button(ui, I_CLOSE, &cut_tip, false).clicked() {
+                self.core.set_app_source(None);
+            }
+        });
         send_buttons(ui, sends, exist, "L’appli");
         let mut v = lib.settings.app_volume as f32;
-        if fader_block(ui, &mut v, self.app_meter, "l’appli") {
-            let v = (v * 100.0).round() / 100.0;
-            self.core.edit(|lib| lib.settings.app_volume = f64::from(v));
-            self.core.save();
-            self.core.refresh_levels();
-        }
-        let (muted, solo) = (lib.settings.app_muted, self.core.engine.solo()[STRIP_APP]);
+        let muted = lib.settings.app_muted;
         let tip = if muted {
             "Remettre l’appli"
         } else {
             "Couper l’appli sans la quitter"
         };
-        let (mute, soloed) = ms_row(ui, Some((muted, tip)), Some(solo));
+        let (moved, mute) = fader_block(
+            ui,
+            &mut v,
+            self.app_meter,
+            "l’appli",
+            TEXT_2,
+            Some((muted, tip)),
+        );
+        if moved {
+            let v = (v * 100.0).round() / 100.0;
+            self.core.edit(|lib| lib.settings.app_volume = f64::from(v));
+            self.core.save();
+            self.core.refresh_levels();
+        }
         if mute {
             self.core.edit(|lib| lib.settings.app_muted = !muted);
             self.core.save();
@@ -752,12 +650,6 @@ impl App {
         if soloed {
             self.core.engine.set_solo(STRIP_APP, !solo);
         }
-        let (state, color) = if status.app {
-            ("En direct", ACCENT)
-        } else {
-            ("En attente d’un son", TEXT_3)
-        };
-        ui.vertical_centered(|ui| ui.label(RichText::new(state).size(11.5).color(color)));
         // Only what is being captured can be kept.
         let width = ui.available_width();
         let keep = ui
@@ -777,6 +669,20 @@ impl App {
         self.apps = loopback::list();
         self.apps_read = ctx.input(|i| i.time);
     }
+}
+
+/// Whether the inputs are mixed at all: only where there is somewhere to send them besides your
+/// headphones.
+fn inputs_shown(lib: &Library) -> bool {
+    let exist = lib.settings.outputs();
+    (0..BUSES).any(|b| b != MONITOR && exist.has(b))
+}
+
+/// A dot of the colour of what it says, and its name.
+fn legend(ui: &mut Ui, color: egui::Color32, text: &str) {
+    let (rect, _) = ui.allocate_exact_size(vec2(10.0, 10.0), egui::Sense::hover());
+    ui.painter().circle_filled(rect.center(), 5.0, color);
+    ui.label(RichText::new(text).size(12.5).color(TEXT_2));
 }
 
 /// One microphone, as a strip: its mute, its name, its volume, and its level, or what is wrong
@@ -812,8 +718,13 @@ fn mic_strip(ui: &mut Ui, strip: Strip) -> bool {
         solo,
     } = strip;
     let mut removed = false;
-    strip_frame(ui, STRIP_INNER, false, |ui| {
-        strip_header(ui, name, hover, problem.is_some(), |ui| {
+    strip_frame(ui, STRIP_INNER, |ui| {
+        strip_header(ui, I_MIC, ACCENT, name, hover, problem.is_some(), |ui| {
+            if letter_button(ui, "S", *solo, SOLO_TIP).clicked() {
+                *solo = !*solo;
+            }
+        });
+        strip_note_with(ui, hover, TEXT_3, NOTE_H, |ui| {
             if removable && icon_button(ui, I_CLOSE, "Retirer ce micro", false).clicked() {
                 removed = true;
             }
@@ -821,20 +732,17 @@ fn mic_strip(ui: &mut Ui, strip: Strip) -> bool {
         send_buttons(ui, sends, exist, name);
         let mut v = *volume as f32;
         let shown = if problem.is_some() { 0.0 } else { level };
-        if fader_block(ui, &mut v, shown, name) {
-            *volume = f64::from(v);
-        }
         let tip = if *muted {
             "Remettre ce micro"
         } else {
             "Couper ce micro"
         };
-        let (mute, soloed) = ms_row(ui, Some((*muted, tip)), Some(*solo));
+        let (moved, mute) = fader_block(ui, &mut v, shown, name, TEXT_2, Some((*muted, tip)));
+        if moved {
+            *volume = f64::from(v);
+        }
         if mute {
             *muted = !*muted;
-        }
-        if soloed {
-            *solo = !*solo;
         }
         match (problem, noise) {
             (Some(reason), _) => {

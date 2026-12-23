@@ -1,4 +1,5 @@
-// Look: cool dark greys, one amber accent, soft 6 px corners, Windows' own fonts.
+// Look: neutral dark greys, one turquoise accent, a yellow for what you hear, soft corners,
+// Windows' own fonts. Amber stays the app's own colour: its icon and logo, and the warnings of the bottom bar.
 use std::sync::Arc;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
@@ -12,29 +13,40 @@ use eframe::egui::{
     Stroke, TextStyle, Vec2, Visuals, epaint::text::FontTweak,
 };
 
-const fn hex(rgb: u32) -> Color32 {
+pub const fn hex(rgb: u32) -> Color32 {
     Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
 
-pub const BG: Color32 = hex(0x15171a);
-pub const SURFACE: Color32 = hex(0x1b1e22);
-pub const SURFACE_2: Color32 = hex(0x22262b);
-pub const SURFACE_3: Color32 = hex(0x2b3036);
-pub const HOVER: Color32 = hex(0x343a41);
-pub const LINE: Color32 = hex(0x2b3036);
-pub const LINE_STRONG: Color32 = hex(0x464d55);
-pub const TEXT: Color32 = hex(0xe6e8eb);
-pub const TEXT_2: Color32 = hex(0xb0b6bd);
-pub const TEXT_3: Color32 = hex(0x8d959e);
-pub const ACCENT: Color32 = hex(0xe0a046);
-pub const ACCENT_TEXT: Color32 = hex(0x1c1407);
-pub const ACCENT_SOFT: Color32 = hex(0x3a3123); // the accent at 14 % over SURFACE_2
+pub const BG: Color32 = hex(0x121212);
+pub const SURFACE: Color32 = hex(0x1a1a1a);
+pub const SURFACE_2: Color32 = hex(0x232323);
+pub const SURFACE_3: Color32 = hex(0x2a2a2a);
+pub const HOVER: Color32 = hex(0x353535);
+pub const LINE: Color32 = hex(0x2c2c2c);
+pub const LINE_STRONG: Color32 = hex(0x474747);
+pub const TEXT: Color32 = hex(0xececec);
+pub const TEXT_2: Color32 = hex(0xb4b4b4);
+pub const TEXT_3: Color32 = hex(0x8e8e8e);
+pub const ACCENT: Color32 = hex(0x22e1d3);
+pub const ACCENT_TEXT: Color32 = hex(0x04201e);
+pub const ACCENT_SOFT: Color32 = hex(0x1f3f3e); // the accent at 14 % over SURFACE_2
+/// What you hear (the headphones): the yellow of their faders and of the "Moi" buttons. The
+/// accent is what the others hear.
+pub const HEADPHONES: Color32 = hex(0xd8e83a);
+pub const HEADPHONES_SOFT: Color32 = hex(0x34370f);
+/// The app's own colour: its icon and its logo; also what warns in the bottom bar.
+pub const BRAND: Color32 = hex(0xe0a046);
+pub const BRAND_TEXT: Color32 = hex(0x1c1407);
 pub const DANGER: Color32 = hex(0xe2766a);
-pub const WELL: Color32 = hex(0x101215); // text fields, slider rails, the track of a bar
+pub const WELL: Color32 = hex(0x0d0d0d); // text fields, slider rails, the track of a bar
 pub const OK: Color32 = hex(0x9fd8ae); // "all well": the same green as the covers' ink
+/// The lit dots of a level meter.
+pub const LED: Color32 = hex(0x62e22f);
+pub const LED_OFF: Color32 = hex(0x363636);
 
 pub const SIDEBAR_WIDTH: f32 = 208.0;
 pub const MICRO_WIDTH: f32 = 288.0;
+pub const BAR_HEIGHT: f32 = 92.0; // the command bar at the bottom
 
 // Covers of the sounds without a picture: dark fill, light initial.
 pub const COVERS: [(Color32, Color32); 6] = [
@@ -69,6 +81,14 @@ pub const I_GRID: &str = "\u{E80A}";
 pub const I_STAR_OUTLINE: &str = "\u{E734}";
 pub const I_GLOBE: &str = "\u{E774}";
 pub const I_EQUALIZER: &str = "\u{E9E9}";
+pub const I_MIC: &str = "\u{E720}";
+pub const I_VOLUME: &str = "\u{E767}";
+pub const I_MUTE: &str = "\u{E74F}";
+pub const I_EDIT: &str = "\u{E70F}";
+pub const I_KEYBOARD: &str = "\u{E765}";
+pub const I_RESTART: &str = "\u{E72C}";
+pub const I_LAYERS: &str = "\u{E81E}";
+pub const I_CUT: &str = "\u{E8C6}";
 
 pub fn strong() -> FontFamily {
     FontFamily::Name("strong".into())
@@ -118,9 +138,9 @@ pub fn app_icon(size: u32) -> Vec<u8> {
             };
             let mix = |a: u8, b: u8| (f32::from(a) * (1.0 - t) + f32::from(b) * t).round() as u8;
             rgba.extend([
-                mix(ACCENT.r(), ACCENT_TEXT.r()),
-                mix(ACCENT.g(), ACCENT_TEXT.g()),
-                mix(ACCENT.b(), ACCENT_TEXT.b()),
+                mix(BRAND.r(), BRAND_TEXT.r()),
+                mix(BRAND.g(), BRAND_TEXT.g()),
+                mix(BRAND.b(), BRAND_TEXT.b()),
                 (square * 255 / 16) as u8,
             ]);
         }
@@ -294,7 +314,7 @@ fn visuals() -> Visuals {
     v.extreme_bg_color = WELL;
     v.text_edit_bg_color = Some(WELL);
     v.hyperlink_color = ACCENT;
-    v.warn_fg_color = ACCENT;
+    v.warn_fg_color = BRAND;
     v.error_fg_color = DANGER;
     v.selection.bg_fill = ACCENT_SOFT;
     v.selection.stroke = Stroke::new(1.0, ACCENT);

@@ -161,18 +161,24 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 - **Au centre, en haut** : la recherche (Ctrl+F), « Ajouter des sons » (fichiers, lien, Soundpad) et le
   tri (« Mon ordre » permet de glisser les sons).
 - **Au centre** : les sons en tuiles, avec leur image, leur raccourci et leur étoile. Un clic joue ;
-  la barre orange suit la lecture et « ×2 » compte les instances. Clic droit ou `•••` pour modifier.
+  la barre turquoise suit la lecture et « ×2 » compte les instances. Clic droit ou `•••` pour modifier.
   Ctrl ou Maj + clic pour sélectionner.
-- **À droite, en haut** : qui t'entend. « Les autres t'entendent », ou « Toi seul entends les sons »
-  avec le bouton qui règle le problème, le niveau envoyé aux autres et « M'écouter ».
-- **À droite, dessous** : les sons en cours (volume, vitesse, position, boucle, pause, et « Tout
-  arrêter »).
-- **« Mixage », dans la colonne de gauche** : une page à part, comme Voicemeeter, avec une bande
-  verticale par source : boutons d'envoi en haut, fader et vumètre, puis muet (M) et solo (S).
-  Double-clic sur un fader : retour à 100 %. À gauche les entrées : « Sons » (un fader par sortie),
-  ta voix et les autres micros (« Micro en plus »), l'appli à rejouer (« Garder 15 s », croix pour
-  la couper) ; la réduction de bruit de ta voix est au-dessus. À droite les sorties : le casque, les
-  autres, et celles que tu ajoutes, chacune avec son fader, son muet et son niveau.
+- **En bas, au milieu** : une pastille de boutons ronds : « Tout arrêter », le grand micro qui coupe
+  ou remet tout ce que les autres entendent, « M'écouter », et le dernier son cliqué (un clic le
+  rejoue). À gauche de la pastille, qui t'entend : « Les autres t'entendent » avec le niveau envoyé,
+  ou « Toi seul entends les sons » avec le bouton qui règle le problème.
+- **À droite** : le dernier son cliqué, comme Voicemod montre celui qu'on a choisi : son image, son
+  titre, son raccourci, son volume de départ, son mode (réglage général, superposer, redémarrer,
+  bascule), sa vitesse, l'étoile des favoris, et « Découper et régler… » qui ouvre l'éditeur. Dessous,
+  les sons en cours (volume, vitesse, position, boucle, pause).
+- **« Mixage », dans la colonne de gauche** : une page à part, sur toute la largeur, en trois cartes
+  (Entrées, Sources, Sorties) avec une bande verticale par source : boutons d'envoi en haut, vumètre
+  à points et fader, puis muet et valeur ; le solo (S) est dans l'en-tête de la bande. Le jaune est
+  ce que tu entends, le turquoise ce que les autres entendent. Double-clic sur un fader : retour à
+  100 %. Les entrées : ta voix et les autres micros (« Micro en plus »). Les sources : « Sons » (un
+  fader par sortie) et l'appli à rejouer (« Garder 15 s », croix pour la couper) ; la réduction de
+  bruit de ta voix est au-dessus. Les sorties : le casque, les autres, et celles que tu ajoutes,
+  chacune avec son fader, son muet et son niveau.
 - **Les réglages** tiennent sur une page, du plus important au moins important : ce que les autres
   entendent, ta voix, la lecture des sons, les raccourcis globaux, le reste.
 
@@ -397,7 +403,7 @@ Bruitage est écrit en Rust : [egui](https://github.com/emilk/egui) pour l'inter
 |---|---|
 | `src/main.rs` | Démarrage, une seule instance à la fois |
 | `src/state.rs` | L'état de l'appli et ses actions (lecture, sauvegarde, raccourcis, filtre), partagés entre la fenêtre et le fil des raccourcis : un raccourci joue même fenêtre fermée |
-| `src/ui/` | L'interface : `mod.rs` la fenêtre, `panel.rs` la colonne de droite et la page Mixage, `mixer.rs` les bandes et les sorties, `dialogs.rs` l'éditeur de son et les réglages, `widgets.rs` les pads et curseurs, `theme.rs` couleurs, polices et icône, `capture.rs` la saisie d'un raccourci, `tray.rs` l'icône de la zone de notification |
+| `src/ui/` | L'interface : `mod.rs` la fenêtre, `sound_panel.rs` la colonne de droite, `bar.rs` la barre du bas, `panel.rs` la page Mixage et les bandes des sources, `mixer.rs` les bandes des sons et des sorties, `strips.rs` ce qu'elles ont en commun, `dialogs.rs` l'éditeur de son et les réglages, `widgets.rs` les pads et curseurs, `theme.rs` couleurs, polices et icône, `capture.rs` la saisie d'un raccourci, `tray.rs` l'icône de la zone de notification |
 | `src/audio/decode.rs` | Fichier vers PCM stéréo 48 kHz, silence de début coupé, gain d'égalisation |
 | `src/audio/mixer.rs` | Les voix, rendues par chaque sortie avec son propre curseur ; et ce que chaque sortie prend de chaque source (envois, solo, muet) |
 | `src/audio/engine.rs` | Cache de décodage, jusqu'à quatre sorties, ta voix et sa réduction de bruit (RNNoise), une copie du son de chaque source par sortie (chaque appareil a son horloge), limiteur, envoi au filtre micro au rythme de 48 kHz |
