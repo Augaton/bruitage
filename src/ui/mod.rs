@@ -1633,7 +1633,11 @@ impl eframe::App for App {
         for id in self.core.take_new_pictures() {
             images::path(&id).map(|p| self.covers.remove(&p));
         }
-        if self.capture.is_none()
+        // Only where the search is drawn and nothing covers it: the mixing page has no top bar,
+        // and under a dialog the key would move the focus out of it. `focus_search` stays set
+        // until the search shows, so a Ctrl+F that nothing could take would jump to it later.
+        if !self.dialog_open()
+            && self.view != View::Mixer
             && ctx
                 .input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::CTRL, Key::F)))
         {
