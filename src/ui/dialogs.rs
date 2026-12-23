@@ -1,4 +1,6 @@
-// The sound editor, the settings, and confirmations.
+// The windows over the sounds: the editor of a sound, the settings, the profiles, the link to add
+// a sound from, the application to send, the hotkey of a category, the confirmations, and the
+// typing of a hotkey.
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, TryRecvError};
 

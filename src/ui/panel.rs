@@ -1,6 +1,7 @@
-// The column on the right: whether the others hear you, what plays now, the volumes, and what
-// goes into your microphone. Nothing here is shown that does not apply: no list of what plays
-// while nothing does, no settings of an application that is not sent.
+// The frame of the mixing page and its inputs (your voice, the microphones added) and sources (the
+// application sent), who hears the sounds (`Sending`), and the voices playing now, which
+// sound_panel.rs shows in the right column. Nothing here is shown that does not apply: no list of
+// what plays while nothing does, no settings of an application that is not sent.
 use std::borrow::Cow;
 
 use eframe::egui::{

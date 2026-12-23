@@ -1,6 +1,7 @@
-// The window: search and actions on top, categories on the left, the sounds (or the friends'
-// shared library) in the middle. At the bottom, what is playing (only while something is), then
-// everything that goes into your microphone and the volumes.
+// The window: the search and the button that adds sounds on top, the categories on the left (with
+// the mixing and the friends' library), the sounds in the middle (or the mixing page, or the
+// friends' shared library), the sound clicked last and what plays on the right (sound_panel.rs),
+// and at the bottom the command bar (bar.rs).
 mod bar;
 mod capture;
 mod dialogs;

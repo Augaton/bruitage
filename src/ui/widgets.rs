@@ -1,4 +1,5 @@
-// Small building blocks: buttons, sliders, the sound pad, the level meter.
+// Small building blocks: buttons, sliders, the sound pad, the level meter, the frame of a dialog,
+// and what the installation and the update windows share (the bar, the steps).
 use std::ops::RangeInclusive;
 
 use eframe::egui::{
