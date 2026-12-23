@@ -35,6 +35,8 @@ const LATEST_RELEASE_API: &str = "https://api.github.com/repos/Augaton/bruitage/
 /// How often a running Bruitage looks for a newer version: it can stay in the notification area
 /// for days, and would otherwise only learn of one at its next start.
 const UPDATE_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// How often the files marked missing are looked at again (see `recheck_missing`).
+const MISSING_EVERY: Duration = Duration::from_secs(20);
 /// The version CI gives the exe ("0.2.13"); None for a build from the sources.
 pub const VERSION: Option<&str> = option_env!("SPI_VERSION");
 
@@ -275,6 +277,7 @@ impl Core {
             store::remove_electron_leftovers(&store::data_dir());
             core.check_missing();
             core.preload_hotkey_sounds();
+            core.start_missing_watch();
             if core.read(|l| l.sounds.is_empty())
                 && let Ok(text) = store::read_text(&store::soundpad_file())
             {
@@ -870,15 +873,52 @@ impl Core {
                 .map(|s| (s.id.clone(), s.path.clone()))
                 .collect()
         });
-        // A path the app would refuse to read counts as missing, without being touched.
-        let missing = sounds
-            .into_iter()
-            .filter(|(_, p)| !store::is_audio_path(Path::new(p)) || !Path::new(p).is_file())
-            .map(|(id, _)| id)
-            .collect();
-        *lock(&self.missing) = missing;
+        *lock(&self.missing) = store::missing_among(sounds);
         self.revision.fetch_add(1, Ordering::Relaxed);
         self.repaint();
+    }
+
+    /// A file marked missing may be back: a drive mounted after the start (a network share, a USB
+    /// key), a folder put back. Only those are looked at again, and the ones found stop being
+    /// marked: a sound marked missing is refused, whatever its file has become.
+    fn recheck_missing(&self) {
+        let marked = lock(&self.missing).clone();
+        if marked.is_empty() {
+            return;
+        }
+        let asked: Vec<(String, String)> = self.read(|l| {
+            let marked = l.sounds.iter().filter(|s| marked.contains(&s.id));
+            marked.map(|s| (s.id.clone(), s.path.clone())).collect()
+        });
+        let still = store::missing_among(asked.clone());
+        let back: HashSet<String> = asked
+            .into_iter()
+            .map(|(id, _)| id)
+            .filter(|id| !still.contains(id))
+            .collect();
+        if back.is_empty() {
+            return;
+        }
+        lock(&self.missing).retain(|id| !back.contains(id));
+        self.revision.fetch_add(1, Ordering::Relaxed);
+        self.repaint();
+        self.preload_hotkey_sounds();
+    }
+
+    /// Looks again, now and then, at the files marked missing. Off the window's thread, since a
+    /// drive that is gone can take long to answer.
+    fn start_missing_watch(self: &Arc<Core>) {
+        let weak = Arc::downgrade(self);
+        thread::Builder::new()
+            .name("fichiers".into())
+            .spawn(move || {
+                loop {
+                    thread::sleep(MISSING_EVERY);
+                    let Some(core) = weak.upgrade() else { break };
+                    core.recheck_missing();
+                }
+            })
+            .expect("thread fichiers");
     }
 
     /// Sounds bound to a hotkey are played blind, in game: decoded ahead of time. For a

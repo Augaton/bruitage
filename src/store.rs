@@ -1,4 +1,5 @@
 // Files: the library, Soundpad's list, and the audio files dropped or picked.
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf, Prefix};
@@ -245,6 +246,16 @@ pub fn is_audio_path(p: &Path) -> bool {
             .is_some_and(|e| AUDIO_EXT.contains(&e.to_lowercase().as_str()))
 }
 
+/// The ids, among (id, path) pairs, of the sounds whose file is not there: a path the app would
+/// refuse to read counts as missing, without being touched.
+pub fn missing_among(sounds: Vec<(String, String)>) -> HashSet<String> {
+    sounds
+        .into_iter()
+        .filter(|(_, p)| !is_audio_path(Path::new(p)) || !Path::new(p).is_file())
+        .map(|(id, _)| id)
+        .collect()
+}
+
 /// Dropped or picked paths -> audio files, folders walked six levels deep.
 pub fn expand_paths(paths: &[PathBuf]) -> Vec<String> {
     fn walk(p: &Path, depth: u32, out: &mut Vec<String>) {
@@ -317,6 +328,33 @@ mod tests {
         ] {
             assert!(!is_audio_path(Path::new(refused)), "{refused}");
         }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_sound_is_missing_until_its_file_is_there_and_is_audio() {
+        let dir = std::env::temp_dir().join(format!("spi-missing-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (there, text, gone) = (dir.join("a.wav"), dir.join("b.txt"), dir.join("c.wav"));
+        fs::write(&there, "x").unwrap();
+        fs::write(&text, "x").unwrap();
+        let pairs = |paths: &[&Path]| -> Vec<(String, String)> {
+            let numbered = paths.iter().enumerate();
+            numbered
+                .map(|(i, p)| (i.to_string(), p.display().to_string()))
+                .collect()
+        };
+        let missing = missing_among(pairs(&[&there, &text, &gone]));
+        assert_eq!(
+            missing,
+            HashSet::from(["1".to_string(), "2".to_string()]),
+            "a file that is not there, and one that is not audio"
+        );
+        // A drive mounted late, a folder put back: the file is there, and the sound is not
+        // missing any more.
+        fs::write(&gone, "x").unwrap();
+        assert!(missing_among(pairs(&[&gone])).is_empty());
         fs::remove_dir_all(&dir).unwrap();
     }
 
