@@ -435,7 +435,7 @@ Bruitage est écrit en Rust : [egui](https://github.com/emilk/egui) pour l'inter
 | `src/ui/updater.rs` | La fenêtre de la mise à jour : la question, puis l'avancement étape par étape |
 | `src/ui/wizard.rs` | L'assistant d'installation du premier lancement |
 | `src/relaunch.rs` | Relancer l'exe par l'Explorateur (mise à jour, ou « Relancer Bruitage à part ») : l'instance qui ferme laisse une note, le nouvel exe attend sa fermeture avant de prendre la place. Sans PowerShell ; seul le retrait du dossier à la désinstallation en utilise un |
-| `src/model.rs`, `src/keys.rs`, `src/soundpad.rs`, `src/store.rs` | La bibliothèque, les noms de touches, l'import Soundpad, les fichiers |
+| `src/model.rs`, `src/model/`, `src/keys.rs`, `src/soundpad.rs`, `src/store.rs` | La bibliothèque (le dossier `model/` la range : réglages, bibliothèque, lecture du JSON, textes, audio, périphériques), les noms de touches, l'import Soundpad, les fichiers |
 | `native/apo.cpp` | Le filtre : un APO d'effet de point de terminaison chargé par `audiodg.exe`. Il réduit le bruit de la voix si l'appli le demande (`native/rnnoise/`), puis ajoute au micro le son lu dans la mémoire partagée, avec un rééchantillonnage qui suit la dérive entre l'horloge de l'appli et celle du micro |
 | `native/mic-filter.ps1` | État, installation et retrait du filtre (registre du micro, sauvegarde de l'effet d'origine) |
 | `build.rs`, `res/` | Embarque le filtre dans l'exe, et lui donne son nom, sa version, son éditeur, son icône (celle de `docs/logo.png`) et son manifeste |

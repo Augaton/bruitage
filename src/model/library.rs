@@ -1,0 +1,374 @@
+// The library: sounds, categories and profiles, what can be done to them, and the hotkeys they
+// give.
+
+use std::collections::HashSet;
+
+use serde::Serialize;
+
+use super::*;
+use crate::keys;
+
+/// The profile that always exists once there are any: the library as it was before the first.
+pub const DEFAULT_PROFILE: &str = "default";
+/// What the profile of that id is called.
+pub(super) const DEFAULT_PROFILE_NAME: &str = "Par défaut";
+pub const MAX_PROFILES: usize = 20;
+
+/// A setup for a game or a scene: its own mix, and the categories it puts aside. Switching to
+/// one loads its mix and shows its sounds; the profile left keeps the mix it was left with.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Profile {
+    pub id: String,
+    pub name: String,
+    pub mix: Mix,
+    /// Categories this profile does not show, and whose hotkeys it does not register. A category
+    /// made later is shown: nothing disappears without being asked.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hidden_categories: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Library {
+    pub version: u32,
+    pub sounds: Vec<Sound>,
+    pub categories: Vec<Category>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub profiles: Vec<Profile>,
+    pub settings: Settings,
+}
+
+impl Default for Library {
+    fn default() -> Library {
+        Library {
+            version: 1,
+            sounds: Vec::new(),
+            categories: Vec::new(),
+            profiles: Vec::new(),
+            settings: Settings::default(),
+        }
+    }
+}
+
+impl Library {
+    pub fn sound(&self, id: &str) -> Option<&Sound> {
+        self.sounds.iter().find(|s| s.id == id)
+    }
+
+    pub fn sound_mut(&mut self, id: &str) -> Option<&mut Sound> {
+        self.sounds.iter_mut().find(|s| s.id == id)
+    }
+
+    pub fn category(&self, id: &str) -> Option<&Category> {
+        self.categories.iter().find(|c| c.id == id)
+    }
+
+    pub fn category_mut(&mut self, id: &str) -> Option<&mut Category> {
+        self.categories.iter_mut().find(|c| c.id == id)
+    }
+
+    /// Puts a device in an added output's slot, or empties it. An emptied slot is forgotten by
+    /// every profile too: switching to one later must not send anything to a device chosen for
+    /// that slot since.
+    pub fn set_output(&mut self, slot: usize, device: Option<Device>) {
+        let removed = device.is_none();
+        self.settings.set_output(slot, device);
+        if removed {
+            for p in &mut self.profiles {
+                p.mix.forget_output(FIRST_ADDED + slot);
+            }
+        }
+    }
+
+    // ---------- Profiles ----------
+
+    pub fn active_profile(&self) -> Option<&Profile> {
+        let id = self.settings.profile.as_deref()?;
+        self.profiles.iter().find(|p| p.id == id)
+    }
+
+    /// Whether the profile in use shows this category (always, with none in use).
+    pub fn category_shown(&self, id: &str) -> bool {
+        self.active_profile()
+            .is_none_or(|p| !p.hidden_categories.iter().any(|h| h == id))
+    }
+
+    /// The sounds the profile in use puts aside: those in some category, all of them hidden. A
+    /// sound in no category is shown by every profile.
+    pub fn hidden_sounds(&self) -> HashSet<&str> {
+        let Some(profile) = self
+            .active_profile()
+            .filter(|p| !p.hidden_categories.is_empty())
+        else {
+            return HashSet::new();
+        };
+        let (mut kept, mut put_aside) = (HashSet::new(), HashSet::new());
+        for c in &self.categories {
+            let set = if profile.hidden_categories.contains(&c.id) {
+                &mut put_aside
+            } else {
+                &mut kept
+            };
+            set.extend(c.sound_ids.iter().map(String::as_str));
+        }
+        put_aside.retain(|id| !kept.contains(id));
+        put_aside
+    }
+
+    /// Puts what is on the mix back into the profile in use, which keeps it for its next turn.
+    fn save_mix(&mut self) {
+        if let Some(id) = self.settings.profile.clone()
+            && let Some(p) = self.profiles.iter_mut().find(|p| p.id == id)
+        {
+            p.mix = self.settings.mix.clone();
+        }
+    }
+
+    /// Makes the profile `id` the one in use: the mix on the board goes back to the profile that
+    /// was in use, and the mix of `id` is loaded. Its name, or None for no such profile.
+    pub fn switch_profile(&mut self, id: &str) -> Option<String> {
+        let target = self.profiles.iter().find(|p| p.id == id)?.clone();
+        // "Cut my microphones" holds across a change of profile: the added microphones of the one
+        // that comes in are not heard on the strength of their own flags.
+        let cut = self.settings.mics_cut();
+        self.save_mix();
+        self.settings.mix = target.mix;
+        if cut {
+            for m in &mut self.settings.mix.extra_mics {
+                m.muted = true;
+            }
+        }
+        self.settings.profile = Some(target.id);
+        Some(target.name)
+    }
+
+    /// The name, trimmed, if it can be one: not empty, and not another profile's.
+    fn profile_name(&self, name: &str, except: Option<&str>) -> Result<String, &'static str> {
+        let name: String = name.trim().chars().take(40).collect();
+        if name.is_empty() {
+            return Err("Donne un nom au profil");
+        }
+        let same = |p: &&Profile| p.name.to_lowercase() == name.to_lowercase();
+        // The first profile brings "Par défaut" with it (see `add_profile`): the name is taken
+        // before that profile is there.
+        let default_to_come =
+            self.profiles.is_empty() && name.to_lowercase() == DEFAULT_PROFILE_NAME.to_lowercase();
+        if default_to_come
+            || self
+                .profiles
+                .iter()
+                .filter(same)
+                .any(|p| Some(p.id.as_str()) != except)
+        {
+            return Err("Un autre profil porte déjà ce nom");
+        }
+        Ok(name)
+    }
+
+    /// A new profile, which starts as the mix now on the board, and becomes the one in use. The
+    /// first one also keeps what there was before as the profile "Par défaut". Its id.
+    pub fn add_profile(&mut self, name: &str, hidden: Vec<String>) -> Result<String, &'static str> {
+        let name = self.profile_name(name, None)?;
+        if self.profiles.len() >= MAX_PROFILES {
+            return Err("Trop de profils : supprime-en un");
+        }
+        if self.profiles.is_empty() {
+            self.profiles.push(Profile {
+                id: DEFAULT_PROFILE.into(),
+                name: DEFAULT_PROFILE_NAME.into(),
+                mix: self.settings.mix.clone(),
+                hidden_categories: Vec::new(),
+            });
+            self.settings.profile = Some(DEFAULT_PROFILE.into());
+        }
+        self.save_mix();
+        let id = new_id();
+        self.profiles.push(Profile {
+            id: id.clone(),
+            name,
+            mix: self.settings.mix.clone(),
+            hidden_categories: hidden,
+        });
+        self.settings.profile = Some(id.clone());
+        Ok(id)
+    }
+
+    /// Renames a profile and changes the categories it puts aside. "Par défaut" shows everything.
+    pub fn edit_profile(
+        &mut self,
+        id: &str,
+        name: &str,
+        hidden: Vec<String>,
+    ) -> Result<(), &'static str> {
+        if id == DEFAULT_PROFILE {
+            return Err("Le profil « Par défaut » ne se modifie pas");
+        }
+        let name = self.profile_name(name, Some(id))?;
+        let p = self
+            .profiles
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or("Ce profil n’existe plus")?;
+        p.name = name;
+        p.hidden_categories = hidden;
+        Ok(())
+    }
+
+    /// Removes a profile. If it was in use, "Par défaut" takes over, with its own mix; when no
+    /// other profile is left, there are no profiles at all, and the mix stays as it is.
+    pub fn remove_profile(&mut self, id: &str) -> bool {
+        if id == DEFAULT_PROFILE || !self.profiles.iter().any(|p| p.id == id) {
+            return false;
+        }
+        if self.settings.profile.as_deref() == Some(id) {
+            self.switch_profile(DEFAULT_PROFILE);
+        }
+        self.profiles.retain(|p| p.id != id);
+        if self.profiles.len() <= 1 {
+            self.profiles.clear();
+            self.settings.profile = None;
+        }
+        true
+    }
+
+    /// The profile after the one in use, round the list; None when there is no other.
+    pub fn next_profile(&self) -> Option<&Profile> {
+        if self.profiles.len() < 2 {
+            return None;
+        }
+        let at = self
+            .profiles
+            .iter()
+            .position(|p| Some(p.id.as_str()) == self.settings.profile.as_deref())
+            .unwrap_or(0);
+        self.profiles.get((at + 1) % self.profiles.len())
+    }
+
+    /// Every global hotkey the app needs, as (accelerator, vk, mods, action).
+    /// Unparseable strings are skipped.
+    pub fn hotkeys(&self) -> Vec<Hotkey> {
+        let mut list = Vec::new();
+        let mut add = |accel: &Option<String>, action: Action| {
+            if let Some(accel) = accel
+                && let Some((vk, mods)) = keys::parse_accelerator(accel)
+            {
+                list.push(Hotkey {
+                    accel: accel.clone(),
+                    vk,
+                    mods,
+                    action,
+                });
+            }
+        };
+        // What the profile in use puts aside gets no key: it is another game's.
+        let hidden = self.hidden_sounds();
+        for s in self
+            .sounds
+            .iter()
+            .filter(|s| !hidden.contains(s.id.as_str()))
+        {
+            add(&s.hotkey, Action::Play(s.id.clone()));
+        }
+        for c in self
+            .categories
+            .iter()
+            .filter(|c| self.category_shown(&c.id))
+        {
+            add(&c.hotkey, Action::Random(c.id.clone()));
+        }
+        for a in GlobalAction::ALL {
+            add(self.settings.hotkeys.get(a), Action::Global(a));
+        }
+        list
+    }
+
+    /// Who already uses this hotkey, as a label, or None. `except` is the owner being edited.
+    pub fn hotkey_owner(&self, accel: &str, except: &Action) -> Option<String> {
+        let taken = |h: &Option<String>| h.as_deref().is_some_and(|h| keys::same_hotkey(h, accel));
+        if let Some(s) = self
+            .sounds
+            .iter()
+            .find(|s| !matches!(except, Action::Play(id) if *id == s.id) && taken(&s.hotkey))
+        {
+            return Some(format!("« {} »", s.title));
+        }
+        if let Some(c) = self
+            .categories
+            .iter()
+            .find(|c| !matches!(except, Action::Random(id) if *id == c.id) && taken(&c.hotkey))
+        {
+            return Some(format!("la catégorie « {} »", c.name));
+        }
+        GlobalAction::ALL
+            .into_iter()
+            .find(|&a| *except != Action::Global(a) && taken(self.settings.hotkeys.get(a)))
+            .map(|a| format!("« {} »", a.label()))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Action {
+    Play(String),   // sound id
+    Random(String), // category id: one of its sounds
+    Global(GlobalAction),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hotkey {
+    pub accel: String,
+    pub vk: u32,
+    pub mods: u32,
+    pub action: Action,
+}
+
+// ---------- Library edits ----------
+
+/// Moves the item at `from` next to the one at `target`: just before it, or just after it.
+pub fn reorder<T>(list: &mut Vec<T>, from: usize, target: usize, after: bool) {
+    if from == target || from >= list.len() || target >= list.len() {
+        return;
+    }
+    let item = list.remove(from);
+    let target = if from < target { target - 1 } else { target };
+    list.insert(if after { target + 1 } else { target }, item);
+}
+
+fn path_parts(p: &str) -> Vec<String> {
+    p.split(['\\', '/'])
+        .filter(|s| !s.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// Missing sounds found again among `files`, as (sound id, new path). A file is recognized by
+/// its name; between files of the same name, the one whose folders end like the old path's
+/// wins. A file is given to one sound only.
+pub fn relink(missing: &[(String, String)], files: &[String]) -> Vec<(String, String)> {
+    let parts: Vec<Vec<String>> = files.iter().map(|f| path_parts(f)).collect();
+    let mut taken = vec![false; files.len()];
+    let mut found = Vec::new();
+    for (id, old) in missing {
+        let old = path_parts(old);
+        let Some(name) = old.last() else { continue };
+        let mut best: Option<(usize, usize)> = None; // (file, path parts in common)
+        for (i, f) in parts.iter().enumerate() {
+            if taken[i] || f.last() != Some(name) {
+                continue;
+            }
+            let common = f
+                .iter()
+                .rev()
+                .zip(old.iter().rev())
+                .take_while(|(a, b)| a == b)
+                .count();
+            if best.is_none_or(|(_, c)| common > c) {
+                best = Some((i, common));
+            }
+        }
+        if let Some((i, _)) = best {
+            taken[i] = true;
+            found.push((id.clone(), files[i].clone()));
+        }
+    }
+    found
+}

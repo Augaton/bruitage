@@ -1,0 +1,111 @@
+// Text that the app shows or compares: titles, search keys, durations and versions.
+
+pub fn title_from_path(p: &str) -> String {
+    let base = p.rsplit(['\\', '/']).next().unwrap_or("");
+    match base.rfind('.') {
+        Some(i) if i + 1 < base.len() => base[..i].to_string(),
+        _ => base.to_string(),
+    }
+}
+
+/// "kirby-falling-meme-scream-made-with-Voicemod" -> "kirby falling meme scream"
+pub fn clean_title(raw: &str) -> String {
+    let original = raw.trim();
+    let mut t = original;
+    // [-_ ]*made[-_ ]with[-_ ]voicemod at the end, any case.
+    let lower = t.to_lowercase();
+    if lower.len() == t.len() {
+        for sep1 in ['-', '_', ' '] {
+            for sep2 in ['-', '_', ' '] {
+                let suffix = format!("made{sep1}with{sep2}voicemod");
+                if lower.ends_with(&suffix) {
+                    t = t[..t.len() - suffix.len()].trim_end_matches(['-', '_', ' ']);
+                }
+            }
+        }
+    }
+    let mut t = t.trim().to_string();
+    if !t.chars().any(char::is_whitespace) {
+        t = t
+            .split(['-', '_'])
+            .filter(|w| !w.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+    }
+    if t.is_empty() {
+        original.to_string()
+    } else {
+        t
+    }
+}
+
+fn fold_accent(c: char) -> char {
+    match c {
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => 'a',
+        'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => 'c',
+        'ď' => 'd',
+        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => 'e',
+        'ĝ' | 'ğ' | 'ġ' | 'ģ' => 'g',
+        'ĥ' => 'h',
+        'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' => 'i',
+        'ĵ' => 'j',
+        'ķ' => 'k',
+        'ĺ' | 'ļ' | 'ľ' => 'l',
+        'ñ' | 'ń' | 'ņ' | 'ň' => 'n',
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ō' | 'ŏ' | 'ő' => 'o',
+        'ŕ' | 'ŗ' | 'ř' => 'r',
+        'ś' | 'ŝ' | 'ş' | 'š' => 's',
+        'ţ' | 'ť' => 't',
+        'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => 'u',
+        'ŵ' => 'w',
+        'ý' | 'ÿ' | 'ŷ' => 'y',
+        'ź' | 'ż' | 'ž' => 'z',
+        _ => c,
+    }
+}
+
+/// Case- and accent-insensitive form used by the search box ("Même" matches "meme").
+pub fn search_key(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .map(fold_accent)
+        .collect()
+}
+
+pub fn format_time(sec: f64) -> String {
+    let s = if sec.is_finite() && sec > 0.0 {
+        sec.floor() as u64
+    } else {
+        0
+    };
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+pub fn parse_duration(text: &str) -> Option<f64> {
+    text.split(':').try_fold(0.0, |acc, p| {
+        p.trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|n| n.is_finite())
+            .map(|n| acc * 60.0 + n)
+    })
+}
+
+// ---------- Updates ----------
+
+fn version_numbers(v: &str) -> Option<Vec<u64>> {
+    v.trim_start_matches('v')
+        .split('.')
+        .map(|n| n.parse().ok())
+        .collect()
+}
+
+/// Whether the release `latest` ("v0.2.14") is newer than the running `current` ("0.2.13").
+/// Anything but dotted numbers is never newer.
+pub fn is_newer(latest: &str, current: &str) -> bool {
+    match (version_numbers(latest), version_numbers(current)) {
+        (Some(l), Some(c)) => l > c,
+        _ => false,
+    }
+}
