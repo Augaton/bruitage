@@ -146,7 +146,8 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
   seulement lu, jamais modifié.
 - **Sons en ligne** : colle le lien d'un son Voicemod Tuna ou MyInstants, ou d'un fichier audio, et
   l'appli le télécharge sous son titre.
-- **Catégories, favoris, recherche** insensible aux accents, tri par titre, par sons les plus joués
+- **Catégories** à renommer (clic droit, ou F2) et à ranger dans ton ordre en les glissant.
+- **Favoris, recherche** insensible aux accents, tri par titre, par sons les plus joués
   ou dans ton ordre (glisse un son pour le déplacer).
 - **Sélection de plusieurs sons** pour les ranger, les mettre en favori ou les retirer d'un coup.
 - **Un retrait s'annule** : le bouton « Annuler » reste 10 secondes et remet les sons à leur place, avec
@@ -164,8 +165,9 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 ## La fenêtre
 
 - **À gauche** : tous les sons, les favoris, la bibliothèque en ligne et les catégories (le `+` en crée
-  une). Clic droit sur une catégorie : son raccourci, qui joue un de ses sons au hasard. En bas, les
-  réglages, et un bouton quand une nouvelle version est publiée.
+  une). Clic droit sur une catégorie : la renommer, la supprimer, ou son raccourci, qui joue un de ses
+  sons au hasard ; elle se déplace en la glissant. En bas, les réglages, et un bouton quand une
+  nouvelle version est publiée.
 - **Au centre, en haut** : la recherche (Ctrl+F), « Ajouter des sons » (fichiers, lien, Soundpad) et le
   tri (« Mon ordre » permet de glisser les sons).
 - **Au centre** : les sons en tuiles, avec leur image, leur raccourci et leur étoile. Un clic joue ;
@@ -248,7 +250,8 @@ le relance. Rien d'autre n'est modifié : ta bibliothèque et tes réglages rest
 | Clic droit, ou bouton `•••` | Modifier : titre, image, partie jouée et fondus, raccourci, catégories, partage. Le volume, la vitesse, le comportement et le favori se règlent dans la colonne de droite, qui montre ce son |
 | Ctrl+clic, Maj+clic, Ctrl+A | Sélectionner plusieurs sons. Échap désélectionne |
 | Glisser un son | Le déplacer, avec le tri « Mon ordre » et sans recherche en cours |
-| Clic droit sur une catégorie | Son raccourci, qui joue un de ses sons au hasard |
+| Clic droit sur une catégorie | La renommer (F2), la supprimer (Suppr), ou lui donner un raccourci, qui joue un de ses sons au hasard |
+| Glisser une catégorie | La déplacer dans le rail ; au clavier, Alt + Haut ou Bas |
 | Glisser des fichiers ou dossiers | Les ajouter ; dans une catégorie ouverte, ils y sont rangés |
 | Ctrl+V d'un lien, ou bouton lien | Ajouter le son d'une page Voicemod Tuna ou MyInstants, ou un fichier audio en ligne |
 | Ctrl+F | Rechercher |

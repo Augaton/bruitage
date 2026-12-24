@@ -74,7 +74,9 @@ pub struct App {
     query: String,
     sort: Sort,
     new_category: String,
-    adding_category: bool,     // the field to name a new category is open
+    adding_category: bool, // the field to name a new category is open
+    renaming: Option<(String, String)>, // the category being renamed, and the name typed
+    category_drag: Option<String>, // the category being dragged to a new place in the rail
     open_voices: HashSet<u64>, // voices whose volume, speed and loop are shown
     editor: Option<Editor>,
     settings: bool,
@@ -200,6 +202,8 @@ impl App {
             sort: Sort::Manual,
             new_category: String::new(),
             adding_category: false,
+            renaming: None,
+            category_drag: None,
             open_voices: HashSet::new(),
             editor: None,
             settings: false,

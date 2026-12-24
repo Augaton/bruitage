@@ -154,13 +154,22 @@ fn side_tooltip(resp: &Response, name: &str, detail: &str) {
     });
 }
 
-/// The small field that the tile `add` opens, for the name of a new category. `open` is whether it
-/// is shown (the caller flips it on a click of the tile); it closes itself on Escape, on a click
-/// elsewhere and on Enter. True when Enter has just validated what is in `name`.
-pub fn new_category_field(add: &Response, open: &mut bool, name: &mut String) -> bool {
-    let id = Id::unique("new-category");
-    let mut create = false;
-    Popup::from_response(add)
+const CATEGORY_NAME: &str = "category-name";
+
+/// Keeps the field open after an Enter whose name was refused: egui says that it lost the keyboard
+/// for one frame more, which would close it.
+pub fn keep_category_field(ctx: &egui::Context) {
+    ctx.memory_mut(|m| m.request_focus(Id::unique(CATEGORY_NAME)));
+}
+
+/// The small field that a tile opens, for the name of a category, new or not. `open` is whether it
+/// is shown (the caller sets it); it closes itself on Escape, on a click elsewhere and on Enter.
+/// True when Enter has just validated what is in `name`.
+pub fn category_field(tile: &Response, open: &mut bool, name: &mut String) -> bool {
+    let id = Id::unique(CATEGORY_NAME);
+    let mut done = false;
+    Popup::from_response(tile)
+        .id(id.with("popup")) // not the tile's own, which its context menu has
         .open_bool(open)
         .align(RectAlign::RIGHT_START)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
@@ -173,7 +182,7 @@ pub fn new_category_field(add: &Response, open: &mut bool, name: &mut String) ->
                     .desired_width(200.0),
             );
             if edit.lost_focus() {
-                create = ui.input(|i| i.key_pressed(Key::Enter));
+                done = ui.input(|i| i.key_pressed(Key::Enter));
                 ui.close();
             } else if !edit.has_focus() {
                 // The first frames of a popup do not take the focus (it is measured before it
@@ -182,5 +191,5 @@ pub fn new_category_field(add: &Response, open: &mut bool, name: &mut String) ->
                 edit.request_focus();
             }
         });
-    create
+    done
 }

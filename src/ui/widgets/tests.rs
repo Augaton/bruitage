@@ -742,7 +742,7 @@ impl FieldBench {
                     self.open.set(!self.open.get());
                 }
                 let mut open = self.open.get();
-                create = new_category_field(&add, &mut open, &mut self.name.borrow_mut());
+                create = category_field(&add, &mut open, &mut self.name.borrow_mut());
                 self.open.set(open);
             });
         });
@@ -781,6 +781,22 @@ fn the_field_of_a_new_category_takes_what_is_typed_at_once_and_enter_validates_i
 }
 
 #[test]
+fn a_name_that_is_refused_stays_in_the_field_with_the_keyboard() {
+    let bench = FieldBench::new();
+    bench.open_it();
+    bench.frame(vec![egui::Event::Text("Films".into())]);
+    assert!(bench.frame(vec![key(egui::Key::Enter)]).1);
+    // The caller does not want that name.
+    bench.open.set(true);
+    keep_category_field(&bench.ctx);
+    bench.wait();
+    assert!(bench.open.get(), "the field stays");
+    bench.frame(vec![egui::Event::Text(" 2".into())]);
+    assert_eq!(*bench.name.borrow(), "Films 2");
+    assert!(bench.frame(vec![key(egui::Key::Enter)]).1);
+}
+
+#[test]
 fn escape_drops_the_field_of_a_new_category_without_creating_it() {
     let bench = FieldBench::new();
     bench.open_it();
@@ -802,6 +818,75 @@ fn a_click_elsewhere_drops_the_field_of_a_new_category() {
     assert!(!create);
     bench.wait();
     assert!(!bench.open.get(), "the field goes");
+}
+
+/// A category's tile, as the rail makes it: clicked, dragged, and renamed from its menu.
+#[test]
+fn a_tile_with_a_menu_is_renamed_from_it_and_still_answers_a_click_and_a_drag() {
+    let ctx = egui::Context::default();
+    let (mut renaming, mut name) = (false, "Jeux".to_string());
+    // The row, clicked, dragged, the name validated, and where « Renommer… » is.
+    let mut frame = |events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            events,
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0))),
+            ..Default::default()
+        };
+        let mut seen = (Rect::NOTHING, false, false, false, None);
+        let mut out = ctx.run_ui(input, |ui| {
+            let room = Rect::from_min_size(pos2(10.0, 10.0), vec2(64.0, 200.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
+                let tile = rail_tile(ui, Face::Cover("Jeux"), "Jeux", "", false, None)
+                    .interact(Sense::drag());
+                (seen.0, seen.1, seen.2) = (tile.rect, tile.clicked(), tile.drag_started());
+                if renaming {
+                    seen.3 = category_field(&tile, &mut renaming, &mut name);
+                }
+                tile.context_menu(|ui| {
+                    let rename = ui.button("Renommer…");
+                    seen.4 = Some(rename.rect.center());
+                    if rename.clicked() {
+                        renaming = true;
+                        ui.close();
+                    }
+                });
+            });
+        });
+        out.textures_delta.clear();
+        (seen, renaming, name.clone())
+    };
+    let at = frame(Vec::new()).0.0.center();
+    frame(vec![egui::Event::PointerMoved(at)]);
+    frame(vec![button(at, true)]);
+    assert!(frame(vec![button(at, false)]).0.1, "a click is a click");
+
+    frame(vec![button(at, true)]);
+    let far = at + vec2(0.0, 40.0);
+    let moved = frame(vec![egui::Event::PointerMoved(far)]);
+    assert!(moved.0.2, "held and moved, it is dragged");
+    assert!(!frame(vec![button(far, false)]).0.1, "which is no click");
+
+    frame(vec![egui::Event::PointerMoved(at)]);
+    frame(vec![secondary(at, true)]);
+    frame(vec![secondary(at, false)]);
+    let item = (0..3).filter_map(|_| frame(Vec::new()).0.4).last();
+    let item = item.expect("a right click opens the menu");
+    frame(vec![egui::Event::PointerMoved(item)]);
+    frame(vec![button(item, true)]);
+    frame(vec![button(item, false)]);
+    for _ in 0..5 {
+        assert!(frame(Vec::new()).1, "the field stays after the menu goes");
+    }
+    // The keyboard is already in it, after the name it has.
+    assert_eq!(
+        frame(vec![egui::Event::Text(" vidéo".into())]).2,
+        "Jeux vidéo"
+    );
+    let (seen, open, _) = frame(vec![key(egui::Key::Enter)]);
+    assert!(
+        seen.3 && !open,
+        "Enter validates the name, and the field goes"
+    );
 }
 
 #[test]

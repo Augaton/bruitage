@@ -69,13 +69,24 @@ impl App {
         let mut bar = ScrollStyle::floating();
         bar.dormant_handle_opacity = 0.6;
         ui.style_mut().spacing.scroll = bar;
+        // Its category went (another profile puts it aside): the field must not come back with it.
+        let gone = |id: &str| lib.category(id).is_none() || !lib.category_shown(id);
+        if self.renaming.as_ref().is_some_and(|(id, _)| gone(id)) {
+            self.renaming = None;
+        }
         ScrollArea::vertical()
             .auto_shrink([false, true])
             .max_height((ui.available_height() - footer).max(0.0))
             .show(ui, |ui| {
+                let mut target = None;
                 for c in lib.categories.iter().filter(|c| lib.category_shown(&c.id)) {
-                    self.category_tile(ui, snap, c);
+                    // By its id: the keyboard focus follows a category that moves.
+                    let tile = ui
+                        .push_id(&c.id, |ui| self.category_tile(ui, snap, c))
+                        .inner;
+                    target = target.or_else(|| self.category_target(ui, &tile, c));
                 }
+                self.end_category_drag(ui, target);
             });
         self.new_category_tile(ui);
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
@@ -168,8 +179,9 @@ impl App {
         }
     }
 
-    /// A category: a click shows its sounds; a right click gives it a shortcut, or deletes it.
-    fn category_tile(&mut self, ui: &mut Ui, snap: &Snapshot, c: &Category) {
+    /// A category: a click shows its sounds; a right click renames it, gives it a shortcut, or
+    /// deletes it; dragged, it takes another place.
+    fn category_tile(&mut self, ui: &mut Ui, snap: &Snapshot, c: &Category) -> egui::Response {
         let failed = c
             .hotkey
             .as_ref()
@@ -183,7 +195,7 @@ impl App {
                 format!("\nRaccourci : {key}")
             };
         }
-        detail += "\nClic droit : raccourci, suppression (Suppr)";
+        detail += "\nClic droit : renommer (F2), raccourci, supprimer (Suppr)\nGlisser : déplacer (Alt + Haut ou Bas)";
         let view = View::Category(c.id.clone());
         let selected = self.view == view;
         let tile = rail_tile(
@@ -193,17 +205,41 @@ impl App {
             &detail,
             selected,
             failed.then_some(DANGER),
-        );
+        )
+        .interact(Sense::drag());
+        if tile.drag_started() {
+            self.category_drag = Some(c.id.clone());
+        }
+        if self.category_drag.as_ref() == Some(&c.id) {
+            ui.painter()
+                .rect_filled(tile.rect, 0, theme::SURFACE.gamma_multiply(0.6));
+        }
+        // Before the menu that opens it: the click on « Renommer… » is a click outside the field.
+        self.rename_field(&tile, c);
         let delete = Confirm::RemoveCategory {
             id: c.id.clone(),
             name: c.name.clone(),
         };
-        // The key for whoever has no right click; the window asks before it deletes.
-        if tile.has_focus() && ui.input(|i| i.key_pressed(Key::Delete)) {
-            self.confirm = Some(delete);
-            return;
+        // The keys for whoever has no right click; the window asks before it deletes.
+        if tile.has_focus() {
+            let alt = |key| ui.input_mut(|i| i.consume_key(Modifiers::ALT, key));
+            let (up, down) = (alt(Key::ArrowUp), alt(Key::ArrowDown));
+            if up || down {
+                self.core.change(|lib| lib.shift_category(&c.id, down));
+            }
+            if ui.input(|i| i.key_pressed(Key::F2)) {
+                self.renaming = Some((c.id.clone(), c.name.clone()));
+            }
+            if ui.input(|i| i.key_pressed(Key::Delete)) {
+                self.confirm = Some(delete);
+                return tile;
+            }
         }
         tile.context_menu(|ui| {
+            if ui.button("Renommer…").clicked() {
+                self.renaming = Some((c.id.clone(), c.name.clone()));
+                ui.close();
+            }
             if ui.button("Raccourci : un son au hasard…").clicked() {
                 self.category_hotkey = Some(CategoryHotkey::new(&c.id));
                 ui.close();
@@ -216,6 +252,77 @@ impl App {
         if tile.clicked() {
             self.set_view(view);
         }
+        tile
+    }
+
+    /// The field to rename `c`, next to its tile. A name that is refused stays in it.
+    fn rename_field(&mut self, tile: &egui::Response, c: &Category) {
+        let Some((_, name)) = self.renaming.as_mut().filter(|(id, _)| *id == c.id) else {
+            return;
+        };
+        let mut open = true;
+        let renamed = category_field(tile, &mut open, name).then(|| {
+            let name = name.clone();
+            self.core.change(|lib| lib.rename_category(&c.id, &name))
+        });
+        match renamed {
+            Some(Err(e)) => {
+                self.core.toast(e, true);
+                keep_category_field(&tile.ctx);
+            }
+            _ if open => {}
+            _ => self.renaming = None,
+        }
+    }
+
+    /// Where the dragged category would go, if the pointer is over the tile of `c`: next to it,
+    /// after it (true) or before. A line shows it.
+    fn category_target(
+        &self,
+        ui: &Ui,
+        tile: &egui::Response,
+        c: &Category,
+    ) -> Option<(String, bool)> {
+        let dragged = self.category_drag.as_ref()?;
+        let p = ui.input(|i| i.pointer.interact_pos())?;
+        // Only what shows of the list: a tile scrolled out of it is under something else.
+        if *dragged == c.id || !tile.rect.intersect(ui.clip_rect()).contains(p) {
+            return None;
+        }
+        let after = p.y > tile.rect.center().y;
+        let y = if after {
+            tile.rect.bottom() - 1.0
+        } else {
+            tile.rect.top() + 1.0
+        };
+        let x = tile.rect.shrink2(vec2(10.0, 0.0)).x_range();
+        ui.painter().hline(x, y, Stroke::new(3.0, ACCENT));
+        Some((c.id.clone(), after))
+    }
+
+    /// Held near an end of the list, the dragged category scrolls it; released, it takes its new
+    /// place.
+    fn end_category_drag(&mut self, ui: &mut Ui, target: Option<(String, bool)>) {
+        if self.category_drag.is_none() {
+            return;
+        }
+        if ui.input(|i| i.pointer.any_down()) {
+            ui.set_cursor_icon(CursorIcon::Grabbing);
+            if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
+                let clip = ui.clip_rect();
+                if p.y < clip.top() + 20.0 {
+                    ui.scroll_with_delta(vec2(0.0, 8.0));
+                } else if p.y > clip.bottom() - 20.0 {
+                    ui.scroll_with_delta(vec2(0.0, -8.0));
+                }
+            }
+            ui.request_repaint(); // the scrolling goes on while the pointer stays still
+            return;
+        }
+        if let (Some(id), Some((target, after))) = (self.category_drag.take(), target) {
+            self.core
+                .change(|lib| lib.move_category(&id, &target, after));
+        }
     }
 
     /// The tile that makes a category: it opens a small field to type the name in.
@@ -226,7 +333,7 @@ impl App {
             self.adding_category = !adding;
             self.new_category.clear();
         }
-        if new_category_field(&add, &mut self.adding_category, &mut self.new_category) {
+        if category_field(&add, &mut self.adding_category, &mut self.new_category) {
             self.create_category();
         }
         if !self.adding_category {

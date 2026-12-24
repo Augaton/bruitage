@@ -142,6 +142,49 @@ impl Library {
         }
     }
 
+    // ---------- Categories ----------
+
+    /// Gives a category another name: not an empty one, nor another category's.
+    pub fn rename_category(&mut self, id: &str, name: &str) -> Result<(), &'static str> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Donne un nom à la catégorie");
+        }
+        let same = |c: &Arc<Category>| c.name.to_lowercase() == name.to_lowercase();
+        if self.categories.iter().any(|c| c.id != id && same(c)) {
+            return Err("Une autre catégorie porte déjà ce nom");
+        }
+        if let Some(c) = self.category_mut(id) {
+            c.name = name.to_string();
+        }
+        Ok(())
+    }
+
+    /// Moves a category next to `target`: just before it, or just after it.
+    pub fn move_category(&mut self, id: &str, target: &str, after: bool) {
+        let at = |x: &str| self.categories.iter().position(|c| c.id == x);
+        if let (Some(from), Some(to)) = (at(id), at(target)) {
+            reorder(&mut self.categories, from, to, after);
+        }
+    }
+
+    /// Moves a category one place up or down, among those the profile in use shows.
+    pub fn shift_category(&mut self, id: &str, down: bool) {
+        let shown: Vec<&str> = self
+            .categories
+            .iter()
+            .map(|c| c.id.as_str())
+            .filter(|c| self.category_shown(c))
+            .collect();
+        let next = shown.iter().position(|c| *c == id).and_then(|at| {
+            let next = if down { at + 1 } else { at.checked_sub(1)? };
+            shown.get(next).map(|c| c.to_string())
+        });
+        if let Some(next) = next {
+            self.move_category(id, &next, down);
+        }
+    }
+
     // ---------- Another library ----------
 
     /// Adds what `other`, exported from another computer, holds. Nothing here is changed but the

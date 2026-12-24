@@ -3,6 +3,13 @@
 Jusqu'à la 0.10.35, chaque push sur `main` publiait une Release : 0.3.8 était la huitième exécution
 de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un tag `v<version>`.
 
+## 0.13.11 — 24 décembre 2026
+
+- **Renommer une catégorie** : clic droit, « Renommer… », ou F2. Elle garde ses sons et son raccourci ;
+  avant, il fallait la recréer.
+- **Ranger les catégories dans ton ordre** : glisse-les dans le rail de gauche, ou Alt + Haut ou Bas au
+  clavier.
+
 ## 0.13.10 — 24 décembre 2026
 
 - **Suspendre les raccourcis** : une touche à choisir dans les réglages, un interrupteur au même endroit,

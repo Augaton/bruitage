@@ -929,6 +929,49 @@ fn a_profile_puts_categories_aside_with_their_sounds_and_their_keys() {
     );
 }
 
+/// The names of the categories, in their order.
+fn names(lib: &Library) -> Vec<&str> {
+    lib.categories.iter().map(|c| c.name.as_str()).collect()
+}
+
+#[test]
+fn a_category_takes_a_name_that_no_other_has() {
+    let mut lib = normalize_library(&json!({
+        "categories": [{ "id": "j", "name": "Jeux" }, { "id": "f", "name": "Films" }],
+    }));
+    assert!(lib.rename_category("j", "  ").is_err());
+    assert!(lib.rename_category("j", "FILMS").is_err());
+    assert_eq!(names(&lib), ["Jeux", "Films"]);
+    lib.rename_category("j", " JEUX vidéo ").unwrap();
+    lib.rename_category("f", "films").unwrap(); // its own name, written another way
+    lib.rename_category("gone", "Rien").unwrap();
+    assert_eq!(names(&lib), ["JEUX vidéo", "films"]);
+}
+
+#[test]
+fn a_category_moves_among_those_the_profile_shows() {
+    let mut lib = normalize_library(&json!({
+        "categories": (["A", "B", "C", "D"].map(|n| json!({ "id": n, "name": n }))),
+    }));
+    lib.move_category("A", "C", true);
+    assert_eq!(names(&lib), ["B", "C", "A", "D"]);
+    lib.move_category("D", "B", false);
+    assert_eq!(names(&lib), ["D", "B", "C", "A"]);
+    lib.move_category("D", "gone", false);
+    lib.shift_category("D", false); // already first
+    lib.shift_category("A", true); // already last
+    assert_eq!(names(&lib), ["D", "B", "C", "A"]);
+    lib.shift_category("B", false);
+    assert_eq!(names(&lib), ["B", "D", "C", "A"]);
+
+    // D is put aside: one step takes B past it, not to a place where nothing seems to move.
+    lib.add_profile("Jeu", vec!["D".into()]).unwrap();
+    lib.shift_category("B", true);
+    assert_eq!(names(&lib), ["D", "C", "B", "A"]);
+    lib.shift_category("B", false);
+    assert_eq!(names(&lib), ["D", "B", "C", "A"]);
+}
+
 #[test]
 fn the_next_profile_goes_round() {
     let mut lib = library_with_categories();
