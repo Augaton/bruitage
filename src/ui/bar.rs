@@ -13,9 +13,11 @@ use super::widgets::*;
 use crate::audio::mixer::CABLE;
 use crate::model::{Cable, GlobalAction, Library};
 
-const PILL: Vec2 = vec2(268.0, 68.0);
+// 14 pixels of margin each side of the four buttons (44 + 72 + 44 + 44) and their three gaps.
+const PILL: Vec2 = vec2(274.0, 60.0);
 const SMALL: f32 = 44.0;
-const BIG: f32 = 64.0;
+/// The microphone is taller than the pill: it stands out of it, with its glow.
+const BIG: f32 = 72.0;
 /// Under this width the status is only its icon: the words are in its tooltip.
 const ROOM_FOR_WORDS: f32 = 190.0;
 
@@ -34,10 +36,11 @@ impl App {
             });
         }
         let p = ui.painter();
-        p.rect_filled(pill, CornerRadius::same(20), SURFACE_2);
+        let round = CornerRadius::same((PILL.y / 2.0) as u8);
+        p.rect_filled(pill, round, WELL);
         p.rect_stroke(
             pill,
-            CornerRadius::same(20),
+            round,
             Stroke::new(1.0, LINE_STRONG),
             StrokeKind::Inside,
         );
@@ -73,7 +76,7 @@ impl App {
             _ => "Aucun envoi aux autres n’est réglé".to_string(),
         };
         let mic = ui
-            .add_enabled_ui(can, |ui| round_button(ui, I_MIC, &tip, on, BIG))
+            .add_enabled_ui(can, |ui| mic_button(ui, &tip, on, BIG, PILL.y))
             .inner;
         if mic.clicked() {
             let muted = self.core.engine.output_muted()[CABLE];
@@ -84,7 +87,7 @@ impl App {
         let sending = !matches!(lib.settings.cable_device, Cable::Off | Cable::Unset);
         let ear = ui
             .add_enabled_ui(sending, |ui| {
-                round_button(
+                ring_button(
                     ui,
                     I_HEADPHONES,
                     "M’écouter : entends au casque ce que les autres reçoivent, ta voix comprise",

@@ -504,3 +504,60 @@ fn no_text_of_a_pad_crosses_another_or_leaves_its_room() {
         }
     }
 }
+
+/// The big microphone of the bar, alone in a window: `frame(events)` says where its disc is and
+/// whether it was clicked, `room` being the height it takes in the layout.
+fn drive_mic(enabled: bool, room: f32) -> impl FnMut(Vec<egui::Event>) -> (Rect, bool) {
+    let ctx = egui::Context::default();
+    move |events| {
+        let input = egui::RawInput {
+            events,
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, 200.0))),
+            ..Default::default()
+        };
+        let (mut slot, mut clicked) = (Rect::NOTHING, false);
+        let mut out = ctx.run_ui(input, |ui| {
+            ui.add_space(40.0); // the disc stands out of its room: keep it inside the window
+            ui.add_enabled_ui(enabled, |ui| {
+                let r = mic_button(ui, "Micro", true, 72.0, room);
+                slot = Rect::from_center_size(r.rect.center(), vec2(72.0, room));
+                clicked = r.clicked();
+            });
+        });
+        out.textures_delta.clear();
+        (slot, clicked)
+    }
+}
+
+#[test]
+fn the_microphone_stands_out_of_the_room_it_takes_and_is_clicked_there_too() {
+    let mut frame = drive_mic(true, 40.0);
+    let (slot, _) = frame(Vec::new());
+    let click = |frame: &mut dyn FnMut(Vec<egui::Event>) -> (Rect, bool), at: egui::Pos2| {
+        frame(vec![egui::Event::PointerMoved(at)]);
+        frame(vec![button(at, true)]);
+        frame(vec![button(at, false)]).1
+    };
+    assert!(click(&mut frame, slot.center()), "its middle");
+    // 33 px above the middle: out of the 40 px it takes (beyond egui's 5 px of reach), still on
+    // the disc.
+    assert!(
+        click(&mut frame, slot.center() - vec2(0.0, 33.0)),
+        "the part out of the pill"
+    );
+    // Level with the disc but beside it: the room of the next button.
+    assert!(
+        !click(&mut frame, slot.center() + vec2(60.0, 0.0)),
+        "beside it"
+    );
+}
+
+#[test]
+fn a_disabled_microphone_is_not_clicked() {
+    let mut frame = drive_mic(false, 60.0);
+    let (slot, _) = frame(Vec::new());
+    let at = slot.center();
+    frame(vec![egui::Event::PointerMoved(at)]);
+    frame(vec![button(at, true)]);
+    assert!(!frame(vec![button(at, false)]).1);
+}

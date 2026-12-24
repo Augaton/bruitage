@@ -25,6 +25,12 @@ de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un ta
   quand le pointeur s'y arrête. Le titre et la durée ne passent plus sous l'image, ce qui arrivait
   dès qu'on lançait un son : la pastille étoile, posée en haut de la bannière, faisait remonter
   la suite de la colonne de trente pixels.
+- **Une barre du bas plus soignée** : la pastille devient une capsule presque noire au bord
+  clair, et le bouton du micro y est un grand disque (72 pixels) qui dépasse d'elle. Un micro y est
+  dessiné, et deux anneaux lumineux l'entourent tant que Bruitage envoie quelque chose aux autres,
+  plus vifs sous le pointeur. « M'écouter » devient un anneau turquoise quand il est allumé, le bouton d'arrêt ne
+  change pas. Les infobulles, le nom lu par les lecteurs d'écran et l'anneau du clavier restent ;
+  la partie du disque qui dépasse de la capsule se clique aussi.
 
 ## 0.12 — 23 décembre 2026
 

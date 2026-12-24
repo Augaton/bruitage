@@ -162,3 +162,99 @@ pub fn round_button(ui: &mut Ui, icon: &str, tip: &str, on: bool, diameter: f32)
     }
     resp.on_hover_text(tip)
 }
+
+/// The big button of the pill: a microphone on a disc of `diameter`, in a glow while it is on.
+/// `tip` is its tooltip and its accessible name.
+pub fn mic_button(ui: &mut Ui, tip: &str, on: bool, diameter: f32, room: f32) -> Response {
+    let enabled = ui.is_enabled();
+    // It takes `room` in height, from the pill; the disc is taller and stands out of it.
+    let (slot, _) = ui.allocate_exact_size(vec2(diameter, room), Sense::hover());
+    let disc = Rect::from_center_size(slot.center(), Vec2::splat(diameter));
+    let resp = ui.interact(disc, ui.make_persistent_id("mic_button"), Sense::click());
+    resp.widget_info(|| WidgetInfo::selected(Role::Button, enabled, on, tip));
+    let hot = resp.hovered() && enabled;
+    let (c, r) = (disc.center(), diameter / 2.0);
+    let p = ui.painter();
+    if on && enabled {
+        // Two soft rings round the disc: brighter when the pointer is on it.
+        for (grow, alpha) in [(7.0, 0.10), (3.5, 0.25)] {
+            let alpha = if hot { alpha + 0.10 } else { alpha };
+            p.circle_stroke(c, r + grow, Stroke::new(2.5, ACCENT.gamma_multiply(alpha)));
+        }
+    }
+    let (fill, ink) = match (on && enabled, hot) {
+        (true, _) => (ACCENT, ACCENT_TEXT),
+        (false, true) => (HOVER, TEXT),
+        (false, false) => (SURFACE_3, if enabled { TEXT_2 } else { TEXT_3 }),
+    };
+    p.circle_filled(c, r, fill);
+    microphone(p, c, diameter, ink, fill);
+    if resp.has_focus() {
+        // Just outside the glow, and within the 92 pixels of the bar (36 + 9 + 0.75 = 45.75 of 46).
+        p.circle_stroke(c, r + 9.0, Stroke::new(1.5, TEXT));
+    }
+    resp.on_hover_text(tip)
+}
+
+/// A microphone on a stand, drawn: a capsule with its grille, the holder round it, the stem and
+/// the foot. `size` is that of the disc it sits on; `ground` is the disc's colour, the grille
+/// being drawn in it.
+fn microphone(p: &egui::Painter, c: egui::Pos2, size: f32, ink: Color32, ground: Color32) {
+    let u = size / 72.0; // a unit: one pixel on a 72-pixel disc
+    let stroke = Stroke::new(3.0 * u, ink);
+    let body = Rect::from_center_size(c + vec2(0.0, -8.0 * u), vec2(20.0 * u, 29.0 * u));
+    p.rect_filled(body, CornerRadius::same((10.0 * u) as u8), ink);
+    for k in 0..3 {
+        let y = body.top() + (11.0 + 5.0 * k as f32) * u;
+        let half = if k == 0 { 5.0 } else { 7.0 } * u;
+        p.hline((c.x - half)..=(c.x + half), y, Stroke::new(1.6 * u, ground));
+    }
+    // The holder: a half circle under the capsule, then the stem and the foot.
+    let (hc, hr) = (c + vec2(0.0, -6.0 * u), 15.0 * u);
+    let arc: Vec<egui::Pos2> = (0..=16)
+        .map(|i| {
+            let a = std::f32::consts::PI * i as f32 / 16.0;
+            hc + vec2(a.cos() * hr, a.sin() * hr)
+        })
+        .collect();
+    p.add(egui::Shape::line(arc, stroke));
+    p.line_segment([hc + vec2(0.0, hr), hc + vec2(0.0, hr + 7.0 * u)], stroke);
+    p.line_segment(
+        [
+            hc + vec2(-8.0 * u, hr + 7.0 * u),
+            hc + vec2(8.0 * u, hr + 7.0 * u),
+        ],
+        stroke,
+    );
+}
+
+/// A round button outlined in the accent while it is on, with its icon: the ear of the pill, which
+/// is a switch, not an action. `diameter` is its size. `tip` is its tooltip and its accessible name.
+pub fn ring_button(ui: &mut Ui, icon: &str, tip: &str, on: bool, diameter: f32) -> Response {
+    let enabled = ui.is_enabled();
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(diameter), Sense::click());
+    resp.widget_info(|| WidgetInfo::selected(Role::Button, enabled, on, tip));
+    let hot = resp.hovered() && enabled;
+    let (fill, ink) = match (on, hot) {
+        (true, _) => (ACCENT_SOFT, ACCENT),
+        (false, true) => (HOVER, TEXT),
+        (false, false) => (SURFACE_3, if enabled { TEXT_2 } else { TEXT_3 }),
+    };
+    let (c, r) = (rect.center(), diameter / 2.0);
+    let p = ui.painter();
+    p.circle_filled(c, r, fill);
+    if on {
+        p.circle_stroke(c, r - 1.0, Stroke::new(2.0, ACCENT));
+    }
+    p.text(
+        c,
+        Align2::CENTER_CENTER,
+        icon,
+        icon_font(diameter * 0.4),
+        ink,
+    );
+    if resp.has_focus() {
+        p.circle_stroke(c, r + 3.0, Stroke::new(1.5, TEXT));
+    }
+    resp.on_hover_text(tip)
+}
