@@ -1,6 +1,7 @@
 // The bar at the bottom, as Voicemod's: a pill of round buttons in the middle (stop everything, the
 // big microphone that cuts or brings back what the others hear, "listen to me", the sound clicked
-// last), and at its left the one thing to know first: do the others hear your sounds?
+// last), at its left the one thing to know first: do the others hear your sounds? At its right,
+// that the hotkeys are suspended, while they are.
 use eframe::egui::{
     self, Align, CornerRadius, Label, Layout, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
     UiBuilder, Vec2, pos2, vec2,
@@ -35,6 +36,16 @@ impl App {
                 self.status(ui, state, left.width());
             });
         }
+        if self.core.hotkeys_off() {
+            let right = Rect::from_min_max(
+                pos2(pill.right() + 16.0, full.top()),
+                pos2(full.right() - 24.0, full.bottom()),
+            );
+            let layout = Layout::right_to_left(Align::Center);
+            ui.scope_builder(UiBuilder::new().max_rect(right).layout(layout), |ui| {
+                self.hotkeys_off(ui);
+            });
+        }
         let p = ui.painter();
         let round = CornerRadius::same((PILL.y / 2.0) as u8);
         p.rect_filled(pill, round, WELL);
@@ -50,6 +61,21 @@ impl App {
             ui.spacing_mut().item_spacing.x = 14.0;
             self.pill(ui, lib, state);
         });
+    }
+
+    /// Said for as long as it lasts: a key that does nothing would look like a fault.
+    fn hotkeys_off(&mut self, ui: &mut Ui) {
+        let text = RichText::new("Raccourcis suspendus").color(BRAND);
+        let button = egui::Button::new(text)
+            .stroke(Stroke::new(1.0, BRAND))
+            .truncate();
+        let tip = format!(
+            "Les touches vont aux autres applis. Clic : reprendre les raccourcis. {}",
+            self.global_hint(GlobalAction::ToggleHotkeys)
+        );
+        if ui.add(button).on_hover_text(tip).clicked() {
+            self.core.toggle_hotkeys();
+        }
     }
 
     fn pill(&mut self, ui: &mut Ui, lib: &Library, state: &Sending) {

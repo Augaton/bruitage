@@ -14,6 +14,7 @@ pub struct GlobalHotkeys {
     pub toggle_app: Option<String>,
     pub toggle_mic: Option<String>,
     pub next_profile: Option<String>,
+    pub toggle_hotkeys: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -25,10 +26,11 @@ pub enum GlobalAction {
     ToggleApp,
     ToggleMic,
     NextProfile,
+    ToggleHotkeys,
 }
 
 impl GlobalAction {
-    pub const ALL: [GlobalAction; 7] = [
+    pub const ALL: [GlobalAction; 8] = [
         GlobalAction::StopAll,
         GlobalAction::PauseAll,
         GlobalAction::VolUp,
@@ -36,6 +38,7 @@ impl GlobalAction {
         GlobalAction::ToggleApp,
         GlobalAction::ToggleMic,
         GlobalAction::NextProfile,
+        GlobalAction::ToggleHotkeys,
     ];
 
     pub fn label(self) -> &'static str {
@@ -47,6 +50,7 @@ impl GlobalAction {
             GlobalAction::ToggleApp => "Couper / reprendre l’appli rejouée",
             GlobalAction::ToggleMic => "Couper / reprendre mes micros",
             GlobalAction::NextProfile => "Passer au profil suivant",
+            GlobalAction::ToggleHotkeys => "Suspendre / reprendre les raccourcis",
         }
     }
 }
@@ -61,6 +65,7 @@ impl GlobalHotkeys {
             GlobalAction::ToggleApp => &self.toggle_app,
             GlobalAction::ToggleMic => &self.toggle_mic,
             GlobalAction::NextProfile => &self.next_profile,
+            GlobalAction::ToggleHotkeys => &self.toggle_hotkeys,
         }
     }
 
@@ -73,6 +78,7 @@ impl GlobalHotkeys {
             GlobalAction::ToggleApp => &mut self.toggle_app,
             GlobalAction::ToggleMic => &mut self.toggle_mic,
             GlobalAction::NextProfile => &mut self.next_profile,
+            GlobalAction::ToggleHotkeys => &mut self.toggle_hotkeys,
         }
     }
 }

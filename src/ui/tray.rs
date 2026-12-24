@@ -15,8 +15,8 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu,
     CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW, FindWindowW, GetCursorPos,
-    GetMessageW, GetSystemMetrics, HICON, LR_DEFAULTCOLOR, MF_SEPARATOR, MF_STRING, MSG,
-    PostMessageW, RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow,
+    GetMessageW, GetSystemMetrics, HICON, LR_DEFAULTCOLOR, MF_CHECKED, MF_SEPARATOR, MF_STRING,
+    MSG, PostMessageW, RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow,
     TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage,
     WINDOW_EX_STYLE, WM_APP, WM_CONTEXTMENU, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
     WS_OVERLAPPED,
@@ -26,6 +26,7 @@ use windows::core::{PCWSTR, w};
 pub enum Command {
     Show,
     StopAll,
+    ToggleHotkeys,
     Quit,
 }
 
@@ -35,8 +36,10 @@ const WM_TRAY: u32 = WM_APP + 1; // the icon's mouse events
 const ID_OPEN: i32 = 1;
 const ID_STOP: i32 = 2;
 const ID_QUIT: i32 = 3;
+const ID_HOTKEYS: i32 = 4;
 
 static HANDLER: OnceLock<Box<dyn Fn(Command) + Send + Sync>> = OnceLock::new();
+static HOTKEYS_OFF: OnceLock<Box<dyn Fn() -> bool + Send + Sync>> = OnceLock::new();
 static ICON: OnceLock<isize> = OnceLock::new();
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0); // Explorer restarted: add the icon again
 
@@ -44,9 +47,14 @@ pub struct Tray {
     hwnd: isize, // HWND is not Send
 }
 
-/// Puts the icon up. `on_command` runs on the tray's thread.
-pub fn start(on_command: impl Fn(Command) + Send + Sync + 'static) -> Option<Tray> {
+/// Puts the icon up. `on_command` runs on the tray's thread, and so does `hotkeys_off`, which
+/// says whether the menu shows the hotkeys as suspended.
+pub fn start(
+    on_command: impl Fn(Command) + Send + Sync + 'static,
+    hotkeys_off: impl Fn() -> bool + Send + Sync + 'static,
+) -> Option<Tray> {
     let _ = HANDLER.set(Box::new(on_command));
+    let _ = HOTKEYS_OFF.set(Box::new(hotkeys_off));
     let (tx, rx) = mpsc::channel();
     thread::Builder::new()
         .name("zone de notification".into())
@@ -199,6 +207,17 @@ unsafe fn menu(hwnd: HWND) {
         let Ok(menu) = CreatePopupMenu() else { return };
         let _ = AppendMenuW(menu, MF_STRING, ID_OPEN as usize, w!("Ouvrir"));
         let _ = AppendMenuW(menu, MF_STRING, ID_STOP as usize, w!("Tout arrêter"));
+        let off = HOTKEYS_OFF.get().is_some_and(|off| off());
+        let _ = AppendMenuW(
+            menu,
+            if off {
+                MF_STRING | MF_CHECKED
+            } else {
+                MF_STRING
+            },
+            ID_HOTKEYS as usize,
+            w!("Suspendre les raccourcis"),
+        );
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, ID_QUIT as usize, w!("Quitter"));
         let mut at = POINT::default();
@@ -219,6 +238,7 @@ unsafe fn menu(hwnd: HWND) {
         match chosen.0 {
             ID_OPEN => send(Command::Show),
             ID_STOP => send(Command::StopAll),
+            ID_HOTKEYS => send(Command::ToggleHotkeys),
             ID_QUIT => send(Command::Quit),
             _ => {}
         }

@@ -77,6 +77,10 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
   reprendre mes micros » (un bip le confirme au casque ; avec le filtre, ta voix reste celle de
   Windows : seuls les micros ajoutés se coupent). Toutes les touches marchent, Pause et F13 à F24 comprises.
 - **Un raccourci par catégorie** qui joue un de ses sons au hasard, jamais deux fois le même de suite.
+- **Des raccourcis qui se suspendent** : une touche (« Suspendre / reprendre les raccourcis »), les Réglages
+  ou un clic droit sur l'icône près de l'horloge rendent toutes les touches aux autres applis sans quitter
+  Bruitage. Seule la touche qui les reprend reste prise. Un rappel s'affiche en bas à droite tant que ça
+  dure ; au prochain lancement, les raccourcis marchent.
 
 **Envoyer aux autres**
 
@@ -232,7 +236,8 @@ le relance. Rien d'autre n'est modifié : ta bibliothèque et tes réglages rest
    l'efface. À la place, allume dans Bruitage « Réduire le bruit de ma voix » (Réglages, « Ma voix »).
 4. **Donne des raccourcis à tes sons** : clic droit sur un son, « Raccourci clavier global ».
    Préfère le pavé numérique, Pause, F13 à F24 ou une combinaison avec Ctrl ou Alt : la touche
-   choisie n'arrive plus aux autres applis tant que Bruitage est ouvert.
+   choisie n'arrive plus aux autres applis tant que Bruitage est ouvert, sauf si tu suspends les
+   raccourcis.
 5. **Ferme Soundpad** s'il tourne : deux applis ne peuvent pas prendre la même touche.
 
 ## Gestes et raccourcis
@@ -247,7 +252,7 @@ le relance. Rien d'autre n'est modifié : ta bibliothèque et tes réglages rest
 | Glisser des fichiers ou dossiers | Les ajouter ; dans une catégorie ouverte, ils y sont rangés |
 | Ctrl+V d'un lien, ou bouton lien | Ajouter le son d'une page Voicemod Tuna ou MyInstants, ou un fichier audio en ligne |
 | Ctrl+F | Rechercher |
-| Clic sur l'icône de la zone de notification | Rouvrir la fenêtre ; clic droit pour « Tout arrêter » ou « Quitter » |
+| Clic sur l'icône de la zone de notification | Rouvrir la fenêtre ; clic droit pour « Tout arrêter », « Suspendre les raccourcis » ou « Quitter » |
 
 ## Envoyer les sons aux autres
 

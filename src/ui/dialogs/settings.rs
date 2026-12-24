@@ -11,6 +11,8 @@ impl App {
             Target::Sound | Target::Category => None,
         });
         let mut autostart = self.autostart;
+        let mut hotkeys_off = self.core.hotkeys_off();
+        let mut flip_hotkeys = false;
         let (mut find, mut install) = (false, false);
         let mut check = false;
         let (mut export, mut import) = (false, false);
@@ -191,6 +193,8 @@ impl App {
                     if capturing.is_some() {
                         hint(ui, "Échap pour annuler.");
                     }
+                    rule(ui);
+                    flip_hotkeys = toggle_row(ui, &mut hotkeys_off, "Suspendre les raccourcis", "Les touches reviennent aux autres applis, sauf celle de « Suspendre / reprendre ». Aussi par un clic droit sur l’icône près de l’horloge. Au prochain lancement, ils marchent de nouveau.");
                 });
                 ui.add_space(8.0);
                 hint(ui, "La touche choisie n’arrive plus aux autres applis tant que Bruitage est ouvert. Préfère le pavé numérique, Pause, F13 à F24 ou une combinaison avec Ctrl ou Alt.");
@@ -282,6 +286,9 @@ impl App {
         if let Some(a) = capture {
             self.settings_error = None;
             self.start_capture(Target::Global(a));
+        }
+        if flip_hotkeys {
+            self.core.toggle_hotkeys();
         }
         if autostart != self.autostart {
             match crate::autostart::set(autostart) {

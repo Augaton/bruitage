@@ -20,6 +20,10 @@ impl Core {
             Action::Global(GlobalAction::VolDown) => self.engine.nudge_volumes(-VOLUME_STEP),
             Action::Global(GlobalAction::ToggleMic) => self.toggle_mics(),
             Action::Global(GlobalAction::NextProfile) => self.next_profile(),
+            Action::Global(GlobalAction::ToggleHotkeys) => {
+                let off = self.toggle_hotkeys();
+                self.engine.chime(!off);
+            }
             Action::Global(GlobalAction::ToggleApp) => {
                 self.toggle_app();
                 // In game the window is out of sight: say by ear which way it went.

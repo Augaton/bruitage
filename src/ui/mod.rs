@@ -169,7 +169,8 @@ impl App {
         let tray = {
             let (ctx, core) = (cc.egui_ctx.clone(), core.clone());
             let (quitting, hidden) = (quitting.clone(), hidden.clone());
-            tray::start(move |command| match command {
+            let keys = core.clone();
+            let on_command = move |command| match command {
                 tray::Command::Show => {
                     hidden.store(false, Ordering::Relaxed);
                     ctx.send_viewport_cmd(ViewportCommand::Visible(true));
@@ -181,12 +182,16 @@ impl App {
                     core.stop_all();
                     ctx.request_repaint(); // paused voices keep no repaint loop going
                 }
+                tray::Command::ToggleHotkeys => {
+                    core.toggle_hotkeys();
+                }
                 tray::Command::Quit => {
                     quitting.store(true, Ordering::Relaxed);
                     ctx.send_viewport_cmd(ViewportCommand::Close);
                     ctx.request_repaint();
                 }
-            })
+            };
+            tray::start(on_command, move || keys.hotkeys_off())
         };
         App {
             core,

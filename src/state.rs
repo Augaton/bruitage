@@ -114,6 +114,7 @@ pub struct Core {
     removed: Mutex<Option<Removed>>,
     transferring: AtomicBool, // the library is being exported, or another one brought in
     hotkeys: OnceLock<Hotkeys<Action>>,
+    hotkeys_off: Mutex<bool>, // suspended: the keys go to the other applications; never saved
     saves: Mutex<Option<Sender<()>>>,
     write_lock: Mutex<()>,
     ctx: OnceLock<eframe::egui::Context>,
@@ -228,6 +229,7 @@ impl Core {
                 removed: Mutex::default(),
                 transferring: AtomicBool::new(false),
                 hotkeys: OnceLock::new(),
+                hotkeys_off: Mutex::new(false),
                 saves: Mutex::new(None),
                 write_lock: Mutex::new(()),
                 ctx: OnceLock::new(),
@@ -276,7 +278,10 @@ impl Core {
         let weak = Arc::downgrade(self);
         let _ = self.hotkeys.set(Hotkeys::start(move |action| {
             if let Some(core) = weak.upgrade() {
-                if action == Action::Global(GlobalAction::NextProfile) {
+                if matches!(
+                    action,
+                    Action::Global(GlobalAction::NextProfile | GlobalAction::ToggleHotkeys)
+                ) {
                     // Registering the keys again is asked of this very thread, which would wait
                     // for itself: it goes elsewhere.
                     thread::spawn(move || core.on_action(&action));
@@ -439,10 +444,16 @@ impl Core {
 
     // ---------- Hotkeys ----------
 
-    /// Registers every hotkey of the library; those another app holds are reported.
+    /// Registers every hotkey of the library; those another app holds are reported. While they
+    /// are suspended, only the one that brings them back.
     pub fn apply_hotkeys(&self) {
         let Some(hk) = self.hotkeys.get() else { return };
-        let list = self.read(Library::hotkeys);
+        // Held until Windows has them: two changes at once end with the keys of the last one.
+        let off = lock(&self.hotkeys_off);
+        let mut list = self.read(Library::hotkeys);
+        if *off {
+            list.retain(|h| h.action == Action::Global(GlobalAction::ToggleHotkeys));
+        }
         let ok = hk.set(
             list.iter()
                 .map(|h| (h.vk, h.mods, h.action.clone()))
@@ -467,6 +478,30 @@ impl Core {
         *lock(&self.failed_hotkeys) = failed.into_iter().collect();
         self.revision.fetch_add(1, Ordering::Relaxed);
         self.repaint();
+    }
+
+    pub fn hotkeys_off(&self) -> bool {
+        *lock(&self.hotkeys_off)
+    }
+
+    /// Gives every key back to the other applications, or takes them again. Returns whether they
+    /// are suspended now. Not from the hotkeys' own thread: it would wait for itself.
+    pub fn toggle_hotkeys(&self) -> bool {
+        let off = {
+            let mut off = lock(&self.hotkeys_off);
+            *off = !*off;
+            *off
+        };
+        self.apply_hotkeys();
+        self.toast(
+            if off {
+                "Raccourcis suspendus : les touches reviennent aux autres applis"
+            } else {
+                "Raccourcis repris"
+            },
+            false,
+        );
+        off
     }
 
     /// While a hotkey is being typed: Windows would swallow keys that are registered.

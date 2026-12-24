@@ -76,6 +76,20 @@ fn hotkeys_list_sounds_and_global_actions_skipping_invalid_strings() {
 }
 
 #[test]
+fn every_global_action_keeps_its_own_key_in_the_file() {
+    let mut lib = Library::default();
+    for (i, a) in GlobalAction::ALL.into_iter().enumerate() {
+        *lib.settings.hotkeys.get_mut(a) = Some(format!("F{}", i + 1));
+    }
+    let read = normalize_library(&serde_json::to_value(&lib).unwrap());
+    assert_eq!(read.settings.hotkeys, lib.settings.hotkeys);
+    for (i, a) in GlobalAction::ALL.into_iter().enumerate() {
+        let key = format!("F{}", i + 1);
+        assert_eq!(read.settings.hotkeys.get(a).as_ref(), Some(&key), "{a:?}");
+    }
+}
+
+#[test]
 fn a_hotkey_taken_is_told_with_the_key_as_it_is_shown_and_its_owner() {
     let lib = normalize_library(&json!({
         "sounds": [{ "id": "a", "path": "C:\\a.mp3", "title": "a", "hotkey": "Ctrl+num1" }],

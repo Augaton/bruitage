@@ -226,6 +226,7 @@ pub fn normalize_library(raw: &Value) -> Library {
             toggle_app: string(hk.get("toggleApp")),
             toggle_mic: string(hk.get("toggleMic")),
             next_profile: string(hk.get("nextProfile")),
+            toggle_hotkeys: string(hk.get("toggleHotkeys")),
         },
         close_to_tray: boolean(s.get("closeToTray")).unwrap_or(d.close_to_tray),
         tray_tip_shown: boolean(s.get("trayTipShown")) == Some(true),
