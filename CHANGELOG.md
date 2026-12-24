@@ -25,6 +25,10 @@ de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un ta
   quand le pointeur s'y arrête. Le titre et la durée ne passent plus sous l'image, ce qui arrivait
   dès qu'on lançait un son : la pastille étoile, posée en haut de la bannière, faisait remonter
   la suite de la colonne de trente pixels.
+- **La liste « En cours » tient dans la colonne de 240 pixels** : la phrase « Solo : … » passe sur
+  deux lignes, avec « Tout écouter » dessous, au lieu de pousser le bouton hors de la colonne ; et
+  dans une carte dépliée, « Boucle » et « Garder ces réglages » sont l'un sous l'autre, car côte à
+  côte ils prenaient 223 pixels pour 198 et la carte dépassait.
 - **Une barre du bas plus soignée** : la pastille devient une capsule presque noire au bord
   clair, et le bouton du micro y est un grand disque (72 pixels) qui dépasse d'elle. Un micro y est
   dessiné, et deux anneaux lumineux l'entourent tant que Bruitage envoie quelque chose aux autres,

@@ -73,7 +73,8 @@ impl App {
         if !self.core.engine.solo().iter().any(|&on| on) {
             return;
         }
-        ui.horizontal(|ui| {
+        // Wrapped: in the 240 pixels of the right column, the button goes under the sentence.
+        ui.horizontal_wrapped(|ui| {
             hint(ui, "Solo : au casque, tu n’entends que ce qui est en solo.");
             if ui.button("Tout écouter").clicked() {
                 for strip in 0..STRIPS {

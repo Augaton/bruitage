@@ -134,18 +134,17 @@ impl App {
                             }
                         });
                     });
+                    // One under the other: side by side they need 223 pixels, the card has 198.
                     ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        if icon_toggle(ui, I_LOOP, "Boucle", v.looping).clicked() {
-                            engine.set_loop(v.id, !v.looping);
-                        }
-                        let keep = ui.button("Garder ces réglages").on_hover_text(
-                            "Garder ce volume et cette vitesse comme réglages du son",
-                        );
-                        if keep.clicked() {
-                            self.keep_voice_settings(v);
-                        }
-                    });
+                    if icon_toggle(ui, I_LOOP, "Boucle", v.looping).clicked() {
+                        engine.set_loop(v.id, !v.looping);
+                    }
+                    let keep = ui
+                        .button("Garder ces réglages")
+                        .on_hover_text("Garder ce volume et cette vitesse comme réglages du son");
+                    if keep.clicked() {
+                        self.keep_voice_settings(v);
+                    }
                 }
             });
     }
