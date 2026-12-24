@@ -11,7 +11,6 @@ use eframe::egui::{
 };
 
 use crate::audio::engine::Status;
-use crate::audio::loopback;
 use crate::audio::mixer::VoiceInfo;
 use crate::filter::FilterAction;
 use crate::images;

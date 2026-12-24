@@ -2,6 +2,7 @@
 // the mixing and the friends' library), the sounds in the middle (or the mixing page, or the
 // friends' shared library), the sound clicked last and what plays on the right (sound_panel.rs),
 // and at the bottom the command bar (bar.rs).
+mod app_scan;
 mod bar;
 mod capture;
 mod dialogs;
@@ -29,7 +30,6 @@ use eframe::egui::{
     TextEdit, TextureHandle, Ui, ViewportCommand, vec2,
 };
 
-use crate::appicon;
 use crate::audio::engine::Status;
 use crate::audio::loopback::AppSource;
 use crate::audio::mixer::{BUSES, VoiceInfo};
@@ -96,7 +96,8 @@ pub struct App {
     app_meter: f32,
     out_meters: [f32; BUSES], // what leaves each output
     apps: Vec<AppSource>,     // the open applications, read while the picker is open
-    apps_read: f64,           // when (egui time)
+    apps_read: Option<f64>,   // when they were last asked for (egui time)
+    app_scan: app_scan::AppScan,
     app_picker: bool,
     app_icons: HashMap<String, Option<TextureHandle>>, // by exe, lower case: None if unreadable
     app_choice: Option<String>,
@@ -215,7 +216,8 @@ impl App {
             app_meter: 0.0,
             out_meters: [0.0; BUSES],
             apps: Vec::new(),
-            apps_read: 0.0,
+            apps_read: None,
+            app_scan: Default::default(),
             app_picker: false,
             app_icons: HashMap::new(),
             app_choice: None,
@@ -323,22 +325,9 @@ impl App {
         texture
     }
 
-    /// The icon of an application, read from its program once. `pid` is None when it is not
-    /// known to run: nothing is kept then, it is looked for again.
-    fn app_icon(&mut self, ctx: &Context, exe: &str, pid: Option<u32>) -> Option<TextureHandle> {
-        let key = exe.to_ascii_lowercase();
-        if let Some(known) = self.app_icons.get(&key) {
-            return known.clone();
-        }
-        let texture = appicon::of_process(pid?).map(|(size, rgba)| {
-            ctx.load_texture(
-                "app-icon",
-                egui::ColorImage::from_rgba_unmultiplied(size, &rgba),
-                egui::TextureOptions::LINEAR,
-            )
-        });
-        self.app_icons.insert(key, texture.clone());
-        texture
+    /// The icon of an application, None while it has not been read (app_scan.rs).
+    fn app_icon(&self, exe: &str) -> Option<TextureHandle> {
+        self.app_icons.get(&app_scan::key(exe)).cloned().flatten()
     }
 
     /// The picture of one of your sounds.

@@ -108,16 +108,24 @@ impl App {
         let escape = self.escape(ctx);
         // One that starts to play moves up: the list is read again while it is open.
         let now = ctx.input(|i| i.time);
-        if now - self.apps_read >= REFRESH {
-            self.apps = loopback::list();
-            self.apps_read = now;
+        if let Some(found) = self.app_scan.take() {
+            self.apps = found.apps;
+            for (key, icon) in found.icons {
+                let texture = icon.map(|(size, rgba)| {
+                    let image = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
+                    ctx.load_texture("app-icon", image, egui::TextureOptions::LINEAR)
+                });
+                self.app_icons.insert(key, texture);
+            }
+        }
+        if self.apps_read.is_none_or(|t| now - t >= REFRESH) {
+            let (known, ctx) = (self.app_icons.keys().cloned().collect(), ctx.clone());
+            self.app_scan.ask(known, move || ctx.request_repaint());
+            self.apps_read = Some(now);
         }
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(REFRESH));
-        let mut icons = Vec::with_capacity(self.apps.len());
-        for i in 0..self.apps.len() {
-            let (exe, pid) = (self.apps[i].exe.clone(), self.apps[i].pid);
-            icons.push(self.app_icon(ctx, &exe, Some(pid)));
-        }
+        let searching = self.app_scan.pending();
+        let icons: Vec<_> = self.apps.iter().map(|a| self.app_icon(&a.exe)).collect();
         let chosen = self.core.app_source().or_else(|| self.app_choice.clone());
         let apps = &self.apps;
         let (mut picked, mut close, mut relaunch) = (None, false, false);
@@ -152,7 +160,14 @@ impl App {
                 ui.add_space(12.0);
             }
             if apps.is_empty() {
-                hint(ui, "Aucune appli ouverte.");
+                hint(
+                    ui,
+                    if searching {
+                        "Recherche des applis ouvertes…"
+                    } else {
+                        "Aucune appli ouverte."
+                    },
+                );
             }
             // As tall as the window allows, with its bar always there: the applications that
             // have not played come last, and must not look like they are missing.

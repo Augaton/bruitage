@@ -63,7 +63,7 @@ impl App {
                 "Aucune sortie prête à la recevoir : choisis où l’envoyer juste au-dessus, ou règle les sorties dans les Réglages",
             );
         if choose.clicked() {
-            self.open_app_picker(ui.ctx());
+            self.app_picker = true;
         }
     }
 
@@ -77,8 +77,7 @@ impl App {
         sends: &mut Sends,
     ) {
         // The one sent shows with its icon, so it is known at a glance; a click changes it.
-        let pid = self.apps.iter().find(|a| a.exe.eq_ignore_ascii_case(exe));
-        let icon = self.app_icon(ui.ctx(), exe, pid.map(|a| a.pid));
+        let icon = self.app_icon(exe);
         let name = loopback::label(exe);
         let cut_tip = self.global_hint(GlobalAction::ToggleApp);
         let solo = self.core.engine.solo()[STRIP_APP];
@@ -103,7 +102,7 @@ impl App {
                         .on_hover_text("Changer d’appli")
                         .clicked()
                     {
-                        self.open_app_picker(ui.ctx());
+                        self.app_picker = true;
                     }
                 });
             },
@@ -159,10 +158,5 @@ impl App {
         if keep.clicked() {
             self.core.keep_app();
         }
-    }
-    pub(super) fn open_app_picker(&mut self, ctx: &egui::Context) {
-        self.app_picker = true;
-        self.apps = loopback::list();
-        self.apps_read = ctx.input(|i| i.time);
     }
 }
