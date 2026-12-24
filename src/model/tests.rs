@@ -1015,3 +1015,48 @@ fn cutting_the_microphones_holds_across_a_change_of_profile() {
     lib.settings.mic_enabled = false;
     assert!(!lib.settings.mics_cut());
 }
+
+#[test]
+fn removed_sounds_go_back_where_they_were() {
+    let mut lib = Library::default();
+    for name in ["a", "b", "c", "d"] {
+        let mut s = Sound::new(name);
+        (s.id, s.hotkey) = (name.into(), Some(format!("F{}", 1 + lib.sounds.len())));
+        lib.sounds.push(s.into());
+    }
+    for (id, inside) in [
+        ("x", vec!["d", "b", "a"]),
+        ("y", vec!["c"]),
+        ("z", vec!["b"]),
+    ] {
+        lib.categories.push(Arc::new(Category {
+            id: id.into(),
+            name: id.into(),
+            sound_ids: inside.into_iter().map(str::to_string).collect(),
+            hotkey: None,
+        }));
+    }
+    let before = lib.clone();
+    let ids = ["a", "b", "d"].map(str::to_string);
+    let ids: std::collections::HashSet<&String> = ids.iter().collect();
+
+    let taken = lib.take_sounds(&ids);
+    assert_eq!((taken.sounds.len(), lib.sounds.len()), (3, 1));
+    assert!(lib.categories[0].sound_ids.is_empty());
+    assert!(Arc::ptr_eq(&lib.categories[1], &before.categories[1]));
+    lib.put_back(taken);
+    assert_eq!(lib, before);
+
+    // Meanwhile: "a" came back by itself, a category went, and "c" took the key of "b".
+    let taken = lib.take_sounds(&ids);
+    lib.sounds.push(before.sounds[0].clone());
+    lib.categories.retain(|c| c.id != "z");
+    lib.sound_mut("c").unwrap().hotkey = Some("F2".into());
+    lib.put_back(taken);
+    let mut found: Vec<&str> = lib.sounds.iter().map(|s| s.id.as_str()).collect();
+    found.sort_unstable();
+    assert_eq!(found, ["a", "b", "c", "d"], "each one once");
+    assert_eq!(lib.sound("b").unwrap().hotkey, None);
+    assert_eq!(lib.sound("d").unwrap().hotkey.as_deref(), Some("F4"));
+    assert_eq!(lib.categories[0].sound_ids, ["d", "b", "a"]);
+}

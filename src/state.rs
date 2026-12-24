@@ -15,7 +15,7 @@ use crate::hotkeys::Hotkeys;
 use crate::images;
 use crate::keys;
 use crate::link;
-use crate::model::{Action, Cable, FilterStatus, GlobalAction, Library, Sound};
+use crate::model::{Action, Cable, FilterStatus, GlobalAction, Library, Sound, Taken};
 use crate::online::{Remote, Server};
 use crate::soundpad;
 use crate::store;
@@ -35,6 +35,8 @@ const SAVE_DELAY: Duration = Duration::from_millis(400);
 /// How often a running Bruitage looks for a newer version: it can stay in the notification area
 /// for days, and would otherwise only learn of one at its next start.
 const UPDATE_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// How long sounds just removed can be put back.
+pub const UNDO_FOR: Duration = Duration::from_secs(10);
 /// How often the files marked missing are looked at again (see `recheck_missing`).
 const MISSING_EVERY: Duration = Duration::from_secs(20);
 /// The version CI gives the exe ("0.2.13"); None for a build from the sources.
@@ -44,6 +46,14 @@ pub struct Toast {
     pub text: String,
     pub error: bool,
     pub at: Instant,
+    pub undo: bool, // it offers to put back the sounds removed at `at`
+}
+
+/// The last sounds removed, while they can be put back. Their pictures and clips stay on the disk
+/// until then.
+struct Removed {
+    at: Instant,
+    taken: Taken,
 }
 
 #[derive(Default)]
@@ -100,6 +110,7 @@ pub struct Core {
     toasts: Mutex<Vec<Toast>>,
     new_pictures: Mutex<Vec<String>>, // sound ids whose picture the window must read again
     pub to_edit: Mutex<Option<String>>, // a sound just kept, for the window to open
+    removed: Mutex<Option<Removed>>,
     hotkeys: OnceLock<Hotkeys<Action>>,
     saves: Mutex<Option<Sender<()>>>,
     write_lock: Mutex<()>,
@@ -107,9 +118,10 @@ pub struct Core {
 }
 
 /// The files to delete with the `removed` sounds: clips in `dir` that no `kept` sound plays.
-fn orphan_clips(removed: &[Arc<Sound>], kept: &[Arc<Sound>], dir: &Path) -> Vec<String> {
+fn orphan_clips(removed: &[(usize, Arc<Sound>)], kept: &[Arc<Sound>], dir: &Path) -> Vec<String> {
     removed
         .iter()
+        .map(|(_, s)| s)
         .filter(|s| store::is_in(&s.path, dir))
         .filter(|s| !kept.iter().any(|k| k.path.eq_ignore_ascii_case(&s.path)))
         .map(|s| s.path.clone())
@@ -211,6 +223,7 @@ impl Core {
                 toasts: Mutex::default(),
                 new_pictures: Mutex::default(),
                 to_edit: Mutex::default(),
+                removed: Mutex::default(),
                 hotkeys: OnceLock::new(),
                 saves: Mutex::new(None),
                 write_lock: Mutex::new(()),
@@ -323,6 +336,7 @@ impl Core {
             text: text.into(),
             error,
             at: Instant::now(),
+            undo: false,
         });
         self.repaint();
     }
@@ -415,6 +429,7 @@ impl Core {
 
     pub fn shutdown(&self) {
         *lock(&self.saves) = None;
+        self.settle_removal(None);
         self.save_now();
         self.engine.shutdown();
     }

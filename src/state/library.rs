@@ -307,21 +307,16 @@ impl Core {
         });
     }
 
-    pub fn remove_sounds(&self, ids: &[String]) {
+    /// Takes sounds out of the library. They can be put back for `UNDO_FOR`; what Bruitage made
+    /// for them (pictures, clips) is only deleted after that.
+    pub fn remove_sounds(self: &Arc<Core>, ids: &[String]) {
         let ids: HashSet<&String> = ids.iter().collect();
-        let removed: Vec<Arc<Sound>> = self.edit(|lib| {
-            let (removed, kept) = std::mem::take(&mut lib.sounds)
-                .into_iter()
-                .partition(|s| ids.contains(&s.id));
-            lib.sounds = kept;
-            for c in &mut lib.categories {
-                Arc::make_mut(c).sound_ids.retain(|x| !ids.contains(x));
-            }
-            removed
-        });
-        if removed.is_empty() {
-            return;
-        }
+        let taken = self.edit(|lib| lib.take_sounds(&ids));
+        let text = match taken.sounds.as_slice() {
+            [] => return,
+            [(_, s)] => format!("« {} » retiré", s.title),
+            many => format!("{} sons retirés", many.len()),
+        };
         for v in self
             .engine
             .voices()
@@ -330,26 +325,72 @@ impl Core {
         {
             self.engine.stop(v.id);
         }
-        for s in &removed {
+        for (_, s) in &taken.sounds {
             self.engine.forget(&s.path);
         }
         self.save_now();
-        // Never when the library on disk is left as it was: it still names these files.
-        if self.writable {
-            for s in removed.iter().filter(|s| s.image) {
-                images::remove(&s.id);
+        let had_hotkey = taken.sounds.iter().any(|(_, s)| s.hotkey.is_some());
+        self.settle_removal(None); // one at a time: the removal before this one stands
+        let at = Instant::now();
+        *lock(&self.removed) = Some(Removed { at, taken });
+        lock(&self.toasts).push(Toast {
+            text,
+            error: false,
+            at,
+            undo: true,
+        });
+        let weak = Arc::downgrade(self);
+        thread::spawn(move || {
+            // A little more than the button shows: it never offers what is no longer there.
+            thread::sleep(UNDO_FOR + Duration::from_secs(1));
+            if let Some(core) = weak.upgrade() {
+                core.settle_removal(Some(at));
             }
-            let dead = self.read(|l| orphan_clips(&removed, &l.sounds, &store::clips_dir()));
-            for path in dead {
-                if let Err(e) = std::fs::remove_file(&path)
-                    && e.kind() != std::io::ErrorKind::NotFound
-                {
-                    self.toast(format!("Impossible d’effacer {path} : {e}"), true);
-                }
-            }
-        }
-        if removed.iter().any(|s| s.hotkey.is_some()) {
+        });
+        if had_hotkey {
             self.apply_hotkeys();
+        }
+        self.repaint();
+    }
+
+    /// Whether the sounds removed at `at` can still be put back.
+    pub fn undoable(&self, at: Instant) -> bool {
+        lock(&self.removed).as_ref().is_some_and(|r| r.at == at)
+    }
+
+    /// Puts back the sounds removed at `at`.
+    pub fn undo_removal(self: &Arc<Core>, at: Instant) {
+        let Some(removed) = lock(&self.removed).take_if(|r| r.at == at) else {
+            return;
+        };
+        self.edit(|lib| lib.put_back(removed.taken));
+        self.save_now();
+        let core = self.clone();
+        thread::spawn(move || {
+            core.apply_hotkeys();
+            core.check_missing();
+        });
+    }
+
+    /// The removal made at `at` (or whichever waits, with None) can no longer be undone: what
+    /// Bruitage made for its sounds is deleted.
+    pub(super) fn settle_removal(&self, at: Option<Instant>) {
+        let settled = lock(&self.removed).take_if(|r| at.is_none_or(|at| r.at == at));
+        // Never when the library on disk is left as it was: it still names these files.
+        let Some(removed) = settled.filter(|_| self.writable) else {
+            return;
+        };
+        let removed = removed.taken.sounds;
+        for (_, s) in removed.iter().filter(|(_, s)| s.image) {
+            images::remove(&s.id);
+        }
+        let dead = self.read(|l| orphan_clips(&removed, &l.sounds, &store::clips_dir()));
+        for path in dead {
+            if let Err(e) = std::fs::remove_file(&path)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                self.toast(format!("Impossible d’effacer {path} : {e}"), true);
+            }
         }
     }
 

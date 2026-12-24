@@ -3,6 +3,12 @@
 Jusqu'à la 0.10.35, chaque push sur `main` publiait une Release : 0.3.8 était la huitième exécution
 de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un tag `v<version>`.
 
+## 0.13.8 — 24 décembre 2026
+
+- **« Retirer » s'annule** : après un retrait, un bouton « Annuler » reste 10 secondes. Les sons
+  reviennent à leur place, dans leurs catégories, avec leur raccourci et leur image. Les clips de
+  « Garder 15 s » ne sont effacés du disque qu'une fois ce délai passé.
+
 ## 0.13.7 — 24 décembre 2026
 
 - **Une sauvegarde de la bibliothèque par jour** : `library.json.bak` est réécrit à chaque lancement,

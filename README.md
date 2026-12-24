@@ -145,6 +145,8 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 - **Catégories, favoris, recherche** insensible aux accents, tri par titre, par sons les plus joués
   ou dans ton ordre (glisse un son pour le déplacer).
 - **Sélection de plusieurs sons** pour les ranger, les mettre en favori ou les retirer d'un coup.
+- **Un retrait s'annule** : le bouton « Annuler » reste 10 secondes et remet les sons à leur place, avec
+  leurs catégories, leur raccourci et leur image.
 - **Sons introuvables retrouvés** : indique le dossier où tes fichiers ont été déplacés.
 
 **Toujours là**
@@ -284,7 +286,7 @@ virtuel gratuit, que Discord écoute comme un micro.
 - Les fichiers audio restent où ils sont : retirer un son ne supprime pas son fichier. Les sons
   ajoutés depuis un lien sont enregistrés dans `%APPDATA%\bruitage\sons`.
 - Seule exception : les clips de « Garder 15 s », dans `%APPDATA%\bruitage\sons\clips`. Retirer le
-  son efface le fichier, après confirmation.
+  son efface le fichier, après confirmation et les 10 secondes où le retrait peut être annulé.
 - Venant de Soundpad Improved, le dossier `%APPDATA%\soundpad-improved` est déplacé au premier
   lancement, et le lancement avec Windows suit.
 

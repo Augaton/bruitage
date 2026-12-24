@@ -86,6 +86,62 @@ impl Library {
         }
     }
 
+    // ---------- Removing sounds ----------
+
+    /// Takes these sounds out, of the categories too, and gives what `put_back` needs.
+    pub fn take_sounds(&mut self, ids: &HashSet<&String>) -> Taken {
+        let mut taken = Taken::default();
+        let sounds = std::mem::take(&mut self.sounds);
+        for (at, s) in sounds.into_iter().enumerate() {
+            if ids.contains(&s.id) {
+                taken.sounds.push((at, s));
+            } else {
+                self.sounds.push(s);
+            }
+        }
+        for c in &mut self.categories {
+            if !c.sound_ids.iter().any(|id| ids.contains(id)) {
+                continue;
+            }
+            let c = Arc::make_mut(c);
+            let inside = std::mem::take(&mut c.sound_ids);
+            for (at, id) in inside.into_iter().enumerate() {
+                if ids.contains(&id) {
+                    taken.places.push((c.id.clone(), at, id));
+                } else {
+                    c.sound_ids.push(id);
+                }
+            }
+        }
+        taken
+    }
+
+    /// Puts sounds back where they were. The library may have changed since: a sound that is
+    /// there again is left alone, a category that is gone is skipped, and a hotkey given to
+    /// something else stays with it.
+    pub fn put_back(&mut self, taken: Taken) {
+        let present: HashSet<String> = self.sounds.iter().map(|s| s.id.clone()).collect();
+        // In the order they were in: each one finds those before it already back.
+        for (at, mut s) in taken.sounds {
+            if present.contains(&s.id) {
+                continue;
+            }
+            if let Some(h) = &s.hotkey
+                && self.hotkey_owner(h, &Action::Play(s.id.clone())).is_some()
+            {
+                Arc::make_mut(&mut s).hotkey = None;
+            }
+            self.sounds.insert(at.min(self.sounds.len()), s);
+        }
+        for (category, at, id) in taken.places {
+            if let Some(c) = self.category_mut(&category)
+                && !c.sound_ids.contains(&id)
+            {
+                c.sound_ids.insert(at.min(c.sound_ids.len()), id);
+            }
+        }
+    }
+
     // ---------- Profiles ----------
 
     pub fn active_profile(&self) -> Option<&Profile> {
@@ -321,6 +377,13 @@ impl Library {
             )
         })
     }
+}
+
+/// Sounds taken out of the library, and where they were.
+#[derive(Default)]
+pub struct Taken {
+    pub sounds: Vec<(usize, Arc<Sound>)>,
+    places: Vec<(String, usize, String)>, // category id, position in it, sound id
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

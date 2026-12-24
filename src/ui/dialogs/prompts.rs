@@ -396,10 +396,14 @@ impl App {
                 match (clips, ids.len()) {
                     (0, 1) => "Le fichier audio reste sur le disque.",
                     (0, _) => "Les fichiers audio restent sur le disque.",
-                    (1, 1) => "Ce clip sera effacé du disque, c’est définitif.",
-                    (n, all) if n == all => "Ces clips seront effacés du disque, c’est définitif.",
+                    (1, 1) => {
+                        "Ce clip sera aussi effacé du disque, sauf si tu annules dans les 10 secondes."
+                    }
+                    (n, all) if n == all => {
+                        "Ces clips seront aussi effacés du disque, sauf si tu annules dans les 10 secondes."
+                    }
                     _ => {
-                        "Les clips de « Garder 15 s » seront effacés du disque, c’est définitif. Les autres fichiers restent."
+                        "Les clips de « Garder 15 s » seront effacés du disque, sauf si tu annules dans les 10 secondes. Les autres fichiers restent."
                     }
                 },
                 "Retirer",

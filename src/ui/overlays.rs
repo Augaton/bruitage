@@ -2,6 +2,15 @@
 
 use super::*;
 
+/// How long a toast stays.
+fn shown_for(t: &Toast) -> Duration {
+    if t.undo {
+        crate::state::UNDO_FOR
+    } else {
+        Duration::from_millis(if t.error { 8000 } else { 3500 })
+    }
+}
+
 impl App {
     pub(super) fn drop_overlay(&self, ctx: &Context) {
         if ctx.input(|i| i.raw.hovered_files.is_empty()) {
@@ -30,11 +39,14 @@ impl App {
 
     pub(super) fn toasts_ui(&mut self, ctx: &Context) {
         let now = std::time::Instant::now();
+        let core = &self.core;
         self.toasts.retain(|t| {
-            now.duration_since(t.at) < Duration::from_millis(if t.error { 8000 } else { 3500 })
+            now.duration_since(t.at) < shown_for(t) && (!t.undo || core.undoable(t.at))
         });
         while self.toasts.len() > 3 {
-            self.toasts.remove(0);
+            // The one that can undo is the last to go: it is the only way back.
+            let oldest = self.toasts.iter().position(|t| !t.undo).unwrap_or(0);
+            self.toasts.remove(oldest);
         }
         if self.toasts.is_empty() {
             return;
@@ -42,15 +54,12 @@ impl App {
         let next = self
             .toasts
             .iter()
-            .map(|t| {
-                Duration::from_millis(if t.error { 8000 } else { 3500 })
-                    .saturating_sub(now.duration_since(t.at))
-            })
+            .map(|t| shown_for(t).saturating_sub(now.duration_since(t.at)))
             .min();
         if let Some(d) = next {
             ctx.request_repaint_after(d);
         }
-        let mut dismiss = None;
+        let (mut dismiss, mut undo) = (None, None);
         // At the bottom of the sounds, left of the right column; at the bottom left while a
         // dialog is open, where its buttons are not.
         let anchor = if self.dialog_open() {
@@ -64,6 +73,7 @@ impl App {
             .show(ctx, |ui| {
                 ui.set_max_width(380.0);
                 for (i, t) in self.toasts.iter().enumerate() {
+                    let mut clicked = false;
                     let r = Frame::new()
                         .fill(SURFACE_3)
                         .stroke(Stroke::new(1.0, if t.error { DANGER } else { LINE_STRONG }))
@@ -85,16 +95,26 @@ impl App {
                                 }))
                                 .wrap(),
                             );
+                            if t.undo {
+                                ui.add_space(4.0);
+                                clicked = ui.button("Annuler").clicked();
+                            }
                         })
-                        .response
-                        .interact(Sense::click());
-                    if r.clicked() {
+                        .response;
+                    if clicked {
+                        undo = Some(t.at);
+                    }
+                    // Over its button, a toast that takes clicks would take them all.
+                    if !t.undo && r.interact(Sense::click()).clicked() {
                         dismiss = Some(i);
                     }
                 }
             });
         if let Some(i) = dismiss {
             self.toasts.remove(i);
+        }
+        if let Some(at) = undo {
+            self.core.undo_removal(at);
         }
     }
 
