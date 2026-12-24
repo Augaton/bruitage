@@ -3,7 +3,7 @@
 Jusqu'à la 0.10.35, chaque push sur `main` publiait une Release : 0.3.8 était la huitième exécution
 de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un tag `v<version>`.
 
-## 0.13 — à publier
+## 0.13 — 24 décembre 2026
 
 - **La colonne de gauche devient un rail d'icônes** : elle passe de 208 à 64 pixels, une tuile par
   lieu (Tous les sons, Favoris, En ligne, Mixage), une pastille à initiale par catégorie (sa
