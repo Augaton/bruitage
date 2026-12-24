@@ -67,7 +67,7 @@ Dans Bruitage : « En ligne », coller l'invitation, « Se connecter ».
 |---|---|
 | `invite <nom>` | Crée une invitation pour un ami |
 | `revoke <nom>` | Retire son accès (ses sons restent) |
-| `users` | Qui a un code |
+| `users` | Qui a un code, et la place que prennent ses sons |
 | `list` | Les sons, avec leur identifiant |
 | `remove <id>` | Retire un son |
 | `stop` | Arrête le serveur |
@@ -75,7 +75,10 @@ Dans Bruitage : « En ligne », coller l'invitation, « Se connecter ».
 ## Réglages (variables d'environnement)
 
 `SERVER_PORT` (8080), `BIND_IP` (0.0.0.0), `DATA_DIR` (`data`), `MAX_UPLOAD_MB` (10),
-`MAX_STORAGE_MB` (2048), `PUBLIC_URL` (vide).
+`MAX_STORAGE_MB` (2048), `MAX_FRIEND_MB` (512), `PUBLIC_URL` (vide).
+
+`MAX_FRIEND_MB` est la place qu'un ami peut prendre à lui seul, images comprises : au-delà, il doit
+retirer un de ses sons pour en envoyer un autre. Ce qu'il avait déjà envoyé reste.
 
 ## Compiler
 

@@ -72,6 +72,17 @@ variables:
       - integer
       - 'min:10'
   - sort: 3
+    name: 'Espace par ami (Mo)'
+    description: 'Ce qu''un seul ami peut prendre de l''espace total.'
+    env_variable: MAX_FRIEND_MB
+    default_value: '512'
+    user_viewable: true
+    user_editable: true
+    rules:
+      - required
+      - integer
+      - 'min:1'
+  - sort: 4
     name: 'Adresse du programme'
     description: 'Téléchargé à l''installation et à la réinstallation.'
     env_variable: DOWNLOAD_URL

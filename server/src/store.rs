@@ -16,6 +16,7 @@ pub enum Error {
     Duplicate,
     TooBig,
     Full,
+    Quota,
     Format,
     Disk(String),
 }
@@ -33,6 +34,7 @@ impl Error {
             Error::Duplicate => "déjà présent",
             Error::TooBig => "fichier trop gros",
             Error::Full => "le serveur est plein",
+            Error::Quota => "tu as utilisé toute ta place sur le serveur : retire un de tes sons",
             Error::Format => "format non reconnu",
             Error::Disk(_) => "erreur du serveur",
         }
@@ -83,6 +85,7 @@ pub struct Store {
     db: Db,
     max_upload: usize,
     max_storage: u64,
+    max_friend: u64, // of it, for the sounds of one friend
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -166,7 +169,12 @@ fn clean(text: &str) -> String {
 
 impl Store {
     /// An index that cannot be read stops the server rather than being written over.
-    pub fn open(dir: PathBuf, max_upload: usize, max_storage: u64) -> io::Result<Store> {
+    pub fn open(
+        dir: PathBuf,
+        max_upload: usize,
+        max_storage: u64,
+        max_friend: u64,
+    ) -> io::Result<Store> {
         fs::create_dir_all(dir.join("files"))?;
         let db = match fs::read(dir.join("db.json")) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other)?,
@@ -178,6 +186,7 @@ impl Store {
             db,
             max_upload,
             max_storage,
+            max_friend,
         })
     }
 
@@ -250,9 +259,25 @@ impl Store {
             .collect()
     }
 
-    /// Bytes taken by the sounds and their pictures.
-    fn used(&self) -> u64 {
-        self.db.sounds.iter().map(|s| s.size + s.image_size).sum()
+    /// Bytes taken by the sounds and their pictures: those of one friend, or all.
+    pub fn used(&self, by: Option<&str>) -> u64 {
+        self.db
+            .sounds
+            .iter()
+            .filter(|s| by.is_none_or(|name| s.author == name))
+            .map(|s| s.size + s.image_size)
+            .sum()
+    }
+
+    /// Whether `me` may send `more` bytes, once `freed` of theirs are gone.
+    fn room(&self, me: &str, more: u64, freed: u64) -> Result<(), Error> {
+        if self.used(None) - freed + more > self.max_storage {
+            Err(Error::Full)
+        } else if self.used(Some(me)) - freed + more > self.max_friend {
+            Err(Error::Quota)
+        } else {
+            Ok(())
+        }
     }
 
     pub fn add(&mut self, me: &str, title: &str, bytes: &[u8]) -> Result<String, Error> {
@@ -268,10 +293,10 @@ impl Store {
         if self.db.sounds.iter().any(|s| s.sha256 == hash) {
             return Err(Error::Duplicate);
         }
-        if self.db.sounds.len() >= MAX_SOUNDS || self.used() + bytes.len() as u64 > self.max_storage
-        {
+        if self.db.sounds.len() >= MAX_SOUNDS {
             return Err(Error::Full);
         }
+        self.room(me, bytes.len() as u64, 0)?;
         let id = random()?;
         let file = self.file(&id, ext);
         write_synced(&file, bytes)?;
@@ -311,9 +336,7 @@ impl Store {
             return Err(Error::Format);
         }
         let size = png.len() as u64;
-        if self.used() - self.db.sounds[i].image_size + size > self.max_storage {
-            return Err(Error::Full);
-        }
+        self.room(me, size, self.db.sounds[i].image_size)?;
         write_synced(&self.file(id, "png"), png)?;
         self.commit(|db| {
             db.sounds[i].image = true;
@@ -363,7 +386,7 @@ mod tests {
     #[test]
     fn invitations_sounds_and_owners() {
         let dir = temp("store");
-        let mut s = Store::open(dir.clone(), 1000, 40).unwrap();
+        let mut s = Store::open(dir.clone(), 1000, 40, 40).unwrap();
         let code = s.invite("Alice").unwrap();
         assert_eq!(s.user(&code).as_deref(), Some("Alice"));
         assert_eq!(s.user("nope"), None);
@@ -389,7 +412,7 @@ mod tests {
         assert_eq!(s.remove("../db.json", Some("Alice")), Err(Error::NotFound));
 
         // Reopened from disk, then removed by the console.
-        let mut s = Store::open(dir.clone(), 1000, 40).unwrap();
+        let mut s = Store::open(dir.clone(), 1000, 40, 40).unwrap();
         assert_eq!(s.user(&code).as_deref(), Some("Alice"));
         s.remove(&id, None).unwrap();
         assert_eq!(fs::read_dir(dir.join("files")).unwrap().count(), 0);
@@ -403,15 +426,33 @@ mod tests {
         let dir = temp("broken");
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("db.json"), "{").unwrap();
-        assert!(Store::open(dir.clone(), 1, 1).is_err());
+        assert!(Store::open(dir.clone(), 1, 1, 1).is_err());
         assert_eq!(fs::read_to_string(dir.join("db.json")).unwrap(), "{");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn one_friend_cannot_take_the_place_of_the_others() {
+        let dir = temp("quota");
+        let mut s = Store::open(dir.clone(), 1000, 100, 25).unwrap();
+        let id = s.add("Alice", "un", WAV).unwrap(); // 20 bytes
+        assert_eq!(s.add("Alice", "deux", b"OggS deux"), Err(Error::Quota));
+        s.add("Bob", "deux", b"OggS deux").unwrap();
+        // The picture of a sound counts too, and one that replaces another counts once.
+        let png = |n: usize| [&PNG[..8], &vec![0; n]].concat();
+        assert_eq!(s.set_image("Alice", &id, &png(0)), Err(Error::Quota));
+        s.remove(&id, Some("Alice")).unwrap();
+        let id = s.add("Alice", "trois", b"OggS trois").unwrap(); // 10 bytes
+        s.set_image("Alice", &id, &png(5)).unwrap();
+        s.set_image("Alice", &id, &png(7)).unwrap();
+        assert_eq!((s.used(Some("Alice")), s.used(None)), (25, 34));
         fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn a_change_that_cannot_be_written_did_not_happen() {
         let dir = temp("full");
-        let mut s = Store::open(dir.clone(), 1000, 1000).unwrap();
+        let mut s = Store::open(dir.clone(), 1000, 1000, 1000).unwrap();
         let code = s.invite("Alice").unwrap();
         let id = s.add("Alice", "un", WAV).unwrap();
         // A folder where the temp file goes: the index can no longer be written.

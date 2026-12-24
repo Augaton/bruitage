@@ -30,10 +30,11 @@ impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let status = match self {
             Error::Unauthorized => StatusCode::UNAUTHORIZED,
-            Error::Forbidden => StatusCode::FORBIDDEN,
+            // No place left is not 413: the app takes that one for a sound that is too long.
+            Error::Forbidden | Error::Full | Error::Quota => StatusCode::FORBIDDEN,
             Error::NotFound => StatusCode::NOT_FOUND,
             Error::Duplicate => StatusCode::CONFLICT,
-            Error::TooBig | Error::Full => StatusCode::PAYLOAD_TOO_LARGE,
+            Error::TooBig => StatusCode::PAYLOAD_TOO_LARGE,
             Error::Format => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Error::Disk(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
@@ -187,7 +188,9 @@ fn command(store: &Shared, public_url: &str, line: &str) -> bool {
             Ok(()) => println!("{arg} n'a plus accès. Ses sons restent."),
             Err(e) => println!("Impossible : {}", e.message()),
         },
-        "users" => s.users().for_each(|u| println!("{u}")),
+        "users" => s
+            .users()
+            .for_each(|u| println!("{u}  ({} Mo)", s.used(Some(u)).div_ceil(1024 * 1024))),
         "list" => {
             for x in s.list("", "") {
                 println!("{}  {}  ({})", x.id, x.title, x.author);
@@ -213,11 +216,13 @@ fn env_or<T: std::str::FromStr>(name: &str, default: T) -> T {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let max_upload = env_or("MAX_UPLOAD_MB", 10usize) * 1024 * 1024;
     let max_storage = env_or("MAX_STORAGE_MB", 2048u64) * 1024 * 1024;
+    let max_friend = env_or("MAX_FRIEND_MB", 512u64) * 1024 * 1024;
     let dir: String = env_or("DATA_DIR", "data".into());
     let store = Arc::new(Mutex::new(Store::open(
         dir.into(),
         max_upload,
         max_storage,
+        max_friend,
     )?));
     let ip = env_or("BIND_IP", std::net::IpAddr::from([0, 0, 0, 0]));
     let address = SocketAddr::new(ip, env_or("SERVER_PORT", 8080));
