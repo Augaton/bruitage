@@ -1,0 +1,41 @@
+name: Audit
+
+# The crates of both Cargo.lock against the advisories of RustSec. Each week too: a flaw is most
+# often published long after the last push. Apart from ci.yml, so that an advisory without a fix
+# yet never holds back a Release.
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The published program, checked against the sum it had when it was chosen: compiling it
+      # would take ten minutes at each push.
+      - name: cargo-audit
+        env:
+          VERSION: 0.23.0
+          SHA256: 4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811
+        run: |
+          name="cargo-audit-x86_64-unknown-linux-musl-v$VERSION"
+          curl -fsSL -o audit.tgz "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v$VERSION/$name.tgz"
+          echo "$SHA256  audit.tgz" | sha256sum --check
+          tar -xzf audit.tgz -C "$RUNNER_TEMP" --strip-components=1 "$name/cargo-audit"
+
+      # A known flaw fails; a crate that is only unmaintained or withdrawn is a warning.
+      - name: Appli
+        run: '"$RUNNER_TEMP/cargo-audit" audit --file Cargo.lock'
+
+      - name: Serveur
+        if: always()
+        run: '"$RUNNER_TEMP/cargo-audit" audit --file server/Cargo.lock'
