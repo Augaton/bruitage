@@ -579,6 +579,34 @@ fn the_extra_microphones_are_cleaned_when_read() {
 }
 
 #[test]
+fn the_sort_and_the_window_are_read_back_and_a_damaged_size_is_repaired() {
+    let mut lib = Library::default();
+    for sort in Sort::ALL {
+        lib.settings.sort = sort;
+        lib.settings.window = WindowSize::default().seen(1600.4, 900.0, false);
+        let read = normalize_library(&serde_json::to_value(&lib).unwrap());
+        assert_eq!(read.settings, lib.settings);
+    }
+    let read = |settings: Value| normalize_library(&json!({ "settings": settings })).settings;
+    let s = read(json!({ "sort": "colour", "window": { "width": 3, "height": 1e9 } }));
+    assert_eq!(s.sort, Sort::Manual);
+    assert_eq!((s.window.width, s.window.height), (960.0, 16384.0));
+    assert_eq!(
+        read(json!({ "window": "big" })).window,
+        WindowSize::default()
+    );
+}
+
+#[test]
+fn a_window_that_fills_the_screen_keeps_the_size_it_goes_back_to() {
+    let kept = WindowSize::default().seen(1500.0, 800.0, false);
+    let full = kept.seen(2560.0, 1400.0, true);
+    assert!(full.maximized);
+    assert_eq!((full.width, full.height), (1500.0, 800.0));
+    assert_eq!(full.seen(1500.0, 800.0, false), kept);
+}
+
+#[test]
 fn the_volume_of_the_sounds_is_found_by_output() {
     let mut mix = Mix::default();
     for (bus, volume) in [0.25, 0.5, 0.75, 1.5].into_iter().enumerate() {
@@ -1189,6 +1217,7 @@ fn another_library_adds_its_sounds_and_changes_nothing_here() {
     s.mix.extra_mics.push(ExtraMic::new("Leur autre micro"));
     s.mix.sounds_sends = Sends::from_bits(0b111);
     s.mix.monitor_volume = 0.5;
+    (s.sort, s.window.maximized) = (Sort::Title, true);
     other.add_profile("Jeu", vec!["c2".into()]).unwrap();
 
     // An empty library becomes that one, but for its devices and its invitation.
@@ -1206,6 +1235,7 @@ fn another_library_adds_its_sounds_and_changes_nothing_here() {
         ("Mon micro", "")
     );
     assert!(s.extra_outputs[0].is_none() && s.mix.extra_mics.is_empty());
+    assert_eq!((s.sort, s.window), (Sort::Title, WindowSize::default()));
     assert_eq!(
         (empty.profiles.len(), &s.profile),
         (2, &other.settings.profile)

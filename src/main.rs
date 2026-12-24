@@ -99,7 +99,7 @@ fn main() -> eframe::Result {
     let core = state::Core::new();
     let wizard = ui::App::wants_wizard(&core, hidden);
     let options = eframe::NativeOptions {
-        viewport: ui::App::window(wizard),
+        viewport: ui::App::window(wizard, core.read(|l| l.settings.window)),
         // The "push to talk" key, which Bruitage presses for the other applications.
         event_loop_builder: Some(Box::new(|events| {
             events.with_msg_hook(|msg| unsafe { talk::is_ours(msg) });

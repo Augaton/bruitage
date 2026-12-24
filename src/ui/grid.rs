@@ -53,7 +53,7 @@ impl App {
         let pad_w = (width - GAP * (cols - 1) as f32) / cols as f32;
         let rows = list.len().div_ceil(cols);
         // Sounds move by dragging only where the grid shows their own order, all of them.
-        let draggable = self.sort == Sort::Manual && self.query.trim().is_empty();
+        let draggable = lib.settings.sort == Sort::Manual && self.query.trim().is_empty();
         let pointer = ui.input(|i| i.pointer.interact_pos());
         let mut target = None;
         let mut hovered = false;
@@ -359,16 +359,20 @@ impl App {
                 ui.label(RichText::new(title).family(strong()).size(20.0).color(TEXT));
                 ui.label(RichText::new(self.visible.len().to_string()).color(TEXT_3));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let mut sort = lib.settings.sort;
                     combo("sort")
-                        .selected_text(self.sort.label())
+                        .selected_text(sort.label())
                         .width(150.0)
                         .show_ui(ui, |ui| {
-                            for s in [Sort::Manual, Sort::Title, Sort::Plays] {
-                                ui.selectable_value(&mut self.sort, s, s.label());
+                            for s in Sort::ALL {
+                                ui.selectable_value(&mut sort, s, s.label());
                             }
                         })
                         .response
                         .on_hover_text("« Mon ordre » : glisse un son pour le déplacer");
+                    if sort != lib.settings.sort {
+                        self.core.change(|lib| lib.settings.sort = sort);
+                    }
                     ui.label(RichText::new("Trier :").color(TEXT_3).size(13.0));
                 });
             },

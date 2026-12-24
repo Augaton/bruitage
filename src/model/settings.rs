@@ -1,6 +1,7 @@
 // The settings, the mix that a profile keeps, and the hotkeys that act on the whole app.
 
 use serde::Serialize;
+use serde_json::Value;
 
 use super::*;
 use crate::keys;
@@ -84,6 +85,73 @@ impl GlobalHotkeys {
     }
 }
 
+/// How the grid sorts the sounds.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Sort {
+    Manual, // the order of the library, or of the category; sounds are dragged to change it
+    Title,
+    Plays,
+}
+
+impl Sort {
+    pub const ALL: [Sort; 3] = [Sort::Manual, Sort::Title, Sort::Plays];
+
+    pub(super) fn parse(v: &Value) -> Option<Sort> {
+        Some(match v.as_str()? {
+            "manual" => Sort::Manual,
+            "title" => Sort::Title,
+            "plays" => Sort::Plays,
+            _ => return None,
+        })
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Sort::Manual => "Mon ordre",
+            Sort::Title => "Titre",
+            Sort::Plays => "Les plus joués",
+        }
+    }
+}
+
+/// The window as it was left, in points: the size it has when it does not fill the screen, and
+/// whether it does.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct WindowSize {
+    pub width: f64,
+    pub height: f64,
+    pub maximized: bool,
+}
+
+impl WindowSize {
+    pub const MIN: (f64, f64) = (960.0, 600.0);
+    pub const MAX: f64 = 16384.0;
+
+    /// What to keep of a window seen with this inner size, `self` being what was kept: one that
+    /// fills the screen keeps the size it goes back to.
+    pub fn seen(self, width: f64, height: f64, maximized: bool) -> WindowSize {
+        if maximized {
+            return WindowSize { maximized, ..self };
+        }
+        WindowSize {
+            width: width.round().clamp(Self::MIN.0, Self::MAX),
+            height: height.round().clamp(Self::MIN.1, Self::MAX),
+            maximized,
+        }
+    }
+}
+
+impl Default for WindowSize {
+    fn default() -> WindowSize {
+        WindowSize {
+            width: 1320.0,
+            height: 840.0,
+            maximized: false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
@@ -111,6 +179,8 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub talk_key: Option<String>,
     pub close_to_tray: bool,
+    pub sort: Sort,
+    pub window: WindowSize,
     pub tray_tip_shown: bool, // the notice "still running here" was shown once
     pub install_offered: bool, // the offer to install was made once
     pub library_url: String,  // the friends' shared library, "" = none
@@ -249,6 +319,8 @@ impl Default for Settings {
             hotkeys: GlobalHotkeys::default(),
             talk_key: None,
             close_to_tray: true,
+            sort: Sort::Manual,
+            window: WindowSize::default(),
             tray_tip_shown: false,
             install_offered: false,
             library_url: String::new(),

@@ -78,6 +78,16 @@ fn extra_mics(v: Option<&Value>) -> Vec<ExtraMic> {
     mics
 }
 
+/// The window's size, within what a window can be: what is missing or wrong is `d`'s.
+fn window(v: Option<&Value>, d: WindowSize) -> WindowSize {
+    let get = |key: &str| v.and_then(|w| w.get(key));
+    WindowSize {
+        width: num(get("width"), WindowSize::MIN.0, WindowSize::MAX).unwrap_or(d.width),
+        height: num(get("height"), WindowSize::MIN.1, WindowSize::MAX).unwrap_or(d.height),
+        maximized: boolean(get("maximized")) == Some(true),
+    }
+}
+
 /// Where a source goes: a number of bits, one per output. Anything else is `default`.
 fn sends(v: Option<&Value>, default: Sends) -> Sends {
     v.and_then(Value::as_u64)
@@ -232,6 +242,8 @@ pub fn normalize_library(raw: &Value) -> Library {
         talk_key: string(s.get("talkKey"))
             .filter(|k| keys::parse_accelerator(k).is_some_and(|(_, mods)| mods == 0)),
         close_to_tray: boolean(s.get("closeToTray")).unwrap_or(d.close_to_tray),
+        sort: s.get("sort").and_then(Sort::parse).unwrap_or(d.sort),
+        window: window(s.get("window"), d.window),
         tray_tip_shown: boolean(s.get("trayTipShown")) == Some(true),
         install_offered: boolean(s.get("installOffered")) == Some(true),
         library_url: string(s.get("libraryUrl")).unwrap_or_default(),

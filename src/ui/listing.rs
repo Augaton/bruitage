@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::model::{Library, Sound, search_key};
+use crate::model::{Library, Sort, Sound, search_key};
 
 #[derive(Clone, PartialEq)]
 pub enum View {
@@ -14,23 +14,6 @@ pub enum View {
     Online,
     /// The mixing console: not sounds either, see panel.rs and mixer.rs.
     Mixer,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-pub enum Sort {
-    Manual, // the order of the library, or of the category; sounds are dragged to change it
-    Title,
-    Plays,
-}
-
-impl Sort {
-    pub fn label(self) -> &'static str {
-        match self {
-            Sort::Manual => "Mon ordre",
-            Sort::Title => "Titre",
-            Sort::Plays => "Les plus joués",
-        }
-    }
 }
 
 /// The sounds a view shows, as positions in `lib.sounds`: those the profile in use does not put

@@ -36,12 +36,14 @@ use crate::audio::mixer::{BUSES, VoiceInfo};
 use crate::filter::FilterAction;
 use crate::images;
 use crate::keys;
-use crate::model::{Cable, Category, DEFAULT_PROFILE, Library, MAX_EXTRA_MICS, Sound, reorder};
+use crate::model::{
+    Cable, Category, DEFAULT_PROFILE, Library, MAX_EXTRA_MICS, Sort, Sound, WindowSize, reorder,
+};
 use crate::state::{Core, Snapshot, Toast, lock};
 use crate::store;
 use capture::Capture;
 use dialogs::{CategoryHotkey, Confirm, Editor, LinkDialog, ProfileDialog};
-use listing::{Sort, View};
+use listing::View;
 use theme::*;
 pub use tray::wake_running;
 use widgets::*;
@@ -61,6 +63,14 @@ pub fn window_icon() -> egui::IconData {
     }
 }
 
+fn size(window: WindowSize) -> egui::Vec2 {
+    vec2(window.width as f32, window.height as f32)
+}
+
+fn min_size() -> egui::Vec2 {
+    vec2(WindowSize::MIN.0 as f32, WindowSize::MIN.1 as f32)
+}
+
 /// A sound being dragged to a new place in the grid.
 struct Drag {
     id: String,
@@ -72,7 +82,7 @@ pub struct App {
     core: Arc<Core>,
     view: View,
     query: String,
-    sort: Sort,
+    window_seen: Option<(WindowSize, f64)>, // not kept yet, and since when (egui time)
     new_category: String,
     adding_category: bool, // the field to name a new category is open
     renaming: Option<(String, String)>, // the category being renamed, and the name typed
@@ -129,8 +139,8 @@ pub struct App {
 }
 
 impl App {
-    /// The window's size at start: the installation wizard's, or the app's.
-    pub fn window(wizard: bool) -> egui::ViewportBuilder {
+    /// The window's size at start: the installation wizard's, or the one the app was left with.
+    pub fn window(wizard: bool, kept: WindowSize) -> egui::ViewportBuilder {
         let window = egui::ViewportBuilder::default()
             .with_title(crate::TITLE)
             .with_icon(window_icon())
@@ -142,8 +152,9 @@ impl App {
                 .with_decorations(false)
         } else {
             window
-                .with_inner_size([1320.0, 840.0])
-                .with_min_inner_size([960.0, 600.0])
+                .with_inner_size(size(kept))
+                .with_min_inner_size(min_size())
+                .with_maximized(kept.maximized)
         }
     }
 
@@ -199,7 +210,7 @@ impl App {
             core,
             view: View::All,
             query: String::new(),
-            sort: Sort::Manual,
+            window_seen: None,
             new_category: String::new(),
             adding_category: false,
             renaming: None,
@@ -259,6 +270,36 @@ impl App {
         ctx.send_viewport_cmd(ViewportCommand::Visible(false));
     }
 
+    /// Keeps the window's size for the next start, once it has stayed the same for a moment: on
+    /// its way to another one (dragged, maximized), it goes through sizes nobody chose.
+    fn remember_window(&mut self, ctx: &Context) {
+        const SETTLED: f64 = 0.5; // seconds
+        let kept = self.snap.lib.settings.window;
+        let (now, window) = ctx.input(|i| (i.time, i.viewport().clone()));
+        let Some(inner) = window.inner_rect.filter(|_| window.minimized != Some(true)) else {
+            return;
+        };
+        // In points of the screen, whatever the zoom of the window (Ctrl and +).
+        let inner = inner.size() * ctx.zoom_factor();
+        let maximized = window.maximized == Some(true);
+        let seen = kept.seen(f64::from(inner.x), f64::from(inner.y), maximized);
+        if seen == kept {
+            self.window_seen = None;
+            return;
+        }
+        match self.window_seen {
+            Some((size, since)) if size == seen => {
+                if now - since >= SETTLED {
+                    self.window_seen = None;
+                    self.core.change(|lib| lib.settings.window = seen);
+                    return;
+                }
+            }
+            _ => self.window_seen = Some((seen, now)),
+        }
+        ctx.request_repaint_after(Duration::from_secs_f64(SETTLED));
+    }
+
     fn set_view(&mut self, view: View) {
         if self.view != view {
             self.selected.clear();
@@ -281,15 +322,16 @@ impl App {
         {
             self.set_view(View::All);
         }
-        let key = (self.view.clone(), self.query.clone(), self.sort);
+        let sort = lib.settings.sort;
+        let key = (self.view.clone(), self.query.clone(), sort);
         if let Some((shown, known)) = &mut self.visible_for
             && *known == key
-            && (Arc::ptr_eq(shown, snap) || listing::same_list(&shown.lib, lib, self.sort))
+            && (Arc::ptr_eq(shown, snap) || listing::same_list(&shown.lib, lib, sort))
         {
             *shown = snap.clone(); // the next comparison is with this one, which shares the most
             return;
         }
-        self.visible = listing::visible(lib, &self.view, &self.query, self.sort);
+        self.visible = listing::visible(lib, &self.view, &self.query, sort);
         self.visible_for = Some((snap.clone(), key));
     }
 
@@ -404,10 +446,11 @@ impl eframe::App for App {
                 wizard::Outcome::WithoutInstalling => {
                     // The window becomes the app's.
                     self.wizard = None;
+                    let kept = self.snap.lib.settings.window;
                     ctx.send_viewport_cmd(ViewportCommand::Decorations(true));
                     ctx.send_viewport_cmd(ViewportCommand::Resizable(true));
-                    ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(vec2(960.0, 600.0)));
-                    ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(1320.0, 840.0)));
+                    ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(min_size()));
+                    ctx.send_viewport_cmd(ViewportCommand::InnerSize(size(kept)));
                     if let Some(center) = ViewportCommand::center_on_screen(&ctx) {
                         ctx.send_viewport_cmd(center);
                     }
@@ -455,6 +498,7 @@ impl eframe::App for App {
                 self.selected.retain(|id| ids.contains(id));
             }
         }
+        self.remember_window(&ctx);
         let snap = self.snap.clone();
         let lib = &snap.lib;
         // A clip just kept opens to be cut, once this snapshot holds it.

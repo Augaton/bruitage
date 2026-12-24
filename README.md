@@ -151,7 +151,8 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
   l'appli le télécharge sous son titre.
 - **Catégories** à renommer (clic droit, ou F2) et à ranger dans ton ordre en les glissant.
 - **Favoris, recherche** insensible aux accents, tri par titre, par sons les plus joués
-  ou dans ton ordre (glisse un son pour le déplacer).
+  ou dans ton ordre (glisse un son pour le déplacer). Le tri choisi est gardé, comme la taille de la
+  fenêtre.
 - **Sélection de plusieurs sons** pour les ranger, les mettre en favori ou les retirer d'un coup.
 - **Un retrait s'annule** : le bouton « Annuler » reste 10 secondes et remet les sons à leur place, avec
   leurs catégories, leur raccourci et leur image.

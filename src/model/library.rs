@@ -231,7 +231,7 @@ impl Library {
     }
 
     /// Takes the settings and the profiles of another computer, but not what belongs to it: its
-    /// devices and what was sent to them, its mutes, its invitation.
+    /// devices and what was sent to them, its mutes, its window, its invitation.
     fn adopt(&mut self, settings: Settings, profiles: Vec<Profile>) {
         let here = std::mem::take(&mut self.settings);
         self.settings = Settings {
@@ -242,6 +242,7 @@ impl Library {
             mic_muted: here.mic_muted,
             extra_outputs: here.extra_outputs,
             app_muted: here.app_muted,
+            window: here.window,
             tray_tip_shown: here.tray_tip_shown,
             install_offered: here.install_offered,
             library_url: here.library_url,
