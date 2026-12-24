@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::model::{Library, Saved, newer_writer, normalize_library};
 use crate::state::VERSION;
-use crate::winutil::write_synced;
+use crate::winutil::{protect, unprotect, write_synced};
 
 pub const AUDIO_EXT: [&str; 10] = [
     "mp3", "wav", "ogg", "oga", "opus", "m4a", "aac", "flac", "webm", "aiff",
@@ -75,6 +75,54 @@ pub fn soundpad_file() -> PathBuf {
     app_data().join("Leppsoft").join("soundlist.spl")
 }
 
+/// Before an invitation code encrypted by Windows, in hex. A code as the server gives it has only
+/// letters and digits: the two are never confused.
+const SEALED: &str = "dpapi:";
+
+/// The invitation code as library.json holds it: of no use to who is sent the file. Left as it is
+/// if Windows cannot encrypt it, rather than lost: the server gives it once.
+fn seal(code: &str) -> String {
+    if code.is_empty() || code.starts_with(SEALED) {
+        return code.into();
+    }
+    protect(code.as_bytes()).map_or_else(
+        || code.into(),
+        |bytes| {
+            let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+            format!("{SEALED}{hex}")
+        },
+    )
+}
+
+/// The code behind `seal`; one from before it (up to 0.13.5) is given back as it is. None when
+/// another user or computer sealed it.
+fn unseal(text: &str) -> Option<String> {
+    let Some(hex) = text.strip_prefix(SEALED) else {
+        return Some(text.into());
+    };
+    let (pairs, rest) = hex.as_bytes().as_chunks::<2>();
+    if !rest.is_empty() {
+        return None;
+    }
+    let digit = |b: u8| char::from(b).to_digit(16).map(|d| d as u8);
+    let bytes: Option<Vec<u8>> = pairs
+        .iter()
+        .map(|&[a, b]| Some(digit(a)? << 4 | digit(b)?))
+        .collect();
+    String::from_utf8(unprotect(&bytes?)?).ok()
+}
+
+/// Seals the code of a library file written before codes were sealed. True if there was one.
+fn seal_file(library: &mut Value) -> bool {
+    let Some(Value::String(code)) = library.pointer_mut("/settings/libraryCode") else {
+        return false;
+    };
+    let sealed = seal(code);
+    let changed = sealed != *code;
+    *code = sealed;
+    changed
+}
+
 pub struct Loaded {
     pub lib: Library,
     pub warning: Option<String>,
@@ -108,24 +156,33 @@ pub fn load_library() -> Loaded {
         }
     };
     match serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')) {
-        Ok(v) => {
-            let _ = fs::write(file.with_extension("json.bak"), &text);
+        Ok(mut v) => {
+            // The copy must not keep in clear the code that the library is about to seal.
+            let sealed = seal_file(&mut v);
+            let copy = match serde_json::to_string_pretty(&v) {
+                Ok(clean) if sealed => clean,
+                _ => text,
+            };
+            let _ = fs::write(file.with_extension("json.bak"), copy);
             let mut lib = normalize_library(&v);
             let newer = newer_writer(&v, VERSION);
+            let code = unseal(&lib.settings.library_code);
+            let lost = code.is_none();
+            lib.settings.library_code = code.unwrap_or_default();
+            let mut changed = sealed;
             // Sounds saved from a link lived in the former folder, now moved.
             let (from, to) = (former_dir(), data_dir());
             if from != to {
                 let (from, to) = (from.to_string_lossy(), to.to_string_lossy());
-                let mut moved = false;
                 for s in &mut lib.sounds {
                     if let Some(p) = move_prefix(&s.path, &from, &to) {
                         Arc::make_mut(s).path = p;
-                        moved = true;
+                        changed = true;
                     }
                 }
-                if moved && newer.is_none() {
-                    let _ = save_library(&lib);
-                }
+            }
+            if changed && newer.is_none() {
+                let _ = save_library(&lib);
             }
             Loaded {
                 lib,
@@ -134,7 +191,7 @@ pub fn load_library() -> Loaded {
                         "Cette bibliothèque a été enregistrée par Bruitage {saved}, plus récent que cette version ({}) : elle s’ouvre sans rien enregistrer, pour ne pas perdre ce que cette version ne connaît pas. Mets Bruitage à jour.",
                         VERSION.unwrap_or_default()
                     )
-                }),
+                }).or(lost.then(|| "Ton invitation à la bibliothèque en ligne ne vaut que sur le PC et le compte Windows où tu l’as collée : colle-la de nouveau dans « En ligne ».".into())),
                 writable: newer.is_none(),
             }
         }
@@ -169,8 +226,10 @@ pub fn load_library() -> Loaded {
 pub fn save_library(lib: &Library) -> io::Result<()> {
     let file = library_file();
     fs::create_dir_all(data_dir())?;
+    let mut lib = lib.clone();
+    lib.settings.library_code = seal(&lib.settings.library_code);
     let saved = Saved {
-        library: lib,
+        library: &lib,
         saved_by: VERSION,
     };
     let text = serde_json::to_string_pretty(&saved).map_err(io::Error::other)?;
@@ -255,6 +314,30 @@ mod tests {
         );
         assert_eq!(move_prefix(r"D:\x.mp3", from, to), None);
         assert_eq!(move_prefix("C:", from, to), None);
+    }
+
+    #[test]
+    fn the_invitation_code_is_sealed_in_the_file_and_read_back() {
+        let sealed = seal("ab12");
+        assert!(sealed.starts_with(SEALED) && !sealed.contains("ab12"));
+        assert_eq!(unseal(&sealed).as_deref(), Some("ab12"));
+        assert_eq!(seal(&sealed), sealed, "not sealed twice");
+        assert_eq!((seal(""), unseal("")), (String::new(), Some(String::new())));
+        assert_eq!(unseal("ab12").as_deref(), Some("ab12"), "an older file");
+        // Another computer's, or damaged.
+        for bad in ["dpapi:", "dpapi:0", "dpapi:zz", "dpapi:00ff", "dpapi:é"] {
+            assert_eq!(unseal(bad), None, "{bad}");
+        }
+
+        let mut file = serde_json::json!({"settings": {"libraryCode": "ab12", "x": 1}, "y": 2});
+        assert!(seal_file(&mut file));
+        assert!(!file.to_string().contains("ab12"));
+        assert_eq!((&file["settings"]["x"], &file["y"]), (&1.into(), &2.into()));
+        assert!(!seal_file(&mut file));
+        assert!(!seal_file(
+            &mut serde_json::json!({"settings": {"libraryCode": ""}})
+        ));
+        assert!(!seal_file(&mut serde_json::json!([])));
     }
 
     #[test]

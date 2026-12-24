@@ -7,7 +7,11 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use windows::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
+use windows::Win32::Foundation::{HLOCAL, LocalFree};
+use windows::Win32::Security::Cryptography::{
+    BCRYPT_SHA256_ALG_HANDLE, BCryptHash, CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN,
+    CryptProtectData, CryptUnprotectData,
+};
 use windows::Win32::System::SystemInformation::{GetSystemDirectoryW, GetWindowsDirectoryW};
 use windows::Win32::System::Threading::{
     GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
@@ -21,6 +25,54 @@ pub fn sha256(data: &[u8]) -> String {
     let status = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut out) };
     assert!(status.is_ok(), "SHA-256 indisponible ({status:?})");
     out.iter().map(|b| format!("{b:02X}")).collect()
+}
+
+/// `data` encrypted by Windows for this user on this computer (DPAPI), or the reverse. None when
+/// Windows refuses: another user or computer made it.
+pub fn protect(data: &[u8]) -> Option<Vec<u8>> {
+    blob(data, |input, output| unsafe {
+        CryptProtectData(
+            input,
+            None,
+            None,
+            None,
+            None,
+            CRYPTPROTECT_UI_FORBIDDEN,
+            output,
+        )
+    })
+}
+
+pub fn unprotect(data: &[u8]) -> Option<Vec<u8>> {
+    blob(data, |input, output| unsafe {
+        CryptUnprotectData(
+            input,
+            None,
+            None,
+            None,
+            None,
+            CRYPTPROTECT_UI_FORBIDDEN,
+            output,
+        )
+    })
+}
+
+fn blob(
+    data: &[u8],
+    call: impl FnOnce(&CRYPT_INTEGER_BLOB, &mut CRYPT_INTEGER_BLOB) -> windows::core::Result<()>,
+) -> Option<Vec<u8>> {
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: u32::try_from(data.len()).ok()?,
+        pbData: data.as_ptr().cast_mut(), // only read
+    };
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    call(&input, &mut output).ok()?;
+    // SAFETY: on success, `output` is a buffer of that length, ours to copy then to free.
+    unsafe {
+        let bytes = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
+        LocalFree(Some(HLOCAL(output.pbData.cast())));
+        Some(bytes)
+    }
 }
 
 /// A folder Windows names, read with `read`; `fallback` when it cannot say.
@@ -95,6 +147,17 @@ mod tests {
         write_synced(&file, b"short").unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), b"short");
         std::fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
+    fn what_is_protected_comes_back_and_nothing_else_does() {
+        let secret = protect(b"ab12").unwrap();
+        assert!(!secret.windows(4).any(|w| w == b"ab12"));
+        assert_eq!(unprotect(&secret).as_deref(), Some(&b"ab12"[..]));
+        let mut altered = secret.clone();
+        *altered.last_mut().unwrap() ^= 1;
+        assert_eq!(unprotect(&altered), None);
+        assert_eq!(unprotect(b"ab12"), None);
     }
 
     #[test]

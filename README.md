@@ -290,7 +290,8 @@ flac, m4a et aac, aiff.
 
 **Réseau** : Bruitage ne se connecte qu'à GitHub, au démarrage, pour savoir si une version plus
 récente existe, aux liens que tu lui donnes, et à la bibliothèque en ligne si tu en configures une
-(le code d'invitation est gardé en clair dans `library.json`). Toujours en HTTPS, par le système de Windows (proxy
+(le code d'invitation est chiffré par Windows dans `library.json` : il ne sert que sur ton PC et ton
+compte, donc colle de nouveau ton invitation si tu changes de PC). Toujours en HTTPS, par le système de Windows (proxy
 et certificats compris). Aucune télémétrie.
 
 ## Questions fréquentes
