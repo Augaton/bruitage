@@ -27,7 +27,7 @@ use std::time::Duration;
 use eframe::egui::{
     self, Align, Align2, CentralPanel, Context, CursorIcon, Frame, Id, Key, KeyboardShortcut,
     Label, Layout, Margin, Modifiers, Panel, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind,
-    TextEdit, TextureHandle, Ui, ViewportCommand, vec2,
+    TextureHandle, Ui, ViewportCommand, vec2,
 };
 
 use crate::audio::engine::Status;

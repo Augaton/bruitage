@@ -288,3 +288,29 @@ pub fn field_label(ui: &mut Ui, text: &str) {
 pub fn hint(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).color(TEXT_3).size(12.5));
 }
+
+/// The field of the search. `focus` puts the keyboard in it. What it holds is selected then, and
+/// after Enter, so that the next word typed takes its place. Escape empties it. True on Enter.
+pub fn search_field(ui: &mut Ui, query: &mut String, focus: bool, width: f32) -> bool {
+    let edit = ui.add(
+        egui::TextEdit::singleline(query)
+            .hint_text("Rechercher un son")
+            .frame(Frame::NONE)
+            .align(Align2::LEFT_CENTER)
+            .desired_width(width),
+    );
+    // egui takes the focus away on both keys.
+    let pressed = |key| edit.lost_focus() && ui.input(|i| i.key_pressed(key));
+    let enter = pressed(egui::Key::Enter);
+    if pressed(egui::Key::Escape) {
+        query.clear();
+    }
+    if focus || enter {
+        edit.request_focus();
+        let mut state = egui::text_edit::TextEditState::load(ui.ctx(), edit.id).unwrap_or_default();
+        let all = egui::text::CCursorRange::select_all_str(query);
+        state.cursor.set_char_range(Some(all));
+        state.store(ui.ctx(), edit.id);
+    }
+    enter
+}

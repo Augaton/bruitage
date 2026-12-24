@@ -11,6 +11,7 @@ impl App {
             Soundpad,
         }
         let mut add_from = None;
+        let mut enter = false;
         Panel::top("top")
             .exact_size(60.0)
             .show_separator_line(false)
@@ -30,19 +31,8 @@ impl App {
                                 ui.label(
                                     RichText::new(I_SEARCH).font(icon_font(13.0)).color(TEXT_3),
                                 );
-                                let edit = ui.add(
-                                    TextEdit::singleline(&mut self.query)
-                                        .hint_text("Rechercher un son")
-                                        .frame(Frame::NONE)
-                                        .align(Align2::LEFT_CENTER)
-                                        .desired_width(width - 76.0),
-                                );
-                                if std::mem::take(&mut self.focus_search) {
-                                    edit.request_focus();
-                                }
-                                if edit.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
-                                    self.query.clear();
-                                }
+                                let focus = std::mem::take(&mut self.focus_search);
+                                enter = search_field(ui, &mut self.query, focus, width - 76.0);
                                 let clear = ui.add_visible(
                                     !self.query.is_empty(),
                                     egui::Button::new(
@@ -56,7 +46,7 @@ impl App {
                             });
                         })
                         .response
-                        .on_hover_text("Ctrl+F");
+                        .on_hover_text("Ctrl+F. Entrée joue le premier résultat");
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let add = add_button(ui, "Ajouter des sons");
                         let soundpad = *lock(&self.core.soundpad_count);
@@ -92,11 +82,28 @@ impl App {
                     });
                 });
             });
+        if enter {
+            self.play_first_found();
+        }
         match add_from {
             Some(AddFrom::Files) => self.pick_and_add(),
             Some(AddFrom::Link) => self.link = Some(LinkDialog::new("")),
             Some(AddFrom::Soundpad) => self.import_soundpad(),
             None => {}
+        }
+    }
+
+    /// Enter in the search: the first sound it finds plays, one whose file is there.
+    fn play_first_found(&mut self) {
+        if self.query.trim().is_empty() {
+            return;
+        }
+        let snap = self.snap.clone();
+        self.refresh_visible(&snap); // the last letters may have come with Enter
+        let found = self.visible.iter().map(|&i| &snap.lib.sounds[i]);
+        if let Some(sound) = found.into_iter().find(|s| !snap.missing.contains(&s.id)) {
+            self.focus = Some(sound.id.clone());
+            self.core.trigger(&sound.id);
         }
     }
 

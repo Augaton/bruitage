@@ -994,3 +994,38 @@ fn tab_brings_a_hidden_tile_of_the_scrolling_list_into_view() {
         "the focused tile {focused:?} is outside the list {inner:?}"
     );
 }
+
+#[test]
+fn the_search_validates_on_enter_and_the_next_word_takes_the_place_of_the_last() {
+    let ctx = egui::Context::default();
+    let mut query = String::new();
+    let mut frame = |focus: bool, events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let mut enter = false;
+        let mut out = ctx.run_ui(input, |ui| {
+            enter = search_field(ui, &mut query, focus, 200.0);
+        });
+        out.textures_delta.clear();
+        (enter, query.clone())
+    };
+    let text = |t: &str| vec![egui::Event::Text(t.into())];
+    frame(true, Vec::new());
+    assert_eq!(frame(false, text("tambour")), (false, "tambour".into()));
+    let enter = frame(false, vec![key(egui::Key::Enter)]);
+    assert_eq!(enter, (true, "tambour".into()), "the word stays");
+    frame(false, Vec::new());
+    let again = frame(false, vec![key(egui::Key::Enter)]).0;
+    assert!(again, "Enter again plays it again");
+    frame(false, Vec::new());
+    assert_eq!(frame(false, text("rire")).1, "rire");
+    // Ctrl+F, with a word already there.
+    frame(true, Vec::new());
+    assert_eq!(frame(false, text("cri")).1, "cri");
+    let escape = frame(false, vec![key(egui::Key::Escape)]);
+    assert_eq!(escape, (false, String::new()), "Escape empties it");
+    frame(false, Vec::new());
+    assert_eq!(frame(false, text("x")).1, "", "and leaves the field");
+}

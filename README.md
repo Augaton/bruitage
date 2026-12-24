@@ -257,7 +257,7 @@ le relance. Rien d'autre n'est modifié : ta bibliothèque et tes réglages rest
 | Glisser une catégorie | La déplacer dans le rail ; au clavier, Alt + Haut ou Bas |
 | Glisser des fichiers ou dossiers | Les ajouter ; dans une catégorie ouverte, ils y sont rangés |
 | Ctrl+V d'un lien, ou bouton lien | Ajouter le son d'une page Voicemod Tuna ou MyInstants, ou un fichier audio en ligne |
-| Ctrl+F | Rechercher |
+| Ctrl+F | Rechercher. Entrée joue le premier résultat, et le mot suivant remplace le précédent ; Échap efface |
 | Clic sur l'icône de la zone de notification | Rouvrir la fenêtre ; clic droit pour « Tout arrêter », « Suspendre les raccourcis » ou « Quitter » |
 
 ## Envoyer les sons aux autres
