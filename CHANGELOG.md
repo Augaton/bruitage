@@ -3,6 +3,13 @@
 Jusqu'à la 0.10.35, chaque push sur `main` publiait une Release : 0.3.8 était la huitième exécution
 de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un tag `v<version>`.
 
+## 0.13.3 — 24 décembre 2026
+
+- **Volumes plus fluides avec une grosse bibliothèque** : bouger un volume ou lancer un son ne recopie
+  plus tous les sons et ne trie plus la liste pour rien. Avec 5 000 sons, un cran de volume demande
+  0,1 ms au lieu de 1,5 ms (7 ms avec le tri par titre).
+- **Dépendances surveillées** : elles sont comparées aux failles connues à chaque push et chaque semaine.
+
 ## 0.13.2 — 24 décembre 2026
 
 - **Dépendances à jour** : la conversion de fréquence des sons (rubato 5.1), le serveur (tokio 1.55) et
