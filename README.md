@@ -250,6 +250,7 @@ le relance. Rien d'autre n'est modifié : ta bibliothèque et tes réglages rest
 | Geste | Effet |
 |---|---|
 | Clic sur un son | Le joue, selon son comportement (superposer par défaut) |
+| Alt+clic sur un son | L'écoute au casque seulement : les autres n'entendent rien. De nouveau, l'arrête |
 | Clic droit, ou bouton `•••` | Modifier : titre, image, partie jouée et fondus, raccourci, catégories, partage. Le volume, la vitesse, le comportement et le favori se règlent dans la colonne de droite, qui montre ce son |
 | Ctrl+clic, Maj+clic, Ctrl+A | Sélectionner plusieurs sons. Échap désélectionne |
 | Glisser un son | Le déplacer, avec le tri « Mon ordre » et sans recherche en cours |

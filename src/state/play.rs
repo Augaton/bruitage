@@ -143,6 +143,16 @@ impl Core {
         self.play(sound, Mode::Restart, false, true);
     }
 
+    /// Alt + click on a sound: in your headphones only. Again while it plays, it stops.
+    pub fn listen(&self, sound: &Sound) {
+        let voices = self.engine.voices();
+        if voices.iter().any(|v| v.local && v.sound_id == sound.id) {
+            self.engine.stop_local(&sound.id);
+        } else {
+            self.preview(sound);
+        }
+    }
+
     fn play(&self, sound: &Sound, mode: Mode, exclusive: bool, local: bool) {
         if lock(&self.missing).contains(&sound.id) {
             self.toast(format!("Fichier introuvable : {}", sound.path), true);

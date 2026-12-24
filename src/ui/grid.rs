@@ -99,7 +99,10 @@ impl App {
                         };
                         let (action, resp) =
                             pad(ui, rect, Id::unique(("pad", &sound.id)), &view, draggable);
-                        let resp = resp.on_hover_text(&sound.title); // cut off in a small tile
+                        let resp = resp.on_hover_ui(|ui| {
+                            ui.label(&sound.title); // cut off in a small tile
+                            hint(ui, "Alt + clic : l’écouter au casque seulement");
+                        });
                         if resp.hovered() && !view.missing {
                             hovered = true;
                             self.warm_up(ui.ctx(), sound);
@@ -167,8 +170,9 @@ impl App {
         }
     }
 
-    /// A click on a sound plays it. With Ctrl, it goes into the selection or out of it; with
-    /// Shift, every sound from the last one clicked to this one is selected.
+    /// A click on a sound plays it; with Alt, for your ears only. With Ctrl, it goes into the
+    /// selection or out of it; with Shift, every sound from the last one clicked to this one is
+    /// selected.
     fn click_pad(&mut self, modifiers: Modifiers, id: &str, list: &[&Sound]) {
         if modifiers.command {
             listing::toggle(&mut self.selected, &mut self.anchor, id);
@@ -176,7 +180,10 @@ impl App {
             listing::select_range(&mut self.selected, &mut self.anchor, list, id);
         } else {
             self.focus = Some(id.to_string());
-            self.core.trigger(id);
+            match list.iter().find(|s| s.id == id) {
+                Some(sound) if modifiers.alt => self.core.listen(sound),
+                _ => self.core.trigger(id),
+            }
         }
     }
 

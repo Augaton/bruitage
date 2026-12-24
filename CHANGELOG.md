@@ -3,6 +3,12 @@
 Jusqu'à la 0.10.35, chaque push sur `main` publiait une Release : 0.3.8 était la huitième exécution
 de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un tag `v<version>`.
 
+## 0.13.14 — 24 décembre 2026
+
+- **Alt + clic sur un son l'écoute au casque seulement** : les autres n'entendent rien, et ce n'est pas
+  compté dans « Les plus joués ». De nouveau Alt + clic, il s'arrête. Avant, il fallait ouvrir
+  « Découper et régler… ».
+
 ## 0.13.13 — 24 décembre 2026
 
 - **Entrée dans la recherche joue le premier résultat** : Ctrl+F, trois lettres, Entrée. Le champ garde le
