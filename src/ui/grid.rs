@@ -6,12 +6,12 @@ impl App {
     pub(super) fn grid(
         &mut self,
         ui: &mut Ui,
-        snap: &Snapshot,
+        snap: &Arc<Snapshot>,
         voices: &[VoiceInfo],
         status: &Status,
     ) {
         let lib = &snap.lib;
-        self.refresh_visible(lib);
+        self.refresh_visible(snap);
         if self.view == View::Online {
             self.online(ui);
             return;
@@ -30,7 +30,7 @@ impl App {
             self.empty_state(ui, lib, status);
             return;
         }
-        let list: Vec<&Sound> = self.visible.iter().map(|&i| &lib.sounds[i]).collect();
+        let list: Vec<&Sound> = self.visible.iter().map(|&i| &*lib.sounds[i]).collect();
         let (missing, failed) = (&snap.missing, &snap.failed_hotkeys);
         let mut counts: HashMap<&str, usize> = HashMap::new();
         let mut progress: HashMap<&str, f32> = HashMap::new(); // newest voice of each sound
@@ -296,7 +296,7 @@ impl App {
                 let selected = &self.selected;
                 self.core.change(|lib| {
                     for s in lib.sounds.iter_mut().filter(|s| selected.contains(&s.id)) {
-                        s.favorite = !all_favorite;
+                        Arc::make_mut(s).favorite = !all_favorite;
                     }
                 });
             }
@@ -314,7 +314,8 @@ impl App {
                     let ids = chosen.map(|s| s.id.clone()).collect();
                     self.confirm = Some(Confirm::ShareSounds { ids });
                 } else {
-                    self.core.share_all(chosen.cloned().collect());
+                    self.core
+                        .share_all(chosen.map(|s| Sound::clone(s)).collect());
                     self.selected.clear();
                 }
             }

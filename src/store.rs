@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf, Prefix};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use serde_json::Value;
 
@@ -119,7 +119,7 @@ pub fn load_library() -> Loaded {
                 let mut moved = false;
                 for s in &mut lib.sounds {
                     if let Some(p) = move_prefix(&s.path, &from, &to) {
-                        s.path = p;
+                        Arc::make_mut(s).path = p;
                         moved = true;
                     }
                 }

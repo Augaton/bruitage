@@ -1,5 +1,6 @@
 // Import of Soundpad's soundlist.spl: sounds, hotkeys and (nested) categories.
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::keys;
 use crate::model::{
@@ -263,25 +264,26 @@ pub fn merge_import(library: &mut Library, parsed: &Parsed) -> (usize, usize) {
             });
             sound.duration = p.duration;
             let id = sound.id.clone();
-            library.sounds.push(sound);
+            library.sounds.push(sound.into());
             known.insert(path, id.clone());
             added += 1;
             id
         })
         .collect();
     for pc in &parsed.categories {
-        let cat = match library.categories.iter().position(|c| c.name == pc.name) {
-            Some(i) => &mut library.categories[i],
+        let at = match library.categories.iter().position(|c| c.name == pc.name) {
+            Some(i) => i,
             None => {
-                library.categories.push(Category {
+                library.categories.push(Arc::new(Category {
                     id: new_id(),
                     name: pc.name.clone(),
                     sound_ids: Vec::new(),
                     hotkey: None,
-                });
-                library.categories.last_mut().unwrap()
+                }));
+                library.categories.len() - 1
             }
         };
+        let cat = Arc::make_mut(&mut library.categories[at]);
         let mut inside: HashSet<String> = cat.sound_ids.iter().cloned().collect();
         for &i in &pc.indexes {
             if inside.insert(ids[i].clone()) {
@@ -391,7 +393,7 @@ mod tests {
 
         assert_eq!(merge_import(&mut lib, &parsed), (0, 3));
         assert_eq!(lib.categories.len(), 2);
-        assert_eq!(mes_sons(&lib), vec![tom.id, "mine".to_string()]);
+        assert_eq!(mes_sons(&lib), vec![tom.id.clone(), "mine".to_string()]);
     }
 
     #[test]

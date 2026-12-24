@@ -2,6 +2,7 @@
 // give.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use serde::Serialize;
 
@@ -31,8 +32,10 @@ pub struct Profile {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Library {
     pub version: u32,
-    pub sounds: Vec<Sound>,
-    pub categories: Vec<Category>,
+    /// Shared with the copies the window draws: copying a library copies no sound, and changing
+    /// one sound copies that one only.
+    pub sounds: Vec<Arc<Sound>>,
+    pub categories: Vec<Arc<Category>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub profiles: Vec<Profile>,
     pub settings: Settings,
@@ -52,19 +55,22 @@ impl Default for Library {
 
 impl Library {
     pub fn sound(&self, id: &str) -> Option<&Sound> {
-        self.sounds.iter().find(|s| s.id == id)
+        self.sounds.iter().find(|s| s.id == id).map(Arc::as_ref)
     }
 
     pub fn sound_mut(&mut self, id: &str) -> Option<&mut Sound> {
-        self.sounds.iter_mut().find(|s| s.id == id)
+        let found = self.sounds.iter_mut().find(|s| s.id == id);
+        found.map(Arc::make_mut)
     }
 
     pub fn category(&self, id: &str) -> Option<&Category> {
-        self.categories.iter().find(|c| c.id == id)
+        let found = self.categories.iter().find(|c| c.id == id);
+        found.map(Arc::as_ref)
     }
 
     pub fn category_mut(&mut self, id: &str) -> Option<&mut Category> {
-        self.categories.iter_mut().find(|c| c.id == id)
+        let found = self.categories.iter_mut().find(|c| c.id == id);
+        found.map(Arc::make_mut)
     }
 
     /// Puts a device in an added output's slot, or empties it. An emptied slot is forgotten by

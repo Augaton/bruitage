@@ -15,7 +15,7 @@ nnnoiseless = { version = "0.5", default-features = false } # no CLI: it pulled 
 rfd = "0.17"
 raw-window-handle = "0.6"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] } # rc: the sounds of a library are Arc
 serde_json = "1"
 windows = { version = "0.62", features = [
   "Win32_Foundation",

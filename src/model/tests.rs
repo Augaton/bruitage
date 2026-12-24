@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::*;
 use serde_json::json;
 use std::collections::HashSet;
@@ -221,7 +223,7 @@ fn a_library_of_a_later_release_is_left_unwritten() {
 #[test]
 fn the_stamp_is_the_only_thing_the_saved_file_adds() {
     let mut library = Library::default();
-    library.sounds.push(Sound::new("C:\\sons\\a.wav"));
+    library.sounds.push(Sound::new("C:\\sons\\a.wav").into());
     let text = |saved_by| {
         serde_json::to_string_pretty(&Saved {
             library: &library,
@@ -414,12 +416,12 @@ fn normalize_library_keeps_valid_data_and_repairs_the_rest() {
     );
     assert_eq!(
         lib.categories,
-        vec![Category {
+        [Arc::new(Category {
             id: "c".into(),
             name: "Mes sons".into(),
             sound_ids: vec!["a".into()],
             hotkey: None,
-        }]
+        })]
     );
     assert_eq!(lib.settings.cable_device, Cable::Off);
     assert_eq!(lib.settings.max_voices, 64);
@@ -433,18 +435,30 @@ fn normalize_library_keeps_valid_data_and_repairs_the_rest() {
 }
 
 #[test]
+fn a_copy_shares_what_is_not_changed_and_keeps_what_was() {
+    let mut lib = Library::default();
+    lib.sounds.push(Sound::new("C:\\a.wav").into());
+    lib.sounds.push(Sound::new("C:\\b.wav").into());
+    let copy = lib.clone();
+    let id = lib.sounds[0].id.clone();
+    lib.sound_mut(&id).unwrap().volume = 0.5;
+    assert_eq!((copy.sounds[0].volume, lib.sounds[0].volume), (1.0, 0.5));
+    assert!(Arc::ptr_eq(&copy.sounds[1], &lib.sounds[1]));
+}
+
+#[test]
 fn the_library_round_trips_through_json() {
     let mut lib = Library::default();
-    lib.sounds.push(Sound::new("C:\\x\\ba dum tss.mp3"));
+    lib.sounds.push(Sound::new("C:\\x\\ba dum tss.mp3").into());
     lib.settings.cable_device = Cable::Filter;
     lib.settings.hotkeys.vol_up = Some("Ctrl+Up".into());
     lib.settings.close_to_tray = false;
-    lib.categories.push(Category {
+    lib.categories.push(Arc::new(Category {
         id: "c".into(),
         name: "Memes".into(),
         sound_ids: vec![lib.sounds[0].id.clone()],
         hotkey: Some("F13".into()),
-    });
+    }));
     let text = serde_json::to_string(&lib).unwrap();
     assert_eq!(
         normalize_library(&serde_json::from_str(&text).unwrap()),
@@ -882,12 +896,12 @@ fn a_profile_puts_categories_aside_with_their_sounds_and_their_keys() {
     // A category made afterwards is shown by every profile.
     let game = lib.profiles[1].id.clone();
     lib.switch_profile(&game);
-    lib.categories.push(Category {
+    lib.categories.push(Arc::new(Category {
         id: "three".into(),
         name: "Trois".into(),
         sound_ids: vec!["a".into()],
         hotkey: None,
-    });
+    }));
     assert!(lib.category_shown("three"));
     assert!(
         lib.hidden_sounds().is_empty(),

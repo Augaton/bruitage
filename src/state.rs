@@ -107,7 +107,7 @@ pub struct Core {
 }
 
 /// The files to delete with the `removed` sounds: clips in `dir` that no `kept` sound plays.
-fn orphan_clips(removed: &[Sound], kept: &[Sound], dir: &Path) -> Vec<String> {
+fn orphan_clips(removed: &[Arc<Sound>], kept: &[Arc<Sound>], dir: &Path) -> Vec<String> {
     removed
         .iter()
         .filter(|s| store::is_in(&s.path, dir))

@@ -2,6 +2,7 @@
 //! of egui. `App` (mod.rs, grid.rs) keeps the cache and the side effects around it.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::model::{Library, Sound, search_key};
 
@@ -75,6 +76,31 @@ pub fn visible(lib: &Library, view: &View, query: &str, sort: Sort) -> Vec<usize
     list
 }
 
+/// Whether `visible` gives the same list for both, one a changed copy of the other: a volume, a
+/// mix, a hotkey do not move the sounds. What a copy still shares with the other is told apart by
+/// its address alone.
+pub fn same_list(a: &Library, b: &Library, sort: Sort) -> bool {
+    let hidden = |l: &Library| -> Vec<String> {
+        l.active_profile()
+            .map(|p| p.hidden_categories.clone())
+            .unwrap_or_default()
+    };
+    a.sounds.len() == b.sounds.len()
+        && a.categories.len() == b.categories.len()
+        && a.sounds.iter().zip(&b.sounds).all(|(x, y)| {
+            Arc::ptr_eq(x, y)
+                || (x.id == y.id
+                    && x.title == y.title
+                    && x.favorite == y.favorite
+                    && (sort != Sort::Plays || x.plays == y.plays))
+        })
+        && a.categories
+            .iter()
+            .zip(&b.categories)
+            .all(|(x, y)| Arc::ptr_eq(x, y) || (x.id == y.id && x.sound_ids == y.sound_ids))
+        && hidden(a) == hidden(b)
+}
+
 /// The view to show once a clip has just been kept. The mixing page, where it was kept, has no
 /// right column, the only place a sound's volume, speed and mode are set: the library takes its
 /// place. Any other view stays, since the person has moved on in the meantime.
@@ -120,20 +146,20 @@ mod tests {
     use super::*;
     use crate::model::Category;
 
-    fn sound(id: &str, title: &str) -> Sound {
+    fn sound(id: &str, title: &str) -> Arc<Sound> {
         let mut s = Sound::new(&format!("C:/sons/{id}.mp3"));
         s.id = id.into();
         s.title = title.into();
-        s
+        s.into()
     }
 
-    fn category(id: &str, sound_ids: &[&str]) -> Category {
-        Category {
+    fn category(id: &str, sound_ids: &[&str]) -> Arc<Category> {
+        Arc::new(Category {
             id: id.into(),
             name: id.into(),
             sound_ids: sound_ids.iter().map(|s| s.to_string()).collect(),
             hotkey: None,
-        }
+        })
     }
 
     /// Four sounds, in this order of the library: Éclat, bravo, Alpha, Zèbre.
@@ -176,8 +202,8 @@ mod tests {
     #[test]
     fn the_views_show_their_own_sounds() {
         let mut lib = library();
-        lib.sounds[1].favorite = true;
-        lib.sounds[3].favorite = true;
+        lib.sound_mut("b").unwrap().favorite = true;
+        lib.sound_mut("d").unwrap().favorite = true;
         assert_eq!(
             show(&lib, &View::All, "", Sort::Manual),
             ["a", "b", "c", "d"]
@@ -246,13 +272,44 @@ mod tests {
     #[test]
     fn the_most_played_come_first_and_ties_keep_the_order_of_the_library() {
         let mut lib = library();
-        lib.sounds[0].plays = 1;
-        lib.sounds[1].plays = 5;
-        lib.sounds[2].plays = 1;
+        lib.sound_mut("a").unwrap().plays = 1;
+        lib.sound_mut("b").unwrap().plays = 5;
+        lib.sound_mut("c").unwrap().plays = 1;
         assert_eq!(
             show(&lib, &View::All, "", Sort::Plays),
             ["b", "a", "c", "d"]
         );
+    }
+
+    #[test]
+    fn the_list_is_made_again_only_when_something_it_depends_on_changed() {
+        let mut before = library();
+        before.categories = vec![category("c1", &["a", "b"])];
+        before.add_profile("Jeu", vec!["c1".into()]).unwrap();
+        let same = |sort: Sort, change: &dyn Fn(&mut Library)| {
+            let mut after = before.clone();
+            change(&mut after);
+            same_list(&before, &after, sort)
+        };
+        let manual = |change: &dyn Fn(&mut Library)| same(Sort::Manual, change);
+        assert!(manual(&|_| {}));
+        assert!(manual(&|l| l.sound_mut("a").unwrap().volume = 0.5));
+        assert!(manual(&|l| l.settings.mix.app_volume = 0.5));
+        assert!(manual(&|l| l.sound_mut("a").unwrap().plays += 1));
+        assert!(!same(Sort::Plays, &|l| l.sound_mut("a").unwrap().plays += 1));
+        assert!(!manual(&|l| l.sound_mut("a").unwrap().title = "Z".into()));
+        assert!(!manual(&|l| l.sound_mut("a").unwrap().favorite = true));
+        assert!(!manual(&|l| l.sounds.swap(0, 1)));
+        assert!(!manual(&|l| drop(l.sounds.pop())));
+        assert!(!manual(&|l| l
+            .category_mut("c1")
+            .unwrap()
+            .sound_ids
+            .swap(0, 1)));
+        assert!(!manual(&|l| l.categories.clear()));
+        assert!(!manual(&|l| drop(
+            l.switch_profile(crate::model::DEFAULT_PROFILE)
+        )));
     }
 
     fn selection(selected: &HashSet<String>) -> Vec<&str> {
@@ -280,7 +337,7 @@ mod tests {
     #[test]
     fn shift_click_selects_from_the_anchor_to_the_sound_in_either_direction() {
         let lib = library();
-        let list: Vec<&Sound> = lib.sounds.iter().collect();
+        let list: Vec<&Sound> = lib.sounds.iter().map(Arc::as_ref).collect();
         let (mut selected, mut anchor) = (HashSet::new(), Some("b".to_string()));
         select_range(&mut selected, &mut anchor, &list, "d");
         assert_eq!(selection(&selected), ["b", "c", "d"]);
@@ -293,7 +350,7 @@ mod tests {
     #[test]
     fn shift_click_with_an_anchor_that_is_not_shown_selects_only_that_sound() {
         let lib = library();
-        let list: Vec<&Sound> = lib.sounds.iter().collect();
+        let list: Vec<&Sound> = lib.sounds.iter().map(Arc::as_ref).collect();
         let (mut selected, mut anchor) = (HashSet::new(), Some("filtered out".to_string()));
         select_range(&mut selected, &mut anchor, &list, "c");
         assert_eq!(selection(&selected), ["c"]);
@@ -302,7 +359,7 @@ mod tests {
     #[test]
     fn the_first_shift_click_selects_the_sound_and_makes_it_the_anchor() {
         let lib = library();
-        let list: Vec<&Sound> = lib.sounds.iter().collect();
+        let list: Vec<&Sound> = lib.sounds.iter().map(Arc::as_ref).collect();
         let (mut selected, mut anchor) = (HashSet::new(), None);
         select_range(&mut selected, &mut anchor, &list, "c");
         assert_eq!(selection(&selected), ["c"]);

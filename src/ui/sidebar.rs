@@ -27,7 +27,7 @@ impl App {
         self.profile_tile(ui, lib);
         rail_rule(ui);
         let hidden = lib.hidden_sounds();
-        let shown = |s: &&Sound| !hidden.contains(s.id.as_str());
+        let shown = |s: &&Arc<Sound>| !hidden.contains(s.id.as_str());
         let all = lib.sounds.iter().filter(shown).count();
         let favorites = lib
             .sounds
@@ -254,7 +254,7 @@ impl App {
                     hotkey: None,
                 };
                 let id = c.id.clone();
-                lib.categories.push(c);
+                lib.categories.push(c.into());
                 id
             }
         });

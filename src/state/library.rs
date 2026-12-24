@@ -110,10 +110,10 @@ impl Core {
         let added = self.edit(|lib| {
             let mut known: HashSet<String> =
                 lib.sounds.iter().map(|s| s.path.to_lowercase()).collect();
-            let fresh: Vec<Sound> = paths
+            let fresh: Vec<Arc<Sound>> = paths
                 .iter()
                 .filter(|p| known.insert(p.to_lowercase()))
-                .map(|p| Sound::new(p))
+                .map(|p| Arc::new(Sound::new(p)))
                 .collect();
             let ids: Vec<String> = fresh.iter().map(|s| s.id.clone()).collect();
             lib.sounds.extend(fresh);
@@ -273,7 +273,7 @@ impl Core {
                 c.sound_ids.push(s.id.clone());
             }
             let id = s.id.clone();
-            lib.sounds.push(s);
+            lib.sounds.push(s.into());
             id
         });
         self.save_now();
@@ -309,13 +309,13 @@ impl Core {
 
     pub fn remove_sounds(&self, ids: &[String]) {
         let ids: HashSet<&String> = ids.iter().collect();
-        let removed: Vec<Sound> = self.edit(|lib| {
+        let removed: Vec<Arc<Sound>> = self.edit(|lib| {
             let (removed, kept) = std::mem::take(&mut lib.sounds)
                 .into_iter()
                 .partition(|s| ids.contains(&s.id));
             lib.sounds = kept;
             for c in &mut lib.categories {
-                c.sound_ids.retain(|x| !ids.contains(x));
+                Arc::make_mut(c).sound_ids.retain(|x| !ids.contains(x));
             }
             removed
         });

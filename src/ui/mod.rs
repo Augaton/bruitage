@@ -114,8 +114,8 @@ pub struct App {
     focus_search: bool,
     snap: Arc<Snapshot>, // the library as drawn, taken again only when it changed
     rev: u64,
-    visible: Vec<usize>, // indices of the sounds shown, for (revision, view, query, sort)
-    visible_for: Option<(u64, View, String, Sort)>,
+    visible: Vec<usize>, // indices of the sounds shown, for that library, view, query and sort
+    visible_for: Option<(Arc<Snapshot>, (View, String, Sort))>,
     tray: Option<tray::Tray>,
     quitting: Arc<AtomicBool>, // "Quitter" in the icon's menu: the window closes for real
     hide_at_start: bool,       // launched with Windows: straight to the notification area
@@ -262,19 +262,24 @@ impl App {
     }
 
     /// The sounds shown, filtered and sorted again only when the library or the view changed.
-    fn refresh_visible(&mut self, lib: &Library) {
+    fn refresh_visible(&mut self, snap: &Arc<Snapshot>) {
+        let lib = &snap.lib;
         // The profile in use may put the category being looked at aside.
         if let View::Category(id) = &self.view
             && !lib.category_shown(id)
         {
             self.set_view(View::All);
         }
-        let key = (self.rev, self.view.clone(), self.query.clone(), self.sort);
-        if self.visible_for.as_ref() == Some(&key) {
+        let key = (self.view.clone(), self.query.clone(), self.sort);
+        if let Some((shown, known)) = &mut self.visible_for
+            && *known == key
+            && (Arc::ptr_eq(shown, snap) || listing::same_list(&shown.lib, lib, self.sort))
+        {
+            *shown = snap.clone(); // the next comparison is with this one, which shares the most
             return;
         }
         self.visible = listing::visible(lib, &self.view, &self.query, self.sort);
-        self.visible_for = Some(key);
+        self.visible_for = Some((snap.clone(), key));
     }
 
     fn view_category(&self) -> Option<String> {
@@ -447,8 +452,10 @@ impl eframe::App for App {
         if rev != self.rev {
             self.rev = rev;
             self.snap = Arc::new(self.core.snapshot());
-            let ids: HashSet<&String> = self.snap.lib.sounds.iter().map(|s| &s.id).collect();
-            self.selected.retain(|id| ids.contains(id));
+            if !self.selected.is_empty() {
+                let ids: HashSet<&String> = self.snap.lib.sounds.iter().map(|s| &s.id).collect();
+                self.selected.retain(|id| ids.contains(id));
+            }
         }
         let snap = self.snap.clone();
         let lib = &snap.lib;

@@ -1,6 +1,7 @@
 // The library file, read back: untrusted JSON, of which only what is well formed is kept.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -242,8 +243,8 @@ pub fn normalize_library(raw: &Value) -> Library {
     });
     Library {
         version: 1,
-        sounds,
-        categories,
+        sounds: sounds.into_iter().map(Arc::new).collect(),
+        categories: categories.into_iter().map(Arc::new).collect(),
         profiles,
         settings,
     }
