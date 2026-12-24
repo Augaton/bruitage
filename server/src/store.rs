@@ -1,8 +1,8 @@
 // What the server keeps: db.json (friends and sounds) and files/<id>.<ext>. Ids are made here
 // and looked up in the index, so a request never names a path.
 use std::fs;
-use std::io;
-use std::path::PathBuf;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -62,7 +62,7 @@ struct Entry {
     created: u64,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct Db {
     friends: Vec<Friend>,
     sounds: Vec<Entry>,
@@ -139,6 +139,21 @@ pub fn content_type(ext: &str) -> &'static str {
     }
 }
 
+/// Temp file, on the disk, then rename: neither a crash nor a power cut leaves half a file.
+fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    let tmp = path.with_added_extension("tmp");
+    fs::File::create(&tmp)
+        .and_then(|mut f| {
+            f.write_all(bytes)?;
+            f.sync_all()
+        })
+        .and_then(|()| fs::rename(&tmp, path))
+        .map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            Error::disk(e)
+        })
+}
+
 /// One line, 100 characters at most.
 fn clean(text: &str) -> String {
     let text: String = text
@@ -166,12 +181,15 @@ impl Store {
         })
     }
 
-    /// Temp file then rename: a crash never leaves half an index.
-    fn save(&self) -> Result<(), Error> {
-        let tmp = self.dir.join("db.json.tmp");
-        let text = serde_json::to_vec_pretty(&self.db).map_err(|e| Error::Disk(e.to_string()))?;
-        fs::write(&tmp, text).map_err(Error::disk)?;
-        fs::rename(tmp, self.dir.join("db.json")).map_err(Error::disk)
+    /// Changes the index, on the disk too. One that cannot be written (disk full) is left as it
+    /// was: what the server answers is always what it will still know once restarted.
+    fn commit(&mut self, change: impl FnOnce(&mut Db)) -> Result<(), Error> {
+        let mut db = self.db.clone();
+        change(&mut db);
+        let text = serde_json::to_vec_pretty(&db).map_err(|e| Error::Disk(e.to_string()))?;
+        write_synced(&self.dir.join("db.json"), &text)?;
+        self.db = db;
+        Ok(())
     }
 
     fn file(&self, id: &str, ext: &str) -> PathBuf {
@@ -198,23 +216,19 @@ impl Store {
             return Err(Error::Duplicate);
         }
         let code = random()?;
-        self.db.friends.push(Friend {
+        let friend = Friend {
             name,
             code_sha256: sha256(code.as_bytes()),
-        });
-        self.save()?;
+        };
+        self.commit(|db| db.friends.push(friend))?;
         Ok(code)
     }
 
     pub fn revoke(&mut self, name: &str) -> Result<(), Error> {
-        let before = self.db.friends.len();
-        self.db
-            .friends
-            .retain(|f| !f.name.eq_ignore_ascii_case(name));
-        if self.db.friends.len() == before {
+        if !self.users().any(|u| u.eq_ignore_ascii_case(name)) {
             return Err(Error::NotFound);
         }
-        self.save()
+        self.commit(|db| db.friends.retain(|f| !f.name.eq_ignore_ascii_case(name)))
     }
 
     /// Newest first.
@@ -259,8 +273,9 @@ impl Store {
             return Err(Error::Full);
         }
         let id = random()?;
-        fs::write(self.file(&id, ext), bytes).map_err(Error::disk)?;
-        self.db.sounds.push(Entry {
+        let file = self.file(&id, ext);
+        write_synced(&file, bytes)?;
+        let entry = Entry {
             id: id.clone(),
             title,
             author: me.to_string(),
@@ -272,8 +287,10 @@ impl Store {
             created: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs()),
-        });
-        self.save()?;
+        };
+        self.commit(|db| db.sounds.push(entry)).inspect_err(|_| {
+            let _ = fs::remove_file(&file); // in no index: nothing would ever remove it
+        })?;
         Ok(id)
     }
 
@@ -297,10 +314,11 @@ impl Store {
         if self.used() - self.db.sounds[i].image_size + size > self.max_storage {
             return Err(Error::Full);
         }
-        fs::write(self.file(id, "png"), png).map_err(Error::disk)?;
-        self.db.sounds[i].image = true;
-        self.db.sounds[i].image_size = size;
-        self.save()
+        write_synced(&self.file(id, "png"), png)?;
+        self.commit(|db| {
+            db.sounds[i].image = true;
+            db.sounds[i].image_size = size;
+        })
     }
 
     pub fn audio(&self, id: &str) -> Result<(PathBuf, String), Error> {
@@ -321,8 +339,10 @@ impl Store {
         if by.is_some_and(|me| self.db.sounds[i].author != me) {
             return Err(Error::Forbidden);
         }
-        let s = self.db.sounds.remove(i);
-        self.save()?;
+        let s = self.db.sounds[i].clone();
+        self.commit(|db| {
+            db.sounds.remove(i);
+        })?;
         let _ = fs::remove_file(self.file(&s.id, &s.ext));
         let _ = fs::remove_file(self.file(&s.id, "png"));
         Ok(())
@@ -385,6 +405,30 @@ mod tests {
         fs::write(dir.join("db.json"), "{").unwrap();
         assert!(Store::open(dir.clone(), 1, 1).is_err());
         assert_eq!(fs::read_to_string(dir.join("db.json")).unwrap(), "{");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_change_that_cannot_be_written_did_not_happen() {
+        let dir = temp("full");
+        let mut s = Store::open(dir.clone(), 1000, 1000).unwrap();
+        let code = s.invite("Alice").unwrap();
+        let id = s.add("Alice", "un", WAV).unwrap();
+        // A folder where the temp file goes: the index can no longer be written.
+        fs::create_dir(dir.join("db.json.tmp")).unwrap();
+        assert!(matches!(s.invite("Bob"), Err(Error::Disk(_))));
+        assert!(matches!(s.revoke("Alice"), Err(Error::Disk(_))));
+        assert!(matches!(
+            s.add("Alice", "deux", b"OggS deux"),
+            Err(Error::Disk(_))
+        ));
+        assert!(matches!(s.remove(&id, None), Err(Error::Disk(_))));
+        assert_eq!(s.users().collect::<Vec<_>>(), ["Alice"]);
+        assert_eq!(s.user(&code).as_deref(), Some("Alice"));
+        assert_eq!(s.list("Alice", "").len(), 1);
+        // The sound kept its file, the one refused left none.
+        assert!(s.audio(&id).unwrap().0.exists());
+        assert_eq!(fs::read_dir(dir.join("files")).unwrap().count(), 1);
         fs::remove_dir_all(dir).unwrap();
     }
 

@@ -110,9 +110,6 @@ async fn set_image(
     Path(id): Path<String>,
     body: Bytes,
 ) -> Result<(), Error> {
-    if body.len() > MAX_IMAGE_BYTES {
-        return Err(Error::TooBig);
-    }
     blocking(move || lock(&s).set_image(&me, &id, &body)).await
 }
 
@@ -141,7 +138,7 @@ async fn remove(
     User(me): User,
     Path(id): Path<String>,
 ) -> Result<(), Error> {
-    lock(&s).remove(&id, Some(&me))
+    blocking(move || lock(&s).remove(&id, Some(&me))).await
 }
 
 fn app(store: Shared, max_upload: usize) -> Router {
@@ -149,8 +146,13 @@ fn app(store: Shared, max_upload: usize) -> Router {
         .route("/api/sounds", get(list).post(upload))
         .route("/api/sounds/{id}", delete(remove))
         .route("/api/sounds/{id}/audio", get(audio))
-        .route("/api/sounds/{id}/image", put(set_image).get(image))
-        .layer(DefaultBodyLimit::max(max_upload.max(MAX_IMAGE_BYTES)))
+        .route(
+            "/api/sounds/{id}/image",
+            put(set_image)
+                .get(image)
+                .layer(DefaultBodyLimit::max(MAX_IMAGE_BYTES)),
+        )
+        .layer(DefaultBodyLimit::max(max_upload))
         .with_state(store)
 }
 
