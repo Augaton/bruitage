@@ -382,7 +382,10 @@ impl Core {
         };
         let removed = removed.taken.sounds;
         for (_, s) in removed.iter().filter(|(_, s)| s.image) {
-            images::remove(&s.id);
+            // Not if an import brought the sound back meanwhile.
+            if self.read(|l| l.sound(&s.id).is_none()) {
+                images::remove(&s.id);
+            }
         }
         let dead = self.read(|l| orphan_clips(&removed, &l.sounds, &store::clips_dir()));
         for path in dead {

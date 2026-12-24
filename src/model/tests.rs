@@ -1060,3 +1060,79 @@ fn removed_sounds_go_back_where_they_were() {
     assert_eq!(lib.sound("d").unwrap().hotkey.as_deref(), Some("F4"));
     assert_eq!(lib.categories[0].sound_ids, ["d", "b", "a"]);
 }
+
+#[test]
+fn another_library_adds_its_sounds_and_changes_nothing_here() {
+    let sound = |id: &str, title: &str, hotkey: &str| {
+        let mut s = Sound::new("x.mp3");
+        (s.id, s.title, s.hotkey) = (id.into(), title.into(), Some(hotkey.into()));
+        Arc::new(s)
+    };
+    let category = |id: &str, name: &str, inside: &[&str], hotkey: &str| {
+        Arc::new(Category {
+            id: id.into(),
+            name: name.into(),
+            sound_ids: inside.iter().map(|s| s.to_string()).collect(),
+            hotkey: Some(hotkey.into()),
+        })
+    };
+    let mut other = Library {
+        sounds: vec![sound("a", "A", "F1"), sound("b", "B", "F2")],
+        categories: vec![
+            category("c1", "Jeux", &["a", "b"], "F3"),
+            category("c2", "Films", &["b"], "F4"),
+        ],
+        ..Library::default()
+    };
+    let s = &mut other.settings;
+    s.max_voices = 7;
+    s.library_code = "ab12".into();
+    s.mic_device = Device::named("Leur micro");
+    s.extra_outputs[0] = Some(Device::named("Leur sortie"));
+    s.mix.extra_mics.push(ExtraMic::new("Leur autre micro"));
+    s.mix.sounds_sends = Sends::from_bits(0b111);
+    s.mix.monitor_volume = 0.5;
+    other.add_profile("Jeu", vec!["c2".into()]).unwrap();
+
+    // An empty library becomes that one, but for its devices and its invitation.
+    let mut empty = Library::default();
+    empty.settings.mic_device = Device::named("Mon micro");
+    assert_eq!(empty.merge(other.clone()), (2, 0));
+    assert_eq!(
+        (&empty.sounds, &empty.categories),
+        (&other.sounds, &other.categories)
+    );
+    let s = &empty.settings;
+    assert_eq!((s.max_voices, s.mix.monitor_volume), (7, 0.5));
+    assert_eq!(
+        (s.mic_device.id.as_str(), s.library_code.as_str()),
+        ("Mon micro", "")
+    );
+    assert!(s.extra_outputs[0].is_none() && s.mix.extra_mics.is_empty());
+    assert_eq!(
+        (empty.profiles.len(), &s.profile),
+        (2, &other.settings.profile)
+    );
+    let mixes = empty.profiles.iter().map(|p| &p.mix).chain([&s.mix]);
+    for mix in mixes {
+        assert!(mix.extra_mics.is_empty() && !mix.sounds_sends.has(FIRST_ADDED));
+    }
+    // Twice the same: nothing more.
+    let once = empty.clone();
+    assert_eq!(empty.merge(other.clone()), (0, 2));
+    assert_eq!(empty, once);
+
+    // One that is in use keeps what it has.
+    let mut mine = Library {
+        sounds: vec![sound("a", "Mon A", "F2"), sound("m", "M", "F4")],
+        categories: vec![category("mine", "Jeux", &["m"], "F5")],
+        ..Library::default()
+    };
+    let settings = mine.settings.clone();
+    assert_eq!(mine.merge(other), (1, 1));
+    assert_eq!((&mine.settings, mine.profiles.len()), (&settings, 0));
+    assert_eq!(mine.sound("a").unwrap().title, "Mon A");
+    assert_eq!(mine.sound("b").unwrap().hotkey, None, "F2 is taken");
+    assert_eq!(mine.categories[0].sound_ids, ["m", "a", "b"]);
+    assert_eq!(mine.categories[1].hotkey, None, "F4 is taken");
+}

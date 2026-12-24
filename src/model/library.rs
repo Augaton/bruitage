@@ -142,6 +142,80 @@ impl Library {
         }
     }
 
+    // ---------- Another library ----------
+
+    /// Adds what `other`, exported from another computer, holds. Nothing here is changed but the
+    /// categories of the same name, which get its sounds: a sound already here (same id) is left
+    /// as it is, and a hotkey already used stays where it is. An empty library also takes the
+    /// profiles and the settings. Returns (added, already here).
+    pub fn merge(&mut self, other: Library) -> (usize, usize) {
+        if self.sounds.is_empty() && self.categories.is_empty() && self.profiles.is_empty() {
+            self.adopt(other.settings, other.profiles);
+        }
+        let mut present: HashSet<String> = self.sounds.iter().map(|s| s.id.clone()).collect();
+        let (total, before) = (other.sounds.len(), self.sounds.len());
+        for mut s in other.sounds {
+            if !present.insert(s.id.clone()) {
+                continue;
+            }
+            if let Some(h) = &s.hotkey
+                && self.hotkey_owner(h, &Action::Play(s.id.clone())).is_some()
+            {
+                Arc::make_mut(&mut s).hotkey = None;
+            }
+            self.sounds.push(s);
+        }
+        for mut c in other.categories {
+            let same = |x: &Arc<Category>| x.id == c.id || x.name == c.name;
+            let Some(at) = self.categories.iter().position(same) else {
+                if let Some(h) = &c.hotkey
+                    && self
+                        .hotkey_owner(h, &Action::Random(c.id.clone()))
+                        .is_some()
+                {
+                    Arc::make_mut(&mut c).hotkey = None;
+                }
+                self.categories.push(c);
+                continue;
+            };
+            let here = Arc::make_mut(&mut self.categories[at]);
+            let mut inside: HashSet<String> = here.sound_ids.iter().cloned().collect();
+            let fresh = c.sound_ids.iter().filter(|id| inside.insert((*id).clone()));
+            here.sound_ids.extend(fresh.cloned());
+        }
+        let added = self.sounds.len() - before;
+        (added, total - added)
+    }
+
+    /// Takes the settings and the profiles of another computer, but not what belongs to it: its
+    /// devices and what was sent to them, its mutes, its invitation.
+    fn adopt(&mut self, settings: Settings, profiles: Vec<Profile>) {
+        let here = std::mem::take(&mut self.settings);
+        self.settings = Settings {
+            monitor_device: here.monitor_device,
+            cable_device: here.cable_device,
+            mic_device: here.mic_device,
+            mic_enabled: here.mic_enabled,
+            mic_muted: here.mic_muted,
+            extra_outputs: here.extra_outputs,
+            app_muted: here.app_muted,
+            tray_tip_shown: here.tray_tip_shown,
+            install_offered: here.install_offered,
+            library_url: here.library_url,
+            library_code: here.library_code,
+            ..settings
+        };
+        self.profiles = profiles;
+        let mixes = self.profiles.iter_mut().map(|p| &mut p.mix);
+        for mix in mixes.chain([&mut self.settings.mix]) {
+            mix.extra_mics.clear();
+            for slot in 0..MAX_OUTPUTS {
+                mix.forget_output(FIRST_ADDED + slot);
+            }
+        }
+        self.settings.mix.extra_mics = here.mix.extra_mics;
+    }
+
     // ---------- Profiles ----------
 
     pub fn active_profile(&self) -> Option<&Profile> {

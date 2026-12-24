@@ -3,6 +3,13 @@
 Jusqu'à la 0.10.35, chaque push sur `main` publiait une Release : 0.3.8 était la huitième exécution
 de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un tag `v<version>`.
 
+## 0.13.9 — 24 décembre 2026
+
+- **Changer de PC** : dans les réglages, « Exporter… » copie la bibliothèque, ses fichiers audio et ses
+  images dans un dossier, et « Importer… » les ajoute sur l'autre PC. Rien de ce qui y est déjà n'est
+  remplacé ; une bibliothèque vide reprend aussi les profils et les réglages. Les périphériques et
+  l'invitation « En ligne » ne suivent pas : le dossier peut être donné sans ouvrir ton serveur.
+
 ## 0.13.8 — 24 décembre 2026
 
 - **« Retirer » s'annule** : après un retrait, un bouton « Annuler » reste 10 secondes. Les sons

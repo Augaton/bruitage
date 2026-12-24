@@ -365,7 +365,7 @@ fn title_from_url(url: &str) -> String {
 }
 
 /// A Windows file name from a title: no reserved characters or device names, 80 characters at most.
-fn file_stem(title: &str) -> String {
+pub fn file_stem(title: &str) -> String {
     let cleaned: String = title
         .chars()
         .map(|c| {
@@ -400,8 +400,18 @@ fn file_stem(title: &str) -> String {
     }
 }
 
-/// Writes to a new file, "stem (2).ext" when the name is taken: never over another file.
+/// Writes to a new file (see `new_file`).
 fn save_new(dir: &Path, stem: &str, ext: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    let (mut f, path) = new_file(dir, stem, ext)?;
+    if let Err(e) = f.write_all(bytes) {
+        let _ = fs::remove_file(&path);
+        return Err(e.to_string());
+    }
+    Ok(path)
+}
+
+/// A new file, "stem (2).ext" when the name is taken: never over another file.
+pub fn new_file(dir: &Path, stem: &str, ext: &str) -> Result<(fs::File, PathBuf), String> {
     for n in 1..1000 {
         let name = if n == 1 {
             format!("{stem}.{ext}")
@@ -414,12 +424,7 @@ fn save_new(dir: &Path, stem: &str, ext: &str, bytes: &[u8]) -> Result<PathBuf, 
             .create_new(true)
             .open(&path)
         {
-            Ok(mut f) => {
-                return f.write_all(bytes).map(|_| path.clone()).map_err(|e| {
-                    let _ = fs::remove_file(&path);
-                    e.to_string()
-                });
-            }
+            Ok(f) => return Ok((f, path)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e.to_string()),
         }

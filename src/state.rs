@@ -28,6 +28,7 @@ mod play;
 mod profiles;
 #[cfg(test)]
 mod tests;
+mod transfer;
 mod updates;
 
 pub const VOLUME_STEP: f32 = 0.1;
@@ -111,6 +112,7 @@ pub struct Core {
     new_pictures: Mutex<Vec<String>>, // sound ids whose picture the window must read again
     pub to_edit: Mutex<Option<String>>, // a sound just kept, for the window to open
     removed: Mutex<Option<Removed>>,
+    transferring: AtomicBool, // the library is being exported, or another one brought in
     hotkeys: OnceLock<Hotkeys<Action>>,
     saves: Mutex<Option<Sender<()>>>,
     write_lock: Mutex<()>,
@@ -224,6 +226,7 @@ impl Core {
                 new_pictures: Mutex::default(),
                 to_edit: Mutex::default(),
                 removed: Mutex::default(),
+                transferring: AtomicBool::new(false),
                 hotkeys: OnceLock::new(),
                 saves: Mutex::new(None),
                 write_lock: Mutex::new(()),

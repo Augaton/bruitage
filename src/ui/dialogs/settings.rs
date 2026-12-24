@@ -13,6 +13,7 @@ impl App {
         let mut autostart = self.autostart;
         let (mut find, mut install) = (false, false);
         let mut check = false;
+        let (mut export, mut import) = (false, false);
         let (filter_status, busy) = {
             let f = lock(&self.core.filter);
             (f.status.clone(), f.busy)
@@ -221,6 +222,15 @@ impl App {
                     }
                     hint(ui, &format!("Ta bibliothèque : {}. Celle d’avant le dernier lancement est gardée dans library.json.bak, et une par jour, les 7 derniers jours d’utilisation, dans le dossier sauvegardes.", crate::store::data_dir().join("library.json").display()));
                     rule(ui);
+                    ui.label(RichText::new("Changer de PC").family(strong()).color(TEXT));
+                    hint(ui, "Exporter copie ta bibliothèque, ses fichiers audio et ses images dans un dossier. Sur l’autre PC, importe ce dossier : ses sons s’ajoutent à ceux qui y sont. Les périphériques et l’invitation « En ligne » ne suivent pas.");
+                    ui.add_enabled_ui(!self.core.transferring(), |ui| {
+                        ui.horizontal(|ui| {
+                            export = ui.add_enabled(!snap.lib.sounds.is_empty(), Button::new("Exporter…")).clicked();
+                            import = ui.button("Importer…").clicked();
+                        });
+                    });
+                    rule(ui);
                     ui.label(RichText::new("Mises à jour").family(strong()).color(TEXT));
                     let found = lock(&self.core.update).as_ref().map(|r| r.version.clone());
                     match (crate::state::VERSION, found) {
@@ -292,6 +302,20 @@ impl App {
         }
         if find {
             self.find_missing();
+        }
+        if export
+            && let Some(parent) = rfd::FileDialog::new()
+                .set_title("Où créer le dossier exporté")
+                .pick_folder()
+        {
+            self.core.export_library(parent);
+        }
+        if import
+            && let Some(dir) = rfd::FileDialog::new()
+                .set_title("Dossier exporté par Bruitage (« Bruitage » et une date)")
+                .pick_folder()
+        {
+            self.core.import_library(dir);
         }
         if close || self.escape(ctx) {
             if capturing.is_some() {

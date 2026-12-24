@@ -20,7 +20,12 @@ pub fn is_id(id: &str) -> bool {
 }
 
 pub fn path(id: &str) -> Option<PathBuf> {
-    is_id(id).then(|| store::data_dir().join("images").join(format!("{id}.png")))
+    path_in(&store::data_dir(), id)
+}
+
+/// The same, in another data folder.
+pub fn path_in(data: &Path, id: &str) -> Option<PathBuf> {
+    is_id(id).then(|| data.join("images").join(format!("{id}.png")))
 }
 
 /// Any picture -> the square PNG, its middle kept.

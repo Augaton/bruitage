@@ -17,6 +17,7 @@ mod relaunch;
 mod soundpad;
 mod state;
 mod store;
+mod transfer;
 mod ui;
 mod update;
 mod winutil;

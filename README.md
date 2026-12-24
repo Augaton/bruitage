@@ -147,6 +147,8 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 - **Sélection de plusieurs sons** pour les ranger, les mettre en favori ou les retirer d'un coup.
 - **Un retrait s'annule** : le bouton « Annuler » reste 10 secondes et remet les sons à leur place, avec
   leurs catégories, leur raccourci et leur image.
+- **Changer de PC** : Réglages, « Exporter… » copie la bibliothèque, ses fichiers audio et ses images
+  dans un dossier ; « Importer… » les ajoute à la bibliothèque de l'autre PC.
 - **Sons introuvables retrouvés** : indique le dossier où tes fichiers ont été déplacés.
 
 **Toujours là**
@@ -279,6 +281,12 @@ virtuel gratuit, que Discord écoute comme un micro.
   premier lancement de ce jour, pour les 7 derniers jours où Bruitage a servi. Après une erreur, quitte
   Bruitage (clic droit sur son icône, « Quitter ») et mets une de ces copies à la place de
   `library.json`. Elles gardent la liste des sons et les réglages, pas les images ni les fichiers audio.
+- **Changer de PC** : Réglages, « Exporter… » crée un dossier « Bruitage » suivi de la date, avec
+  `library.json`, les fichiers audio (`sons`) et les images. Copie-le sur l'autre PC, puis Réglages,
+  « Importer… ». Les sons déjà là restent comme ils sont, et un raccourci déjà pris n'est pas repris.
+  Dans une bibliothèque vide, les profils et les réglages suivent aussi. Ne suivent jamais : les
+  périphériques, les micros et sorties ajoutés, et l'invitation « En ligne » (colle-la de nouveau). Un
+  son dont le fichier est introuvable n'est pas exporté.
 - `library.json` garde la version de Bruitage qui l'a écrite (`savedBy`). Une version plus ancienne
   (la 0.12 devant une bibliothèque écrite par la 0.13) l'ouvre sans rien enregistrer et le dit, au
   lieu d'effacer ce qu'elle ne connaît pas : mets Bruitage à jour. Le dernier numéro, celui de la
@@ -446,6 +454,7 @@ Bruitage est écrit en Rust : [egui](https://github.com/emilk/egui) pour l'inter
 | `src/ui/wizard.rs` | L'assistant d'installation du premier lancement |
 | `src/relaunch.rs` | Relancer l'exe par l'Explorateur (mise à jour, ou « Relancer Bruitage à part ») : l'instance qui ferme laisse une note, le nouvel exe attend sa fermeture avant de prendre la place. Sans PowerShell ; seul le retrait du dossier à la désinstallation en utilise un |
 | `src/model.rs`, `src/model/`, `src/keys.rs`, `src/soundpad.rs`, `src/store.rs` | La bibliothèque (le dossier `model/` la range : réglages, bibliothèque, lecture du JSON, textes, audio, périphériques), les noms de touches, l'import Soundpad, les fichiers |
+| `src/transfer.rs` | L'export de la bibliothèque dans un dossier, et sa lecture sur un autre PC |
 | `native/apo.cpp` | Le filtre : un APO d'effet de point de terminaison chargé par `audiodg.exe`. Il réduit le bruit de la voix si l'appli le demande (`native/rnnoise/`), puis ajoute au micro le son lu dans la mémoire partagée, avec un rééchantillonnage qui suit la dérive entre l'horloge de l'appli et celle du micro |
 | `native/mic-filter.ps1` | État, installation et retrait du filtre (registre du micro, sauvegarde de l'effet d'origine) |
 | `build.rs`, `res/` | Embarque le filtre dans l'exe, et lui donne son nom, sa version, son éditeur, son icône (celle de `docs/logo.png`) et son manifeste |

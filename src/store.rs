@@ -280,18 +280,22 @@ pub fn load_library() -> Loaded {
 /// Written to a temp file first, and put on the disk before it replaces the library, so a crash
 /// or a power cut never leaves half a library.
 pub fn save_library(lib: &Library) -> io::Result<()> {
-    let file = library_file();
     fs::create_dir_all(data_dir())?;
     let mut lib = lib.clone();
     lib.settings.library_code = seal(&lib.settings.library_code);
+    write_library(&lib, &library_file())
+}
+
+/// `lib` as it is, in `file`.
+pub fn write_library(lib: &Library, file: &Path) -> io::Result<()> {
     let saved = Saved {
-        library: &lib,
+        library: lib,
         saved_by: VERSION,
     };
     let text = serde_json::to_string_pretty(&saved).map_err(io::Error::other)?;
     let tmp = file.with_extension("json.tmp");
     write_synced(&tmp, text.as_bytes())?;
-    fs::rename(&tmp, &file)
+    fs::rename(&tmp, file)
 }
 
 pub fn read_text(path: &Path) -> io::Result<String> {
