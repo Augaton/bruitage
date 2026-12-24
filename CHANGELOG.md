@@ -3,6 +3,21 @@
 Jusqu'à la 0.10.35, chaque push sur `main` publiait une Release : 0.3.8 était la huitième exécution
 de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un tag `v<version>`.
 
+## 0.14 — 24 décembre 2026
+
+Rien ne change par rapport à la 0.13.16. La 0.14 réunit ce que les versions 0.13.1 à 0.13.16, détaillées
+plus bas, ont ajouté à la 0.13 :
+
+- **Pendant une partie** : appuyer pour parler (Bruitage tient la touche du jeu ou de Discord pendant
+  qu'un son part), les raccourcis qui se suspendent, Entrée qui joue le premier résultat de la recherche,
+  Alt + clic pour écouter un son au casque seulement.
+- **Ranger** : une catégorie se renomme et se déplace, un son s'y range en le glissant dessus, le tri et la
+  taille de la fenêtre sont gardés.
+- **Ne rien perdre** : « Retirer » s'annule, la bibliothèque est sauvegardée chaque jour, et elle s'exporte
+  vers un autre PC.
+- **Plus sûr et plus léger** : code d'invitation chiffré, chargement des DLL limité à System32, moins de
+  mémoire pour les sons longs, une fenêtre plus fluide avec une grosse bibliothèque.
+
 ## 0.13.16 — 24 décembre 2026
 
 - **Glisser un son sur une catégorie** du rail l'y range, quel que soit le tri. S'il fait partie d'une
