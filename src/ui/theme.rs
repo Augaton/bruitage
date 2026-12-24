@@ -45,7 +45,7 @@ pub const LED: Color32 = hex(0x62e22f);
 pub const LED_OFF: Color32 = hex(0x363636);
 
 pub const SIDEBAR_WIDTH: f32 = 208.0;
-pub const MICRO_WIDTH: f32 = 288.0;
+pub const MICRO_WIDTH: f32 = 240.0;
 pub const BAR_HEIGHT: f32 = 92.0; // the command bar at the bottom
 
 // Covers of the sounds without a picture: dark fill, light initial.

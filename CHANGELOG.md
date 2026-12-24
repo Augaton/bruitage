@@ -8,6 +8,13 @@ de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un ta
 - **Le volume et la vitesse d'un son se changent pendant qu'il joue** : dans la colonne de droite,
   les curseurs ne valaient que pour le prochain lancement ; ils agissent maintenant tout de suite
   sur les lectures de ce son en cours (celles de la liste « En cours » gardent leurs propres curseurs).
+- **Une colonne de droite plus petite et plus simple** : elle passe de 288 à 240 pixels. La grande
+  bannière disparaît, l'image du son est une vignette à côté de son nom (sur deux lignes si besoin),
+  les titres de section et la phrase sous les modes de lecture s'en vont. Les quatre modes ne sont
+  plus que des boutons ronds : le mode choisi est allumé, et un texte court dit ce que fait chacun
+  quand le pointeur s'y arrête. Le titre et la durée ne passent plus sous l'image, ce qui arrivait
+  dès qu'on lançait un son : la pastille étoile, posée en haut de la bannière, faisait remonter
+  la suite de la colonne de trente pixels.
 
 ## 0.12 — 23 décembre 2026
 

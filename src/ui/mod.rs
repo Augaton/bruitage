@@ -5,6 +5,7 @@
 mod bar;
 mod capture;
 mod dialogs;
+mod inspector;
 mod mixer;
 mod online;
 mod panel;
