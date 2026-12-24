@@ -375,3 +375,132 @@ fn the_two_ends_of_a_cut_never_cross() {
     move_end(&mut start, &mut end, 10.0, false, -3.0);
     assert_eq!((start, end), (0.0, 10.0));
 }
+
+/// Every text drawn in `shapes`, with the room it takes.
+pub(in crate::ui) fn texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, Rect)> {
+    fn walk(shape: &egui::Shape, out: &mut Vec<(String, Rect)>) {
+        match shape {
+            egui::Shape::Text(t) => {
+                out.push((t.galley.text().to_string(), t.visual_bounding_rect()));
+            }
+            egui::Shape::Vec(inner) => inner.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    shapes.iter().for_each(|c| walk(&c.shape, &mut out));
+    out
+}
+
+fn a_pad<'a>(title: &'a str, state: impl FnOnce(&mut Pad<'a>)) -> Pad<'a> {
+    let mut pad = Pad {
+        title,
+        picture: None,
+        hotkey: None,
+        hotkey_failed: false,
+        favorite: false,
+        missing: false,
+        selected: false,
+        playing: 0,
+        progress: None,
+    };
+    state(&mut pad);
+    pad
+}
+
+fn secondary(pos: egui::Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+#[test]
+fn a_pad_plays_on_a_click_and_is_edited_by_its_dots_or_a_right_click() {
+    let rect = Rect::from_min_size(egui::pos2(10.0, 10.0), vec2(PAD_MIN_WIDTH, PAD_HEIGHT));
+    let view = a_pad("Honk", |_| {});
+    let ctx = egui::Context::default();
+    let mut time = 0.0;
+    let mut frame = |events: Vec<egui::Event>| {
+        time += 0.016;
+        let input = egui::RawInput {
+            events,
+            time: Some(time),
+            ..Default::default()
+        };
+        let mut action = PadAction::None;
+        let mut out = ctx.run_ui(input, |ui| {
+            action = pad(ui, rect, Id::unique("pad"), &view, false).0;
+        });
+        out.textures_delta.clear(); // nothing draws them here
+        action
+    };
+    let click = |frame: &mut dyn FnMut(Vec<egui::Event>) -> PadAction,
+                 pos,
+                 down: fn(egui::Pos2, bool) -> egui::Event| {
+        // Nothing happens before the button is let go.
+        assert!(matches!(
+            frame(vec![egui::Event::PointerMoved(pos)]),
+            PadAction::None
+        ));
+        assert!(matches!(frame(vec![down(pos, true)]), PadAction::None));
+        frame(vec![down(pos, false)])
+    };
+    frame(vec![]);
+    // On the picture, away from the dots at its top right corner.
+    let picture = rect.center() - vec2(20.0, 20.0);
+    assert!(matches!(
+        click(&mut frame, picture, button),
+        PadAction::Play
+    ));
+    assert!(matches!(
+        click(&mut frame, picture, secondary),
+        PadAction::Edit
+    ));
+    let dots = egui::pos2(
+        rect.center().x + PICTURE / 2.0 - 16.0,
+        rect.top() + 4.0 + 16.0,
+    );
+    assert!(matches!(click(&mut frame, dots, button), PadAction::Edit));
+    // Under the name there is nothing to click on but the pad: it plays too.
+    let under = egui::pos2(rect.center().x, rect.bottom() - 4.0);
+    assert!(matches!(click(&mut frame, under, button), PadAction::Play));
+}
+
+#[test]
+fn no_text_of_a_pad_crosses_another_or_leaves_its_room() {
+    let rect = Rect::from_min_size(egui::pos2(10.0, 10.0), vec2(PAD_MIN_WIDTH, PAD_HEIGHT));
+    let long = "A title far too long for a small pad, ×3";
+    let views = [
+        a_pad("Honk", |_| {}),
+        a_pad(long, |p| p.hotkey = Some("Ctrl + Maj + Num 1".into())),
+        a_pad(long, |p| {
+            p.hotkey = Some("F13".into());
+            p.hotkey_failed = true;
+            p.favorite = true;
+            p.playing = 3;
+            p.progress = Some(0.5);
+        }),
+        a_pad(long, |p| p.missing = true),
+    ];
+    let ctx = egui::Context::default();
+    for view in &views {
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            pad(ui, rect, Id::unique("pad"), view, false);
+        });
+        out.textures_delta.clear(); // nothing draws them here
+        let all = texts(&out.shapes);
+        assert!(all.len() >= 2, "{all:?}");
+        for (i, (a, ra)) in all.iter().enumerate() {
+            assert!(
+                ra.left() >= rect.left() - 0.5 && ra.right() <= rect.right() + 0.5,
+                "{a:?} {ra:?} leaves {rect:?}"
+            );
+            for (b, rb) in &all[i + 1..] {
+                assert!(!ra.intersects(*rb), "{a:?} {ra:?} over {b:?} {rb:?}");
+            }
+        }
+    }
+}

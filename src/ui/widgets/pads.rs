@@ -185,9 +185,10 @@ pub enum PadAction {
     Edit,
 }
 
-pub const PAD_HEIGHT: f32 = 132.0;
-pub const PAD_MIN_WIDTH: f32 = 132.0;
-const COVER: f32 = 82.0;
+/// A pad is its picture with the name under it, and the hotkey under the name: no card around.
+pub const PAD_HEIGHT: f32 = 120.0;
+pub const PAD_MIN_WIDTH: f32 = 96.0;
+pub(super) const PICTURE: f32 = 80.0;
 
 /// A small label on a ground of its own, set against a corner of `anchor`'s side: over a picture
 /// it stays readable whatever the picture is. `strike` crosses it out (a hotkey that failed).
@@ -216,8 +217,8 @@ pub(super) fn badge(
 }
 
 /// One sound of the grid: click plays, right click or ••• edits. A `draggable` one can also be
-/// dragged (the grid moves it). The picture on top carries the hotkey, the favorite star and the
-/// number of times it plays; the title is under it.
+/// dragged (the grid moves it). The picture carries the favorite star, the number of times it
+/// plays and, while it plays, how far it is; the name is under it, and the hotkey under the name.
 pub fn pad(ui: &mut Ui, rect: Rect, id: Id, p: &Pad, draggable: bool) -> (PadAction, Response) {
     let sense = if draggable {
         Sense::click_and_drag()
@@ -230,9 +231,13 @@ pub fn pad(ui: &mut Ui, rect: Rect, id: Id, p: &Pad, draggable: bool) -> (PadAct
         info.selected = p.selected.then_some(true);
         info
     });
+    let place = Rect::from_min_size(
+        pos2(rect.center().x - PICTURE / 2.0, rect.top() + 4.0),
+        Vec2::splat(PICTURE),
+    );
     let edit_rect = Rect::from_min_size(
-        pos2(rect.right() - 32.0, rect.top() + 6.0),
-        vec2(26.0, 24.0),
+        pos2(place.right() - 28.0, place.top() + 4.0),
+        vec2(24.0, 24.0),
     );
     let edit = ui
         .interact(edit_rect, id.with("edit"), Sense::click())
@@ -240,55 +245,85 @@ pub fn pad(ui: &mut Ui, rect: Rect, id: Id, p: &Pad, draggable: bool) -> (PadAct
     edit.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Modifier {}", p.title)));
 
     let hovered = resp.hovered() || edit.hovered();
-    let body = if resp.is_pointer_button_down_on() {
-        rect.shrink(1.0)
+    let focused = resp.has_focus() || edit.has_focus();
+    if hovered || focused {
+        ui.painter().rect_filled(rect, RADIUS, SURFACE_2);
+    }
+    // Pressed, the picture gives way a little.
+    let art = if resp.is_pointer_button_down_on() {
+        place.shrink(2.0)
     } else {
-        rect
+        place
     };
-    ui.painter()
-        .rect_filled(body, RADIUS, if hovered { SURFACE_3 } else { SURFACE_2 });
-    let top = Rect::from_min_size(body.min, vec2(body.width(), COVER));
-    let round = CornerRadius {
-        nw: RADIUS,
-        ne: RADIUS,
-        sw: 0,
-        se: 0,
-    };
-    cover_in(ui, top, round, p.title, p.picture);
+    let round = CornerRadius::same(12);
+    cover_in(ui, art, round, p.title, p.picture);
 
     let painter = ui.painter();
-    let stroke = if resp.has_focus() || edit.has_focus() || p.selected {
-        Stroke::new(2.0, ACCENT)
+    let stroke = if focused || p.selected {
+        Some(Stroke::new(2.0, ACCENT))
     } else if p.playing > 0 {
-        Stroke::new(1.5, ACCENT)
+        Some(Stroke::new(1.5, ACCENT))
     } else if p.missing {
-        Stroke::new(1.0, DANGER)
+        Some(Stroke::new(1.0, DANGER))
+    } else if hovered {
+        Some(Stroke::new(1.0, LINE_STRONG))
     } else {
-        Stroke::new(1.0, if hovered { LINE_STRONG } else { LINE })
+        None
     };
-    painter.rect_stroke(body, RADIUS, stroke, StrokeKind::Inside);
+    if let Some(stroke) = stroke {
+        painter.rect_stroke(art, round, stroke, StrokeKind::Inside);
+    }
 
-    // The title: two lines at most.
+    // The name, on one line (the grid shows it whole when the pointer rests on the pad).
     let mut job = LayoutJob::single_section(
         p.title.to_string(),
         TextFormat {
-            font_id: FontId::new(13.0, strong()),
-            color: if p.missing { TEXT_3 } else { TEXT },
+            font_id: FontId::new(12.5, strong()),
+            color: match (p.missing, p.playing > 0) {
+                (true, _) => TEXT_3,
+                (false, true) => ACCENT,
+                (false, false) => TEXT,
+            },
             ..Default::default()
         },
     );
     job.wrap = TextWrapping {
-        max_width: body.width() - 20.0,
-        max_rows: 2,
-        break_anywhere: false,
+        max_width: rect.width() - 8.0,
+        max_rows: 1,
+        break_anywhere: true,
         overflow_character: Some('…'),
     };
-    let title = painter.layout_job(job);
-    painter.galley(pos2(body.left() + 10.0, top.bottom() + 8.0), title, TEXT);
+    let name = painter.layout_job(job);
+    let name_at = pos2(rect.center().x - name.size().x / 2.0, place.bottom() + 6.0);
+    let line_y = name_at.y + name.size().y + 3.0;
+    painter.galley(name_at, name, TEXT);
 
-    // On the picture: the favorite star, the number of sounds playing, the hotkey.
+    // Under the name: what is wrong with the sound, or its hotkey.
+    if p.missing {
+        painter.text(
+            pos2(rect.center().x, line_y),
+            Align2::CENTER_TOP,
+            "Introuvable",
+            FontId::proportional(11.5),
+            DANGER,
+        );
+    } else if let Some(key) = &p.hotkey {
+        let ink = if p.hotkey_failed { DANGER } else { TEXT_3 };
+        let galley = painter.layout_no_wrap(key.clone(), FontId::proportional(11.5), ink);
+        let at = pos2(rect.center().x - galley.size().x / 2.0, line_y);
+        let text = Rect::from_min_size(at, galley.size());
+        painter.galley(at, galley, ink);
+        if p.hotkey_failed {
+            painter.hline(text.x_range(), text.center().y, Stroke::new(1.0, DANGER));
+            ui.interact(text, id.with("key"), Sense::hover())
+                .on_hover_text("Raccourci indisponible : une autre application l’utilise déjà");
+        }
+    }
+
+    // On the picture: the favorite star, the number of sounds playing, how far the sound is.
+    let painter = ui.painter();
     if p.favorite {
-        let star = Rect::from_min_size(top.min + vec2(6.0, 6.0), Vec2::splat(20.0));
+        let star = Rect::from_min_size(art.min + vec2(5.0, 5.0), Vec2::splat(20.0));
         painter.rect_filled(star, 4, BG.gamma_multiply(0.85));
         painter.text(
             star.center(),
@@ -299,56 +334,25 @@ pub fn pad(ui: &mut Ui, rect: Rect, id: Id, p: &Pad, draggable: bool) -> (PadAct
         );
     }
     if p.playing > 1 {
-        let at = pos2(top.left() + 6.0, top.bottom() - 6.0);
+        let at = pos2(art.left() + 5.0, art.bottom() - 8.0);
         let text = format!("×{}", p.playing);
         let font = FontId::new(12.0, strong());
         badge(ui, at, Align2::LEFT_BOTTOM, &text, ACCENT, font, false);
     }
-    let at = pos2(top.right() - 6.0, top.bottom() - 6.0);
-    if p.missing {
-        let font = FontId::proportional(12.0);
-        badge(
-            ui,
-            at,
-            Align2::RIGHT_BOTTOM,
-            "Introuvable",
-            DANGER,
-            font,
-            false,
-        );
-    } else if let Some(key) = &p.hotkey {
-        let (ink, font) = (
-            if p.hotkey_failed { DANGER } else { TEXT },
-            FontId::proportional(12.0),
-        );
-        let chip = badge(
-            ui,
-            at,
-            Align2::RIGHT_BOTTOM,
-            key,
-            ink,
-            font,
-            p.hotkey_failed,
-        );
-        if p.hotkey_failed {
-            ui.interact(chip, id.with("key"), Sense::hover())
-                .on_hover_text("Raccourci indisponible : une autre application l’utilise déjà");
-        }
-    }
-
     if let Some(progress) = p.progress {
-        let track = body.shrink2(vec2(RADIUS as f32, 0.0));
+        let track = art.shrink2(vec2(8.0, 0.0));
         let width = track.width() * progress.clamp(0.0, 1.0);
-        let bar = Rect::from_min_size(pos2(track.left(), body.bottom() - 3.0), vec2(width, 2.0));
+        let bar = Rect::from_min_size(pos2(track.left(), art.bottom() - 5.0), vec2(width, 3.0));
         ui.painter().rect_filled(bar, 1, ACCENT);
     }
 
     // Over the picture: on a ground of their own, to stay readable.
+    let painter = ui.painter();
     if p.selected || hovered || edit.has_focus() {
-        ui.painter().rect_filled(edit_rect, RADIUS, BG);
+        painter.rect_filled(edit_rect, RADIUS, BG);
     }
     if p.selected && !hovered && !edit.has_focus() {
-        ui.painter().text(
+        painter.text(
             edit_rect.center(),
             Align2::CENTER_CENTER,
             I_CHECK,
@@ -357,11 +361,10 @@ pub fn pad(ui: &mut Ui, rect: Rect, id: Id, p: &Pad, draggable: bool) -> (PadAct
         );
     }
     if hovered || edit.has_focus() {
-        let p = ui.painter();
         if edit.hovered() {
-            p.rect_filled(edit_rect, RADIUS, HOVER);
+            painter.rect_filled(edit_rect, RADIUS, HOVER);
         }
-        p.text(
+        painter.text(
             edit_rect.center(),
             Align2::CENTER_CENTER,
             I_MORE,

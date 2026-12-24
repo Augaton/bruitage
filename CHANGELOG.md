@@ -8,6 +8,12 @@ de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un ta
 - **Le volume et la vitesse d'un son se changent pendant qu'il joue** : dans la colonne de droite,
   les curseurs ne valaient que pour le prochain lancement ; ils agissent maintenant tout de suite
   sur les lectures de ce son en cours (celles de la liste « En cours » gardent leurs propres curseurs).
+- **Des pads plus petits et plus simples** : l'image carrée de 80 pixels, sans carte autour, le
+  nom sur une ligne dessous (en turquoise pendant qu'il joue) et le raccourci sous le nom, au lieu
+  d'un rectangle de 132 pixels. L'étoile des favoris, le nombre de lectures (×3) et l'avancement
+  restent sur l'image ; la case « ••• », la coche de la sélection, l'anneau du clavier, le trait
+  rouge d'un fichier introuvable et le raccourci barré d'une autre appli sont tous conservés. Il
+  tient plus de pads par ligne, et le nom entier s'affiche quand le pointeur s'y arrête.
 - **Un noir plus foncé** : le fond passe de `#121212` à `#080909` et les panneaux de `#1a1a1a` à
   `#111313`, avec une très légère teinte froide, comme dans les captures de référence. Les cartes,
   les boutons et les traits suivent, les champs de texte restent plus sombres que le fond. Sous

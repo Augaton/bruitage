@@ -174,20 +174,8 @@ fn speed(ui: &mut Ui, sound: &Sound, out: &mut Changes) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eframe::egui::{Context, RawInput, Rect, Shape, epaint::ClippedShape, pos2};
-
-    fn texts(shapes: &[ClippedShape]) -> Vec<(String, Rect)> {
-        fn walk(shape: &Shape, out: &mut Vec<(String, Rect)>) {
-            match shape {
-                Shape::Text(t) => out.push((t.galley.text().to_string(), t.visual_bounding_rect())),
-                Shape::Vec(inner) => inner.iter().for_each(|s| walk(s, out)),
-                _ => {}
-            }
-        }
-        let mut out = Vec::new();
-        shapes.iter().for_each(|c| walk(&c.shape, &mut out));
-        out
-    }
+    use crate::ui::widgets::tests::texts;
+    use eframe::egui::{Context, RawInput, Rect, pos2};
 
     fn sound(title: &str, hotkey: Option<&str>, favorite: bool) -> Sound {
         let mut s = Sound::new("C:/sons/x.mp3");

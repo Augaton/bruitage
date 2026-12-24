@@ -28,7 +28,7 @@ pub use steps::*;
 pub use waveform::*;
 
 #[cfg(test)]
-mod tests;
+pub(in crate::ui) mod tests;
 
 /// The app's icon, drawn: three dark sound bars on an amber rounded square.
 pub fn logo(ui: &Ui, rect: Rect) {
