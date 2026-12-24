@@ -494,6 +494,7 @@ dependencies = [
  "symphonia-adapter-libopus",
  "windows",
  "windows-core",
+ "winit",
 ]
 
 [[package]]

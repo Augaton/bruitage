@@ -94,6 +94,9 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 - **Les sons dans ton vrai micro** : un filtre Windows les ajoute au micro, et toutes les applis les
   entendent (Discord, jeux, OBS…) sans réglage de leur côté.
 - **Ou le câble virtuel VB-Cable**, avec ta voix mélangée par l'appli.
+- **Appuyer pour parler** : si ton jeu ou Discord n'ouvre le micro que sur une touche, donne-la dans les
+  Réglages (« Ce que les autres entendent ») : Bruitage la tient pendant qu'un son part vers les autres,
+  et la lâche juste après.
 - **Réduction de bruit sur ta voix** (RNNoise), avec le filtre comme avec le câble : le micro se
   ferme quand tu ne parles pas (ventilateur, clavier, souffle), et les sons ne sont pas touchés,
   contrairement à la suppression de bruit de Discord.
@@ -328,6 +331,24 @@ et certificats compris). Aucune télémétrie.
 </details>
 
 <details>
+<summary><strong>Mon jeu ou Discord est en « appuyer pour parler » : on n'entend pas mes sons.</strong></summary>
+
+Réglages, « Ce que les autres entendent », « Appuyer pour parler » : choisis la même touche que dans le
+jeu. Bruitage la tient pendant qu'un son joue pour les autres.
+
+- C'est une touche du clavier, seule : ni bouton de souris, ni Ctrl, Alt ou Maj. Aucun raccourci de
+  Bruitage ne peut s'en servir.
+- Elle est vraiment pressée : dans le champ de texte d'une autre appli, une lettre s'écrit. Préfère une
+  touche qui n'écrit rien.
+- Avec un raccourci en Ctrl, Alt ou Win, elle attend que tu lâches ces touches (0,3 s au plus) : sinon,
+  « Ctrl + V » collerait. Le tout début du son peut manquer aux autres.
+- L'appli rejouée en direct ne la tient pas : seulement les sons.
+- Si tu la tiens toi-même quand le son finit, elle peut se relâcher : appuie de nouveau.
+- Un jeu lancé en administrateur ne la reçoit pas, et certains jeux ignorent ou interdisent une touche
+  simulée : vérifie leurs règles. Sans touche choisie, Bruitage n'appuie jamais sur rien.
+</details>
+
+<details>
 <summary><strong>Une touche est barrée en rouge sur un son.</strong></summary>
 
 Une autre appli a déjà pris cette touche, souvent Soundpad resté ouvert. Ferme-la, ou choisis
@@ -450,6 +471,7 @@ Bruitage est écrit en Rust : [egui](https://github.com/emilk/egui) pour l'inter
 | `src/appicon.rs` | L'icône d'une appli, lue dans son programme, pour les tuiles du choix de l'appli |
 | `src/audio/ring.rs` | L'écriture dans la mémoire partagée du filtre (`native/shared.h`) |
 | `src/hotkeys.rs` | Raccourcis globaux via l'API Windows `RegisterHotKey`, toutes touches comprises |
+| `src/talk.rs` | La touche « appuyer pour parler » tenue pendant qu'un son part vers les autres |
 | `src/filter.rs` | État, installation et retrait du filtre, par `native/mic-filter.ps1` (embarqué avec la DLL) |
 | `src/link.rs` | Un son depuis un lien : trouvé dans la page (schema.org, puis Open Graph), téléchargé en HTTPS seulement par WinHTTP, plafonné, gardé seulement s'il se décode |
 | `src/images.rs`, `src/online.rs`, `server/` | Les images des sons, la bibliothèque entre amis et son serveur |

@@ -6,10 +6,13 @@ impl App {
     pub(super) fn settings_ui(&mut self, ctx: &Context, snap: &Snapshot, status: &Status) {
         let before = snap.lib.settings.clone();
         let mut s = before.clone();
-        let capturing = self.capture.as_ref().and_then(|c| match c.target {
-            Target::Global(a) => Some(a),
-            Target::Sound | Target::Category => None,
-        });
+        let capturing = self.capture.as_ref().map(|c| c.target);
+        let error = |target: fn(Target) -> bool| {
+            let found = self.settings_error.as_ref().filter(|(t, _)| target(*t));
+            found.map(|(_, e)| RichText::new(e).color(DANGER))
+        };
+        let global = |t| matches!(t, Target::Global(_));
+        let (key_error, talk_error) = (error(global), error(|t| t == Target::Talk));
         let mut autostart = self.autostart;
         let mut hotkeys_off = self.core.hotkeys_off();
         let mut flip_hotkeys = false;
@@ -117,6 +120,22 @@ impl App {
                 if filter || device {
                     ui.add_space(8.0);
                     hint(ui, "Dans Discord, coupe la suppression de bruit (Krisp) : elle prend la musique pour du bruit et l’efface. Celle de Bruitage, plus bas, ne touche qu’à ta voix.");
+                    ui.add_space(8.0);
+                    card(ui, |ui| {
+                        ui.label(RichText::new("Appuyer pour parler").color(TEXT));
+                        hint(ui, "Si ton jeu ou Discord n’ouvre ton micro que sur une touche, donne-la ici : Bruitage la tient pendant qu’un son part vers les autres. Une touche du clavier, seule. Certains jeux ignorent une touche simulée, ou l’interdisent : vérifie leurs règles.");
+                        ui.horizontal(|ui| {
+                            if hotkey_button(ui, s.talk_key.as_ref(), capturing == Some(Target::Talk), "Appuyer pour parler") {
+                                capture = Some(Target::Talk);
+                            }
+                            if s.talk_key.is_some() && ui.button("Effacer").clicked() {
+                                s.talk_key = None;
+                            }
+                        });
+                        if let Some(e) = talk_error {
+                            ui.label(e);
+                        }
+                    });
                 }
 
                 group(ui, "Ma voix", "Ce qui touche ta voix, pas les sons.");
@@ -178,8 +197,8 @@ impl App {
                     Grid::new("global-hotkeys").num_columns(3).spacing(vec2(12.0, 8.0)).show(ui, |ui| {
                         for a in GlobalAction::ALL {
                             ui.label(RichText::new(a.label()).color(TEXT));
-                            if hotkey_button(ui, s.hotkeys.get(a).as_ref(), capturing == Some(a), a.label()) {
-                                capture = Some(a);
+                            if hotkey_button(ui, s.hotkeys.get(a).as_ref(), capturing == Some(Target::Global(a)), a.label()) {
+                                capture = Some(Target::Global(a));
                             }
                             if s.hotkeys.get(a).is_some() && ui.button("Effacer").clicked() {
                                 *s.hotkeys.get_mut(a) = None;
@@ -187,10 +206,10 @@ impl App {
                             ui.end_row();
                         }
                     });
-                    if let Some(e) = &self.settings_error {
-                        ui.label(RichText::new(e).color(DANGER));
+                    if let Some(e) = key_error {
+                        ui.label(e);
                     }
-                    if capturing.is_some() {
+                    if capturing.is_some_and(global) {
                         hint(ui, "Échap pour annuler.");
                     }
                     rule(ui);
@@ -283,9 +302,9 @@ impl App {
                 std::thread::spawn(move || core.refresh_filter());
             }
         }
-        if let Some(a) = capture {
+        if let Some(target) = capture {
             self.settings_error = None;
-            self.start_capture(Target::Global(a));
+            self.start_capture(target);
         }
         if flip_hotkeys {
             self.core.toggle_hotkeys();

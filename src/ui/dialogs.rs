@@ -359,11 +359,16 @@ impl App {
                         if conflict.is_none() {
                             *lib.settings.hotkeys.get_mut(a) = Some(accel.clone());
                         }
-                        conflict
+                        conflict.map(|e| (capture.target, e))
                     });
                     if self.settings_error.is_none() {
                         self.core.save();
                     }
+                }
+                Target::Talk => {
+                    let set = self.core.change(|lib| lib.set_talk_key(&accel));
+                    self.settings_error = set.err().map(|e| (capture.target, e));
+                    self.core.look_at_talk_key();
                 }
             }
         }

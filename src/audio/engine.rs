@@ -501,6 +501,12 @@ impl Engine {
         self.mixer().bus_muted[bus] = muted;
     }
 
+    /// Whether an output is open and not muted.
+    pub fn sends(&self, bus: usize) -> bool {
+        let m = self.mixer();
+        m.running[bus] && !m.bus_muted[bus]
+    }
+
     pub fn output_muted(&self) -> [bool; BUSES] {
         self.mixer().bus_muted
     }

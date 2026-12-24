@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 eframe = { version = "0.37", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow"] }
+winit = { version = "0.30", default-features = false } # eframe's own: for its hook on Windows messages
 cpal = "0.18"
 symphonia = { version = "0.6", features = ["all"] }
 symphonia-adapter-libopus = "0.3"

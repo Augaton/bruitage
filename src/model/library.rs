@@ -463,25 +463,51 @@ impl Library {
 
     /// Who already uses this hotkey, as a label, or None. `except` is the owner being edited.
     pub fn hotkey_owner(&self, accel: &str, except: &Action) -> Option<String> {
-        let taken = |h: &Option<String>| h.as_deref().is_some_and(|h| keys::same_hotkey(h, accel));
+        let vk = |h: &str| keys::parse_accelerator(h).map(|(vk, _)| vk);
+        // Bruitage presses that key itself: with a finger on Ctrl, it would play « Ctrl + V ».
+        let talk = self.settings.talk_key.as_deref();
+        if talk.is_some_and(|t| vk(t).is_some() && vk(t) == vk(accel)) {
+            return Some("« Appuyer pour parler »".into());
+        }
+        self.key_owner(Some(except), |h| keys::same_hotkey(h, accel))
+    }
+
+    /// The first thing whose hotkey answers `taken`, as a label. `except` is left out.
+    fn key_owner(&self, except: Option<&Action>, taken: impl Fn(&str) -> bool) -> Option<String> {
+        let taken = |h: &Option<String>| h.as_deref().is_some_and(&taken);
         if let Some(s) = self
             .sounds
             .iter()
-            .find(|s| !matches!(except, Action::Play(id) if *id == s.id) && taken(&s.hotkey))
+            .find(|s| !matches!(except, Some(Action::Play(id)) if *id == s.id) && taken(&s.hotkey))
         {
             return Some(format!("« {} »", s.title));
         }
-        if let Some(c) = self
-            .categories
-            .iter()
-            .find(|c| !matches!(except, Action::Random(id) if *id == c.id) && taken(&c.hotkey))
-        {
+        if let Some(c) = self.categories.iter().find(|c| {
+            !matches!(except, Some(Action::Random(id)) if *id == c.id) && taken(&c.hotkey)
+        }) {
             return Some(format!("la catégorie « {} »", c.name));
         }
         GlobalAction::ALL
             .into_iter()
-            .find(|&a| *except != Action::Global(a) && taken(self.settings.hotkeys.get(a)))
+            .find(|&a| except != Some(&Action::Global(a)) && taken(self.settings.hotkeys.get(a)))
             .map(|a| format!("« {} »", a.label()))
+    }
+
+    /// Chooses the key to hold while a sound plays, or says why not: one key alone, that no
+    /// hotkey uses, with modifiers or without.
+    pub fn set_talk_key(&mut self, accel: &str) -> Result<(), String> {
+        let Some((vk, 0)) = keys::parse_accelerator(accel) else {
+            return Err("Choisis une touche seule, sans Ctrl, Alt, Maj ni Win.".into());
+        };
+        let taken = |h: &str| keys::parse_accelerator(h).is_some_and(|(k, _)| k == vk);
+        if let Some(owner) = self.key_owner(None, taken) {
+            let key = keys::format_accelerator(accel);
+            return Err(format!(
+                "{key} est déjà dans un raccourci : {owner}. Bruitage le déclencherait en la tenant."
+            ));
+        }
+        self.settings.talk_key = Some(accel.to_string());
+        Ok(())
     }
 
     /// What to tell someone who typed a hotkey that something else already has: None when it is

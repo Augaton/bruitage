@@ -80,12 +80,12 @@ pub struct App {
     open_voices: HashSet<u64>, // voices whose volume, speed and loop are shown
     editor: Option<Editor>,
     settings: bool,
-    update_open: bool,           // the update's window
+    update_open: bool,                                 // the update's window
     update_seen: Option<String>, // the version the user was told about, in the window or by the tray
     settings_opened: u32,        // times opened: a new page of settings starts at its top
     settings_other: bool, // choosing the output of a cable Bruitage does not know: nothing saved yet
-    settings_error: Option<String>,
-    autostart: bool, // read from the registry when the settings open
+    settings_error: Option<(capture::Target, String)>, // about the key being set
+    autostart: bool,      // read from the registry when the settings open
     confirm: Option<Confirm>,
     link: Option<LinkDialog>,
     category_hotkey: Option<CategoryHotkey>,

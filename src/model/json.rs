@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::*;
+use crate::keys;
 
 /// A library file as it is written: the library, and the version of Bruitage that wrote it
 /// (`savedBy`; none from a build made from the sources).
@@ -228,6 +229,8 @@ pub fn normalize_library(raw: &Value) -> Library {
             next_profile: string(hk.get("nextProfile")),
             toggle_hotkeys: string(hk.get("toggleHotkeys")),
         },
+        talk_key: string(s.get("talkKey"))
+            .filter(|k| keys::parse_accelerator(k).is_some_and(|(_, mods)| mods == 0)),
         close_to_tray: boolean(s.get("closeToTray")).unwrap_or(d.close_to_tray),
         tray_tip_shown: boolean(s.get("trayTipShown")) == Some(true),
         install_offered: boolean(s.get("installOffered")) == Some(true),

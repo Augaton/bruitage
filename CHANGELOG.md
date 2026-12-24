@@ -3,6 +3,13 @@
 Jusqu'à la 0.10.35, chaque push sur `main` publiait une Release : 0.3.8 était la huitième exécution
 de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un tag `v<version>`.
 
+## 0.13.12 — 24 décembre 2026
+
+- **Appuyer pour parler** : quand un jeu ou Discord n'ouvre le micro que sur une touche, Bruitage peut la
+  tenir pendant qu'un son part vers les autres. Elle se choisit dans les réglages, sous « Ce que les autres
+  entendent » ; sans elle, rien ne change. Une touche du clavier, seule, qu'aucun raccourci n'utilise.
+  Certains jeux ignorent ou interdisent une touche simulée : vérifie leurs règles.
+
 ## 0.13.11 — 24 décembre 2026
 
 - **Renommer une catégorie** : clic droit, « Renommer… », ou F2. Elle garde ses sons et son raccourci ;

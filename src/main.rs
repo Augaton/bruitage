@@ -17,6 +17,7 @@ mod relaunch;
 mod soundpad;
 mod state;
 mod store;
+mod talk;
 mod transfer;
 mod ui;
 mod update;
@@ -83,6 +84,7 @@ fn already_running() -> bool {
 }
 
 fn main() -> eframe::Result {
+    use winit::platform::windows::EventLoopBuilderExtWindows;
     if std::env::args().any(|a| a == installer::UNINSTALL) {
         installer::uninstall();
         return Ok(());
@@ -98,6 +100,10 @@ fn main() -> eframe::Result {
     let wizard = ui::App::wants_wizard(&core, hidden);
     let options = eframe::NativeOptions {
         viewport: ui::App::window(wizard),
+        // The "push to talk" key, which Bruitage presses for the other applications.
+        event_loop_builder: Some(Box::new(|events| {
+            events.with_msg_hook(|msg| unsafe { talk::is_ours(msg) });
+        })),
         ..Default::default()
     };
     eframe::run_native(

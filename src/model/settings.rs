@@ -3,6 +3,7 @@
 use serde::Serialize;
 
 use super::*;
+use crate::keys;
 
 #[derive(Clone, Debug, PartialEq, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -105,6 +106,10 @@ pub struct Settings {
     pub exclusive: bool,
     pub max_voices: u32,
     pub hotkeys: GlobalHotkeys,
+    /// The "push to talk" key of the other applications, held while they are sent a sound: one
+    /// key, without modifiers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub talk_key: Option<String>,
     pub close_to_tray: bool,
     pub tray_tip_shown: bool, // the notice "still running here" was shown once
     pub install_offered: bool, // the offer to install was made once
@@ -149,6 +154,14 @@ impl Settings {
             return Sends::NONE;
         }
         self.mix.mic_sends.and(self.outputs())
+    }
+
+    /// The key to hold while a sound plays, by its virtual-key code: None when there is none, or
+    /// when the sounds do not go to the others.
+    pub fn key_to_hold(&self) -> Option<u32> {
+        let sent = self.mix.sounds_sends.and(self.outputs()).has(OTHERS);
+        let key = self.talk_key.as_deref().filter(|_| sent)?;
+        keys::parse_accelerator(key).map(|(vk, _)| vk)
     }
 
     /// Where each source goes, for the audio side.
@@ -234,6 +247,7 @@ impl Default for Settings {
             exclusive: false,
             max_voices: 16,
             hotkeys: GlobalHotkeys::default(),
+            talk_key: None,
             close_to_tray: true,
             tray_tip_shown: false,
             install_offered: false,

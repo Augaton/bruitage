@@ -114,6 +114,46 @@ fn a_hotkey_taken_is_told_with_the_key_as_it_is_shown_and_its_owner() {
 }
 
 #[test]
+fn the_push_to_talk_key_is_one_key_that_no_hotkey_uses() {
+    let mut lib = normalize_library(&json!({
+        "sounds": [{ "id": "a", "path": "C:\\a.mp3", "title": "A", "hotkey": "Ctrl+V" }],
+        "categories": [{ "id": "c", "name": "Jeux" }],
+        "settings": { "talkKey": "Ctrl+B" }, // not one key alone: not read
+    }));
+    assert_eq!(lib.settings.talk_key, None);
+    assert!(lib.set_talk_key("Alt+B").is_err());
+    // Held by Bruitage while a finger is on Ctrl, V would play the sound.
+    let refused = lib.set_talk_key("V").unwrap_err();
+    assert!(refused.contains("« A »"), "{refused}");
+    assert_eq!(lib.settings.talk_key, None);
+    lib.set_talk_key("B").unwrap();
+    lib.set_talk_key("B").unwrap(); // the same again
+    // The other way round: no hotkey takes it, with modifiers or without.
+    let owner = |accel: &str| lib.hotkey_owner(accel, &Action::Random("c".into()));
+    assert!(owner("B").is_some() && owner("Ctrl+Shift+B").is_some());
+    assert_eq!(owner("Ctrl+N"), None);
+    let read = normalize_library(&serde_json::to_value(&lib).unwrap());
+    assert_eq!(read.settings.talk_key.as_deref(), Some("B"));
+}
+
+#[test]
+fn the_push_to_talk_key_is_held_only_for_sounds_that_go_to_the_others() {
+    let mut s = Settings {
+        talk_key: Some("B".into()),
+        cable_device: Cable::Filter,
+        ..Settings::default()
+    };
+    assert_eq!(s.key_to_hold(), Some(66));
+    s.mix.sounds_sends.set(OTHERS, false);
+    assert_eq!(s.key_to_hold(), None, "the sounds stay in your headphones");
+    s.mix.sounds_sends.set(OTHERS, true);
+    s.cable_device = Cable::Off;
+    assert_eq!(s.key_to_hold(), None, "nothing is sent");
+    (s.cable_device, s.talk_key) = (Cable::Filter, None);
+    assert_eq!(s.key_to_hold(), None);
+}
+
+#[test]
 fn a_category_hotkey_plays_one_of_its_sounds_at_random() {
     let lib = normalize_library(&json!({
         "sounds": [{ "id": "a", "path": "C:\\a.mp3" }],

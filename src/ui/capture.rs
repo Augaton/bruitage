@@ -12,6 +12,7 @@ pub enum Target {
     Sound,    // the sound being edited
     Category, // the category whose hotkey is being set
     Global(GlobalAction),
+    Talk, // the "push to talk" key of the other applications
 }
 
 pub struct Capture {

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use crate::audio::decode;
 use crate::audio::engine::{Engine, Event};
+use crate::audio::mixer::CABLE;
 use crate::hotkeys::Hotkeys;
 use crate::images;
 use crate::keys;
@@ -19,6 +20,7 @@ use crate::model::{Action, Cable, FilterStatus, GlobalAction, Library, Sound, Ta
 use crate::online::{Remote, Server};
 use crate::soundpad;
 use crate::store;
+use crate::talk::{self, Talk};
 use crate::update::{self, Release, Stage};
 
 mod audio;
@@ -115,6 +117,8 @@ pub struct Core {
     transferring: AtomicBool, // the library is being exported, or another one brought in
     hotkeys: OnceLock<Hotkeys<Action>>,
     hotkeys_off: Mutex<bool>, // suspended: the keys go to the other applications; never saved
+    talk: Mutex<Talk>,        // the "push to talk" key, while Bruitage holds it
+    talk_thread: OnceLock<thread::Thread>,
     saves: Mutex<Option<Sender<()>>>,
     write_lock: Mutex<()>,
     ctx: OnceLock<eframe::egui::Context>,
@@ -230,6 +234,8 @@ impl Core {
                 transferring: AtomicBool::new(false),
                 hotkeys: OnceLock::new(),
                 hotkeys_off: Mutex::new(false),
+                talk: Mutex::default(),
+                talk_thread: OnceLock::new(),
                 saves: Mutex::new(None),
                 write_lock: Mutex::new(()),
                 ctx: OnceLock::new(),
@@ -291,6 +297,7 @@ impl Core {
             }
         }));
         self.start_saver();
+        self.start_talk();
         let (normalize, max_voices) = self.read(|l| (l.settings.normalize, l.settings.max_voices));
         self.engine.set_normalize(normalize);
         self.engine.set_max_voices(max_voices as usize);
@@ -360,6 +367,9 @@ impl Core {
                 duration,
                 local,
             } => {
+                if !local {
+                    self.look_at_talk_key();
+                }
                 // Auditions come at every handle let go: write only if there is something new.
                 let known = local
                     && self.read(|l| {
@@ -436,10 +446,54 @@ impl Core {
     }
 
     pub fn shutdown(&self) {
+        lock(&self.talk).close();
         *lock(&self.saves) = None;
         self.settle_removal(None);
         self.save_now();
         self.engine.shutdown();
+    }
+
+    // ---------- Push to talk ----------
+
+    /// The key to hold now: the one chosen, while a sound goes out to the others.
+    fn key_to_hold(&self) -> Option<u32> {
+        let key = self.read(|l| l.settings.key_to_hold())?;
+        let out =
+            self.engine.sends(CABLE) && self.engine.voices().iter().any(|v| !v.local && !v.paused);
+        out.then_some(key)
+    }
+
+    /// The thread that holds the key. It sleeps until a sound starts, then looks until all of
+    /// them have ended: a pause, a mute or a page of the mixing can change the answer meanwhile.
+    fn start_talk(self: &Arc<Core>) {
+        let core = self.clone();
+        let thread = thread::Builder::new()
+            .name("appuyer pour parler".into())
+            .spawn(move || {
+                loop {
+                    let key = core.key_to_hold();
+                    let holding = {
+                        let mut talk = lock(&core.talk);
+                        talk.tick(key);
+                        talk.holding()
+                    };
+                    let chosen = core.read(|l| l.settings.talk_key.is_some());
+                    if holding || (chosen && !core.engine.voices().is_empty()) {
+                        thread::park_timeout(talk::TICK);
+                    } else {
+                        thread::park();
+                    }
+                }
+            })
+            .expect("thread appuyer pour parler");
+        let _ = self.talk_thread.set(thread.thread().clone());
+    }
+
+    /// A sound started, or the key changed.
+    pub fn look_at_talk_key(&self) {
+        if let Some(thread) = self.talk_thread.get() {
+            thread.unpark();
+        }
     }
 
     // ---------- Hotkeys ----------
