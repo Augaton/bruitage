@@ -3,6 +3,16 @@
 Jusqu'à la 0.10.35, chaque push sur `main` publiait une Release : 0.3.8 était la huitième exécution
 de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un tag `v<version>`.
 
+## 0.13.6 — 24 décembre 2026
+
+- **Le code d'invitation est chiffré** : Windows le chiffre dans `library.json` et sa copie, pour ton
+  compte et ton PC. Envoyer ce fichier à quelqu'un ne donne plus accès au serveur. En changeant de PC,
+  colle de nouveau ton invitation ; Bruitage le dit s'il le faut. Une version plus ancienne la
+  redemande aussi.
+- **Serveur : une part de la place par ami** (`MAX_FRIEND_MB`, 512 Mo si rien n'est réglé), pour qu'un
+  seul ne remplisse pas tout. `users` montre ce que chacun occupe. Ce qui est déjà envoyé reste.
+- **Un serveur plein le dit** : l'appli répondait « fichier trop gros ».
+
 ## 0.13.5 — 24 décembre 2026
 
 - **Les sons longs prennent beaucoup moins de mémoire en se chargeant** : 110 Mo au plus fort pour
