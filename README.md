@@ -123,7 +123,7 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 
 **Organiser**
 
-- **Des profils**, un par jeu ou par soirée, choisis en haut de la colonne de gauche. Un profil
+- **Des profils**, un par jeu ou par soirée, choisis par la pastille en haut du rail de gauche. Un profil
   retient le mixage (volumes, envois, micros ajoutés, réduction de bruit, baisse automatique) et les
   catégories qu'il met de côté, avec leurs sons et leurs raccourcis : une catégorie décochée
   disparaît, sauf ses sons qui sont aussi dans une catégorie cochée ; les sons sans catégorie et les
@@ -171,7 +171,7 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
   titre, son raccourci, son volume de départ, son mode (réglage général, superposer, redémarrer,
   bascule), sa vitesse, l'étoile des favoris, et « Découper et régler… » qui ouvre l'éditeur. Dessous,
   les sons en cours (volume, vitesse, position, boucle, pause).
-- **« Mixage », dans la colonne de gauche** : une page à part, sur toute la largeur, en trois cartes
+- **« Mixage », dans le rail de gauche** : une page à part, sur toute la largeur, en trois cartes
   (Entrées, Sources, Sorties) avec une bande verticale par source : boutons d'envoi en haut, vumètre
   à points et fader, puis muet et valeur ; le solo (S) est dans l'en-tête de la bande. Le jaune est
   ce que tu entends, le turquoise ce que les autres entendent. Double-clic sur un fader : retour à
@@ -199,9 +199,9 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 ### Mises à jour
 
 Bruitage cherche une nouvelle version au lancement, puis toutes les six heures (une version
-compilée depuis les sources ne cherche pas). Quand il y en a une, le bouton « Mettre à jour vers… »
-apparaît en bas de la colonne de gauche ; si la fenêtre est rangée dans la zone de notification, une
-notification le dit une fois. Le bouton ouvre une fenêtre qui explique ce qui va se passer
+compilée depuis les sources ne cherche pas). Quand il y en a une, une icône avec un point turquoise
+apparaît en bas du rail de gauche (« Mettre à jour vers… » s'affiche au survol) ; si la fenêtre est
+rangée dans la zone de notification, une notification le dit une fois. L'icône ouvre une fenêtre qui explique ce qui va se passer
 (Bruitage se ferme et se relance, les sons en cours s'arrêtent, la bibliothèque et les réglages ne
 bougent pas) et mène à la page des nouveautés de la version. « Mettre à jour » télécharge le fichier
 avec son avancement (taille et pourcentage), vérifie sa somme SHA-256, le remplace, puis relance. Si
@@ -212,9 +212,10 @@ Réglages, « Mises à jour », permet de vérifier tout de suite.
 Chaque version publiée est compilée et testée par la [CI](.github/workflows/ci.yml) à partir de ce
 dépôt, filtre micro compris.
 
-**Mises à jour** : quand une version est publiée, « Mettre à jour vers X » apparaît en bas de la
-colonne de gauche. Un clic la télécharge, vérifie sa somme SHA-256 (publiée par GitHub), puis
-ferme Bruitage et le relance. Rien d'autre n'est modifié : ta bibliothèque et tes réglages restent là où ils sont.
+**Mises à jour** : quand une version est publiée, une icône avec un point turquoise apparaît en bas
+du rail de gauche (« Mettre à jour vers X » au survol). Un clic ouvre la fenêtre de la mise à jour,
+qui télécharge la version, vérifie sa somme SHA-256 (publiée par GitHub), puis ferme Bruitage et
+le relance. Rien d'autre n'est modifié : ta bibliothèque et tes réglages restent là où ils sont.
 
 ## Premiers pas
 
@@ -419,7 +420,7 @@ Bruitage est écrit en Rust : [egui](https://github.com/emilk/egui) pour l'inter
 |---|---|
 | `src/main.rs` | Démarrage, une seule instance à la fois |
 | `src/state.rs`, `src/state/` | L'état de l'appli et ses actions, partagés entre la fenêtre et le fil des raccourcis : un raccourci joue même fenêtre fermée. `state.rs` tient l'état, la sauvegarde et les raccourcis ; `state/` range le reste par sujet (lecture, audio et filtre, profils, bibliothèque, bibliothèque en ligne, mises à jour) |
-| `src/ui/` | L'interface : `mod.rs` la fenêtre (avec `top_bar.rs` la barre du haut, `sidebar.rs` la colonne de gauche, `grid.rs` les pads, `listing.rs` ce que la grille montre et ce qu'un clic sélectionne (sans egui, avec ses tests), `welcome.rs` la bibliothèque vide, `overlays.rs` les notifications et le dépôt de fichiers), `sound_panel.rs` la colonne de droite (avec `inspector.rs` le son cliqué en dernier, dessiné à partir d'un son seul, avec son test), `bar.rs` la barre du bas, `panel.rs` la page Mixage et qui entend les sons (avec `panel/inputs.rs` les entrées : ta voix et les micros ajoutés, `panel/replay.rs` l'application envoyée, `panel/playing.rs` les sons en cours), `mixer.rs` les bandes des sons et des sorties, `strips.rs` ce qu'elles ont en commun, `dialogs.rs` ce que les fenêtres ont en commun (avec `dialogs/editor.rs` l'éditeur de son, `dialogs/settings.rs` les réglages, `dialogs/prompts.rs` les petites fenêtres : profil, application à envoyer, lien, raccourci d'une catégorie, confirmation), `widgets.rs` les petits composants (avec `widgets/buttons.rs` les boutons, `levels.rs` curseurs, faders et vumètres, `waveform.rs` la découpe d'un son, `pads.rs` les pads et les images, `forms.rs` le cadre des fenêtres, l'interrupteur et les cartes de réglages, `steps.rs` la barre et les étapes de l'installation et de la mise à jour), `theme.rs` couleurs, polices et icône, `capture.rs` la saisie d'un raccourci, `tray.rs` l'icône de la zone de notification |
+| `src/ui/` | L'interface : `mod.rs` la fenêtre (avec `top_bar.rs` la barre du haut, `sidebar.rs` le rail de gauche, `grid.rs` les pads, `listing.rs` ce que la grille montre et ce qu'un clic sélectionne (sans egui, avec ses tests), `welcome.rs` la bibliothèque vide, `overlays.rs` les notifications et le dépôt de fichiers), `sound_panel.rs` la colonne de droite (avec `inspector.rs` le son cliqué en dernier, dessiné à partir d'un son seul, avec son test), `bar.rs` la barre du bas, `panel.rs` la page Mixage et qui entend les sons (avec `panel/inputs.rs` les entrées : ta voix et les micros ajoutés, `panel/replay.rs` l'application envoyée, `panel/playing.rs` les sons en cours), `mixer.rs` les bandes des sons et des sorties, `strips.rs` ce qu'elles ont en commun, `dialogs.rs` ce que les fenêtres ont en commun (avec `dialogs/editor.rs` l'éditeur de son, `dialogs/settings.rs` les réglages, `dialogs/prompts.rs` les petites fenêtres : profil, application à envoyer, lien, raccourci d'une catégorie, confirmation), `widgets.rs` les petits composants (avec `widgets/buttons.rs` les boutons, `levels.rs` curseurs, faders et vumètres, `waveform.rs` la découpe d'un son, `pads.rs` les pads et les images, `rail.rs` les tuiles du rail de gauche, `forms.rs` le cadre des fenêtres, l'interrupteur et les cartes de réglages, `steps.rs` la barre et les étapes de l'installation et de la mise à jour), `theme.rs` couleurs, polices et icône, `capture.rs` la saisie d'un raccourci, `tray.rs` l'icône de la zone de notification |
 | `src/audio/decode.rs` | Fichier vers PCM stéréo 48 kHz, silence de début coupé, gain d'égalisation |
 | `src/audio/mixer.rs` | Les voix, rendues par chaque sortie avec son propre curseur ; et ce que chaque sortie prend de chaque source (envois, solo, muet) |
 | `src/audio/engine.rs` | Le moteur audio : cache de décodage, commandes, états partagés et lecture des sons, jusqu'à quatre sorties (une copie du son de chaque source par sortie, chaque appareil a son horloge). Dans `engine/` : `devices.rs` le fil audio qui ouvre et rouvre les sorties et les micros, `dsp.rs` la chaîne de chaque sortie (volumes, micros ajoutés, baisse de l'application sous ta voix, limiteur), `mic.rs` ta voix et l'application captée (tuyau, porte, réduction de bruit RNNoise), `filter_feed.rs` l'envoi au filtre micro au rythme de 48 kHz |

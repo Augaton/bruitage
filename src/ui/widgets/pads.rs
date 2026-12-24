@@ -3,31 +3,6 @@
 
 use super::*;
 
-/// A key name in a small outlined box ("Num 1").
-pub fn key_chip(ui: &Ui, right: f32, center_y: f32, text: &str, failed: bool) -> Rect {
-    let font = FontId::proportional(11.5);
-    let color = if failed { DANGER } else { TEXT_2 };
-    let galley = ui.painter().layout_no_wrap(text.to_string(), font, color);
-    let size = galley.size() + vec2(10.0, 4.0);
-    let rect = Rect::from_min_size(pos2(right - size.x, center_y - size.y / 2.0), size);
-    let p = ui.painter();
-    p.rect_stroke(
-        rect,
-        4,
-        Stroke::new(1.0, if failed { DANGER } else { LINE_STRONG }),
-        StrokeKind::Inside,
-    );
-    p.galley(rect.min + vec2(5.0, 2.0), galley, color);
-    if failed {
-        p.hline(
-            rect.x_range().shrink(3.0),
-            rect.center().y,
-            Stroke::new(1.0, DANGER),
-        );
-    }
-    rect
-}
-
 /// A sound's picture, or its initial on a colour of its own, so it is still told apart.
 pub fn cover(ui: &Ui, rect: Rect, title: &str, picture: Option<&TextureHandle>) {
     cover_in(ui, rect, CornerRadius::same(RADIUS), title, picture);
@@ -50,6 +25,15 @@ pub(super) fn crop_uv(picture: Vec2, target: Vec2) -> Rect {
     Rect::from_center_size(pos2(0.5, 0.5), vec2(w, h))
 }
 
+/// The first letter or digit of a title, in capitals: what a sound without a picture, a category
+/// or a profile shows of its name. A note when there is none.
+pub fn initial(title: &str) -> String {
+    title
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .map_or_else(|| "♪".into(), |c| c.to_uppercase().collect())
+}
+
 /// `cover` with the corners given: on a pad only the top two are round.
 pub fn cover_in(
     ui: &Ui,
@@ -70,14 +54,10 @@ pub fn cover_in(
         .fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
     let (fill, ink) = COVERS[hash as usize % COVERS.len()];
     ui.painter().rect_filled(rect, radius, fill);
-    let initial: String = title
-        .chars()
-        .find(|c| c.is_alphanumeric())
-        .map_or_else(|| "♪".into(), |c| c.to_uppercase().collect());
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
-        initial,
+        initial(title),
         FontId::new(rect.height() * 0.42, strong()),
         ink,
     );

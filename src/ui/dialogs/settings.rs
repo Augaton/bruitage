@@ -226,7 +226,7 @@ impl App {
                     match (crate::state::VERSION, found) {
                         (None, _) => hint(ui, "Cette version est compilée depuis les sources : elle ne se met pas à jour toute seule."),
                         (Some(now), Some(version)) => {
-                            hint(ui, &format!("Bruitage {version} est disponible. Tu as la version {now}. Le bouton en bas de la colonne de gauche, au-dessus de « Réglages », la met en place."));
+                            hint(ui, &format!("Bruitage {version} est disponible. Tu as la version {now}. L'icône à point turquoise en bas du rail de gauche, au-dessus de « Réglages », la met en place."));
                         }
                         (Some(now), None) => {
                             hint(ui, &format!("Bruitage {now}. Il cherche une nouvelle version au lancement, puis toutes les six heures."));

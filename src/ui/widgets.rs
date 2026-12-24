@@ -1,5 +1,5 @@
 // Small building blocks, in `widgets/`: `buttons.rs`, `levels.rs` (sliders, faders, meters),
-// `waveform.rs` (the cut of a sound), `pads.rs` (the sound pad and the pictures), `forms.rs` (the
+// `waveform.rs` (the cut of a sound), `pads.rs` (the sound pad and the pictures), `rail.rs` (the tiles of the left rail), `forms.rs` (the
 // frame of a dialog, the switch, the settings cards) and `steps.rs` (what the installation and
 // the update windows share: the bar, the steps). What is left here is drawn and belongs to none.
 
@@ -18,12 +18,14 @@ mod buttons;
 mod forms;
 mod levels;
 mod pads;
+mod rail;
 mod steps;
 mod waveform;
 pub use buttons::*;
 pub use forms::*;
 pub use levels::*;
 pub use pads::*;
+pub use rail::*;
 pub use steps::*;
 pub use waveform::*;
 

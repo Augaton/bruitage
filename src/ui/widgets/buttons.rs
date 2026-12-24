@@ -1,5 +1,4 @@
-// The buttons: the main one, the dangerous one, those with an icon, the round ones and the row of
-// the left column.
+// The buttons: the main one, the dangerous one, those with an icon and the round ones.
 
 use super::*;
 
@@ -93,39 +92,6 @@ pub fn icon_button(ui: &mut Ui, icon: &str, label: &str, active: bool) -> Respon
         color,
     );
     resp.on_hover_text(label)
-}
-pub const SIDE_ROW: f32 = 34.0;
-
-/// A row of the left column that is not a place in the library: settings.
-pub fn side_button(ui: &mut Ui, icon: &str, text: &str, active: bool) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), SIDE_ROW), Sense::click());
-    resp.widget_info(|| WidgetInfo::selected(Role::Button, true, active, text));
-    let p = ui.painter();
-    if active {
-        p.rect_filled(rect, RADIUS, ACCENT_SOFT);
-    } else if resp.hovered() {
-        p.rect_filled(rect, RADIUS, SURFACE_2);
-    }
-    if resp.has_focus() {
-        p.rect_stroke(rect, RADIUS, Stroke::new(1.5, ACCENT), StrokeKind::Inside);
-    }
-    let color = if active { ACCENT } else { TEXT_2 };
-    let y = rect.center().y;
-    p.text(
-        pos2(rect.left() + 12.0, y),
-        Align2::LEFT_CENTER,
-        icon,
-        icon_font(14.0),
-        color,
-    );
-    p.text(
-        pos2(rect.left() + 38.0, y),
-        Align2::LEFT_CENTER,
-        text,
-        FontId::proportional(14.0),
-        color,
-    );
-    resp
 }
 /// A round button with an icon: the accent when it is on. `diameter` is its size.
 pub fn round_button(ui: &mut Ui, icon: &str, tip: &str, on: bool, diameter: f32) -> Response {

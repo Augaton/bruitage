@@ -26,7 +26,7 @@ use std::time::Duration;
 use eframe::egui::{
     self, Align, Align2, CentralPanel, Context, CursorIcon, Frame, Id, Key, KeyboardShortcut,
     Label, Layout, Margin, Modifiers, Panel, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind,
-    TextEdit, TextureHandle, Ui, ViewportCommand, pos2, vec2,
+    TextEdit, TextureHandle, Ui, ViewportCommand, vec2,
 };
 
 use crate::appicon;
@@ -458,10 +458,10 @@ impl eframe::App for App {
         // The two columns first, so they run the whole height of the window.
         Panel::left("sidebar")
             .resizable(false)
-            .exact_size(SIDEBAR_WIDTH)
+            .exact_size(RAIL_WIDTH)
             .frame(Frame::new().fill(theme::SURFACE).inner_margin(Margin {
-                left: 8,
-                right: 8,
+                left: 0,
+                right: 0,
                 top: 0,
                 bottom: 8,
             }))

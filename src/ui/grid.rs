@@ -249,7 +249,7 @@ impl App {
                 if lib.categories.is_empty() {
                     hint(
                         ui,
-                        "Aucune catégorie : crée-en une dans la colonne de gauche.",
+                        "Aucune catégorie : crée-en une avec le « + » du rail de gauche.",
                     );
                 }
                 for c in &lib.categories {

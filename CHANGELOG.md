@@ -5,26 +5,19 @@ de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un ta
 
 ## 0.13 — à publier
 
-- **Le volume et la vitesse d'un son se changent pendant qu'il joue** : dans la colonne de droite,
-  les curseurs ne valaient que pour le prochain lancement ; ils agissent maintenant tout de suite
-  sur les lectures de ce son en cours (celles de la liste « En cours » gardent leurs propres curseurs).
-- **Des pads plus petits et plus simples** : l'image carrée de 80 pixels, sans carte autour, le
-  nom sur une ligne dessous (en turquoise pendant qu'il joue) et le raccourci sous le nom, au lieu
-  d'un rectangle de 132 pixels. L'étoile des favoris, le nombre de lectures (×3) et l'avancement
-  restent sur l'image ; la case « ••• », la coche de la sélection, l'anneau du clavier, le trait
-  rouge d'un fichier introuvable et le raccourci barré d'une autre appli sont tous conservés. Il
-  tient plus de pads par ligne, et le nom entier s'affiche quand le pointeur s'y arrête.
-- **Un noir plus foncé** : le fond passe de `#121212` à `#080909` et les panneaux de `#1a1a1a` à
-  `#111313`, avec une très légère teinte froide, comme dans les captures de référence. Les cartes,
-  les boutons et les traits suivent, les champs de texte restent plus sombres que le fond. Sous
-  Windows 11, la barre de titre prend la couleur du fond au lieu du gris du système.
-- **Une colonne de droite plus petite et plus simple** : elle passe de 288 à 240 pixels. La grande
-  bannière disparaît, l'image du son est une vignette à côté de son nom (sur deux lignes si besoin),
-  les titres de section et la phrase sous les modes de lecture s'en vont. Les quatre modes ne sont
-  plus que des boutons ronds : le mode choisi est allumé, et un texte court dit ce que fait chacun
-  quand le pointeur s'y arrête. Le titre et la durée ne passent plus sous l'image, ce qui arrivait
-  dès qu'on lançait un son : la pastille étoile, posée en haut de la bannière, faisait remonter
-  la suite de la colonne de trente pixels.
+- **La colonne de gauche devient un rail d'icônes** : elle passe de 208 à 64 pixels, une tuile par
+  lieu (Tous les sons, Favoris, En ligne, Mixage), une pastille à initiale par catégorie (sa
+  couleur vient de son nom, comme celle d'un son sans image), et en bas Réglages et la mise à
+  jour, qui n'est plus qu'une icône avec un point turquoise (ses mots, « Mettre à jour vers… »,
+  s'affichent au survol). Le nom, le nombre de sons et le raccourci s'affichent à droite de la
+  tuile quand le pointeur s'y arrête, et aussi quand elle a le focus au clavier (Tab). Le profil
+  est la pastille du haut : un clic ouvre la liste, avec la phrase qui dit ce qu'un profil
+  retient. Le « + » sous les catégories ouvre un petit champ pour le nom. Un clic droit sur une
+  catégorie donne son raccourci ou la supprime, et Suppr la supprime aussi quand elle a le focus
+  (le « × » du survol n'a plus de place ; une confirmation précède toujours la suppression). Quand
+  les catégories sont trop nombreuses pour la hauteur de la fenêtre, une fine barre le montre à
+  droite, et Tab fait défiler jusqu'à la tuile voulue. Sur une fenêtre de 1280 pixels, la grille
+  gagne deux colonnes de pads (9 au lieu de 7).
 - **La liste « En cours » tient dans la colonne de 240 pixels** : la phrase « Solo : … » passe sur
   deux lignes, avec « Tout écouter » dessous, au lieu de pousser le bouton hors de la colonne ; et
   dans une carte dépliée, « Boucle » et « Garder ces réglages » sont l'un sous l'autre, car côte à

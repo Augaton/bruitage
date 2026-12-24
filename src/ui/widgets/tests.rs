@@ -561,3 +561,351 @@ fn a_disabled_microphone_is_not_clicked() {
     frame(vec![button(at, true)]);
     assert!(!frame(vec![button(at, false)]).1);
 }
+
+/// One rail tile in a rail of 64 pixels, a frame at a time at the time `t` (seconds): what it
+/// answers, where it is, and every text drawn, tooltip included.
+struct RailBench {
+    ctx: egui::Context,
+    selected: bool,
+}
+
+impl RailBench {
+    fn new() -> Self {
+        Self {
+            ctx: egui::Context::default(),
+            selected: false,
+        }
+    }
+
+    fn frame(&self, t: f64, events: Vec<egui::Event>) -> (Rect, bool, Vec<String>) {
+        let input = egui::RawInput {
+            events,
+            time: Some(t),
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0))),
+            ..Default::default()
+        };
+        let (mut row, mut clicked) = (Rect::NOTHING, false);
+        let mut out = self.ctx.run_ui(input, |ui| {
+            let room = Rect::from_min_size(pos2(10.0, 10.0), vec2(64.0, 200.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
+                let r = rail_tile(
+                    ui,
+                    Face::Icon("x"),
+                    "Favoris",
+                    "12 sons",
+                    self.selected,
+                    None,
+                );
+                row = r.rect;
+                clicked = r.clicked();
+            });
+        });
+        out.textures_delta.clear();
+        let said = texts(&out.shapes).into_iter().map(|(t, _)| t).collect();
+        (row, clicked, said)
+    }
+
+    /// The pointer goes to `at`, presses and lets go.
+    fn click(&self, t: &mut f64, at: egui::Pos2) -> bool {
+        let mut clicked = false;
+        for events in [
+            vec![egui::Event::PointerMoved(at)],
+            vec![button(at, true)],
+            vec![button(at, false)],
+        ] {
+            *t += 0.05;
+            clicked |= self.frame(*t, events).1;
+        }
+        clicked
+    }
+}
+
+#[test]
+fn a_rail_tile_is_clicked_on_its_row_and_not_beside_the_rail() {
+    let bench = RailBench::new();
+    let mut t = 0.0;
+    let (row, _, _) = bench.frame(t, Vec::new());
+    assert_eq!(row.width(), 64.0, "a row is the width of the rail");
+    assert!(bench.click(&mut t, row.center()), "its middle");
+    // The square is 44 pixels in a rail of 64, and the row answers all along it.
+    assert!(
+        bench.click(&mut t, row.center() + vec2(20.0, 0.0)),
+        "its edge"
+    );
+    assert!(
+        !bench.click(&mut t, pos2(row.right() + 40.0, row.center().y)),
+        "beside the rail"
+    );
+}
+
+#[test]
+fn the_name_of_a_tile_is_shown_to_the_pointer_and_to_the_keyboard_and_only_then() {
+    let bench = RailBench::new();
+    let mut t = 0.0;
+    let (row, _, said) = bench.frame(t, Vec::new());
+    assert!(
+        !said.iter().any(|s| s == "Favoris"),
+        "nobody is on it: {said:?}"
+    );
+    // The pointer rests on it.
+    let at = row.center();
+    let mut said = Vec::new();
+    for step in 0..30 {
+        t += 0.1;
+        let events = if step == 0 {
+            vec![egui::Event::PointerMoved(at)]
+        } else {
+            Vec::new()
+        };
+        said = bench.frame(t, events).2;
+    }
+    assert!(
+        said.iter().any(|s| s == "Favoris"),
+        "the pointer rests on it: {said:?}"
+    );
+    assert!(
+        said.iter().any(|s| s == "12 sons"),
+        "what it holds: {said:?}"
+    );
+    // The pointer goes away: the name goes with it.
+    t += 0.1;
+    bench.frame(t, vec![egui::Event::PointerGone]);
+    for _ in 0..5 {
+        t += 0.1;
+        said = bench.frame(t, Vec::new()).2;
+    }
+    assert!(
+        !said.iter().any(|s| s == "Favoris"),
+        "the pointer left: {said:?}"
+    );
+    // Tab brings the focus to it: the name shows without the pointer.
+    t += 0.1;
+    bench.frame(t, vec![key(egui::Key::Tab)]);
+    t += 0.1;
+    let said = bench.frame(t, Vec::new()).2;
+    assert!(
+        said.iter().any(|s| s == "Favoris"),
+        "the keyboard is on it: {said:?}"
+    );
+}
+
+#[test]
+fn a_click_does_not_leave_the_name_of_the_tile_on_screen() {
+    let bench = RailBench::new();
+    let mut t = 0.0;
+    let (row, _, _) = bench.frame(t, Vec::new());
+    assert!(bench.click(&mut t, row.center()));
+    // The pointer leaves, and some time goes by.
+    t += 0.1;
+    bench.frame(t, vec![egui::Event::PointerGone]);
+    let mut said = Vec::new();
+    for _ in 0..10 {
+        t += 0.1;
+        said = bench.frame(t, Vec::new()).2;
+    }
+    assert!(
+        !said.iter().any(|s| s == "Favoris"),
+        "still there after a click: {said:?}"
+    );
+}
+
+/// The "+" tile and the field it opens, a frame at a time: `frame` says whether Enter has just
+/// validated a name.
+struct FieldBench {
+    ctx: egui::Context,
+    open: std::cell::Cell<bool>,
+    name: std::cell::RefCell<String>,
+}
+
+impl FieldBench {
+    fn new() -> Self {
+        Self {
+            ctx: egui::Context::default(),
+            open: std::cell::Cell::new(false),
+            name: std::cell::RefCell::new(String::new()),
+        }
+    }
+
+    fn frame(&self, events: Vec<egui::Event>) -> (Rect, bool) {
+        let input = egui::RawInput {
+            events,
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0))),
+            ..Default::default()
+        };
+        let (mut row, mut create) = (Rect::NOTHING, false);
+        let mut out = self.ctx.run_ui(input, |ui| {
+            let room = Rect::from_min_size(pos2(10.0, 10.0), vec2(64.0, 200.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
+                let add = rail_tile(ui, Face::Add("+"), "Nouvelle catégorie", "", false, None);
+                row = add.rect;
+                if add.clicked() {
+                    self.open.set(!self.open.get());
+                }
+                let mut open = self.open.get();
+                create = new_category_field(&add, &mut open, &mut self.name.borrow_mut());
+                self.open.set(open);
+            });
+        });
+        out.textures_delta.clear();
+        (row, create)
+    }
+
+    /// Frames with nothing happening: the time it takes to type after a click.
+    fn wait(&self) {
+        for _ in 0..5 {
+            self.frame(Vec::new());
+        }
+    }
+
+    fn open_it(&self) {
+        let (row, _) = self.frame(Vec::new());
+        let at = row.center();
+        self.frame(vec![egui::Event::PointerMoved(at)]);
+        self.frame(vec![button(at, true)]);
+        self.frame(vec![button(at, false)]);
+        self.wait();
+        assert!(self.open.get(), "the click opens the field");
+    }
+}
+
+#[test]
+fn the_field_of_a_new_category_takes_what_is_typed_at_once_and_enter_validates_it() {
+    let bench = FieldBench::new();
+    bench.open_it();
+    // No click in the field: the keyboard is already in it.
+    bench.frame(vec![egui::Event::Text("Jeux".into())]);
+    assert_eq!(*bench.name.borrow(), "Jeux");
+    let (_, create) = bench.frame(vec![key(egui::Key::Enter)]);
+    assert!(create, "Enter validates the name");
+    assert!(!bench.open.get(), "and the field goes");
+}
+
+#[test]
+fn escape_drops_the_field_of_a_new_category_without_creating_it() {
+    let bench = FieldBench::new();
+    bench.open_it();
+    bench.frame(vec![egui::Event::Text("Jeux".into())]);
+    let (_, create) = bench.frame(vec![key(egui::Key::Escape)]);
+    assert!(!create, "Escape does not create");
+    bench.wait();
+    assert!(!bench.open.get(), "the field goes");
+}
+
+#[test]
+fn a_click_elsewhere_drops_the_field_of_a_new_category() {
+    let bench = FieldBench::new();
+    bench.open_it();
+    let far = pos2(350.0, 280.0);
+    bench.frame(vec![egui::Event::PointerMoved(far)]);
+    bench.frame(vec![button(far, true)]);
+    let (_, create) = bench.frame(vec![button(far, false)]);
+    assert!(!create);
+    bench.wait();
+    assert!(!bench.open.get(), "the field goes");
+}
+
+#[test]
+fn a_tile_that_opens_a_menu_does_not_show_its_name_over_it() {
+    let ctx = egui::Context::default();
+    let frame = |t: f64, events: Vec<egui::Event>| -> Vec<String> {
+        let input = egui::RawInput {
+            events,
+            time: Some(t),
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            let room = Rect::from_min_size(pos2(10.0, 10.0), vec2(64.0, 200.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
+                let tile = rail_tile(
+                    ui,
+                    Face::Initial("J"),
+                    "Profil : Jeu",
+                    "Changer",
+                    false,
+                    None,
+                );
+                egui::Popup::menu(&tile).show(|ui| {
+                    ui.label("Nouveau profil…");
+                });
+            });
+        });
+        out.textures_delta.clear();
+        texts(&out.shapes).into_iter().map(|(t, _)| t).collect()
+    };
+    let mut t = 0.0;
+    let mut step = |events: Vec<egui::Event>| {
+        t += 0.1;
+        frame(t, events)
+    };
+    step(Vec::new());
+    step(vec![key(egui::Key::Tab)]);
+    let said = step(Vec::new());
+    assert!(
+        said.iter().any(|s| s == "Profil : Jeu"),
+        "the keyboard is on it: {said:?}"
+    );
+    // Enter opens the menu.
+    step(vec![key(egui::Key::Enter)]);
+    let mut said = Vec::new();
+    for _ in 0..3 {
+        said = step(Vec::new());
+    }
+    assert!(
+        said.iter().any(|s| s == "Nouveau profil…"),
+        "the menu is open: {said:?}"
+    );
+    assert!(
+        !said.iter().any(|s| s == "Profil : Jeu"),
+        "the name is over the menu: {said:?}"
+    );
+}
+
+#[test]
+fn tab_brings_a_hidden_tile_of_the_scrolling_list_into_view() {
+    let ctx = egui::Context::default();
+    let mut t = 0.0;
+    let mut frame = |events: Vec<egui::Event>| -> (Vec<(Rect, bool)>, Rect) {
+        t += 0.1;
+        let input = egui::RawInput {
+            events,
+            time: Some(t),
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 300.0))),
+            ..Default::default()
+        };
+        let (mut tiles, mut inner) = (Vec::new(), Rect::NOTHING);
+        let mut out = ctx.run_ui(input, |ui| {
+            let room = Rect::from_min_size(pos2(10.0, 10.0), vec2(64.0, 250.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
+                let shown = egui::ScrollArea::vertical()
+                    .max_height(96.0)
+                    .show(ui, |ui| {
+                        for name in ["A", "B", "C", "D", "E", "F", "G", "H"] {
+                            let r = rail_tile(ui, Face::Cover(name), name, "", false, None);
+                            tiles.push((r.rect, r.has_focus()));
+                        }
+                    });
+                inner = shown.inner_rect;
+            });
+        });
+        out.textures_delta.clear();
+        (tiles, inner)
+    };
+    frame(Vec::new());
+    for _ in 0..8 {
+        frame(vec![key(egui::Key::Tab)]);
+        for _ in 0..10 {
+            frame(Vec::new());
+        }
+    }
+    let (tiles, inner) = frame(Vec::new());
+    let (focused, _) = tiles
+        .iter()
+        .find(|(_, f)| *f)
+        .expect("a tile has the focus");
+    assert_eq!(*focused, tiles[7].0, "the last tile is the one focused");
+    assert!(
+        inner.expand(1.0).contains_rect(*focused),
+        "the focused tile {focused:?} is outside the list {inner:?}"
+    );
+}

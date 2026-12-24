@@ -165,7 +165,7 @@ impl Wizard {
 
         Panel::left("wizard-steps")
             .resizable(false)
-            .exact_size(SIDEBAR_WIDTH)
+            .exact_size(STEPS_WIDTH)
             .frame(
                 Frame::new()
                     .fill(SURFACE)

@@ -166,7 +166,7 @@ impl App {
                     if ed.categories.is_empty() {
                         hint(
                             ui,
-                            "Aucune catégorie : crée-en une dans la colonne de gauche.",
+                            "Aucune catégorie : crée-en une avec le « + » du rail de gauche.",
                         );
                     } else {
                         ui.horizontal_wrapped(|ui| {

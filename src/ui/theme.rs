@@ -49,7 +49,8 @@ pub const OK: Color32 = hex(0x9fd8ae); // "all well": the same green as the cove
 pub const LED: Color32 = hex(0x62e22f);
 pub const LED_OFF: Color32 = hex(0x2b2e2e);
 
-pub const SIDEBAR_WIDTH: f32 = 208.0;
+pub const RAIL_WIDTH: f32 = 64.0; // the left rail: one tile a place
+pub const STEPS_WIDTH: f32 = 208.0; // the steps of the installation, at the left of its window
 pub const MICRO_WIDTH: f32 = 240.0;
 pub const BAR_HEIGHT: f32 = 92.0; // the command bar at the bottom
 

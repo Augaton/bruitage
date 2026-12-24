@@ -32,7 +32,7 @@ impl Core {
                 }
             }
             None => self.toast(
-                "Aucun autre profil : crée-en un dans la colonne de gauche",
+                "Aucun autre profil : crée-en un avec la pastille en haut du rail de gauche",
                 false,
             ),
         }

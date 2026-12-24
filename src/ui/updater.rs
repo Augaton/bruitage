@@ -172,7 +172,7 @@ fn progress_page(ui: &mut Ui, stage: Stage) {
 }
 
 impl App {
-    /// The update window, while it is open; the sidebar's button opens it.
+    /// The update window, while it is open; the rail's tile opens it.
     pub(super) fn update_dialog(&mut self, ctx: &Context) {
         if !self.update_open {
             return;
