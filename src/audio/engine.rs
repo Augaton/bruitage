@@ -451,6 +451,14 @@ impl Engine {
         self.mixer().set_rate(id, rate);
     }
 
+    pub fn set_sound_volume(&self, sound_id: &str, volume: f32) {
+        self.mixer().set_sound_volume(sound_id, volume);
+    }
+
+    pub fn set_sound_rate(&self, sound_id: &str, rate: f32) {
+        self.mixer().set_sound_rate(sound_id, rate);
+    }
+
     pub fn set_loop(&self, id: u64, looping: bool) {
         self.mixer().set_loop(id, looping);
     }

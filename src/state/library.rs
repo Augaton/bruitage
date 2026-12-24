@@ -214,6 +214,19 @@ impl Core {
         self.save();
     }
 
+    /// A sound's volume, kept, and heard at once in the voices of it that are playing: the
+    /// setting is otherwise read only when a sound starts.
+    pub fn set_sound_volume(&self, id: &str, volume: f64) {
+        self.change(|lib| lib.sound_mut(id).map(|s| s.volume = volume));
+        self.engine.set_sound_volume(id, volume as f32);
+    }
+
+    /// A sound's speed, kept, and heard at once like its volume.
+    pub fn set_sound_rate(&self, id: &str, rate: f64) {
+        self.change(|lib| lib.sound_mut(id).map(|s| s.rate = rate));
+        self.engine.set_sound_rate(id, rate as f32);
+    }
+
     /// Keeps the last seconds of the application being replayed as a new sound, then asks the
     /// window to open it so it can be cut.
     pub fn keep_app(self: &Arc<Core>) {

@@ -3,6 +3,12 @@
 Jusqu'à la 0.10.35, chaque push sur `main` publiait une Release : 0.3.8 était la huitième exécution
 de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un tag `v<version>`.
 
+## 0.13 — à publier
+
+- **Le volume et la vitesse d'un son se changent pendant qu'il joue** : dans la colonne de droite,
+  les curseurs ne valaient que pour le prochain lancement ; ils agissent maintenant tout de suite
+  sur les lectures de ce son en cours (celles de la liste « En cours » gardent leurs propres curseurs).
+
 ## 0.12 — 23 décembre 2026
 
 - **Une fenêtre plus proche de Voicemod** : gris neutres et turquoise à la place des gris bleutés et

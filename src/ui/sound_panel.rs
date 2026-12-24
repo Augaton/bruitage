@@ -170,9 +170,7 @@ impl App {
                 value_box(ui, volume, "Volume du son");
                 if bar.changed() {
                     let v = f64::from((volume * 100.0).round() / 100.0);
-                    self.core
-                        .edit(|lib| lib.sound_mut(&id).map(|s| s.volume = v));
-                    self.core.save();
+                    self.core.set_sound_volume(&id, v);
                 }
             });
         });
@@ -204,8 +202,7 @@ impl App {
             let width = ui.available_width() - 8.0;
             if slider(ui, &mut rate, 0.5..=2.0, width, "Vitesse du son").changed() {
                 let r = f64::from((rate * 20.0).round() / 20.0);
-                self.core
-                    .change(|lib| lib.sound_mut(&id).map(|s| s.rate = r));
+                self.core.set_sound_rate(&id, r);
             }
             let cut = ui.add_sized(
                 vec2(ui.available_width(), 34.0),

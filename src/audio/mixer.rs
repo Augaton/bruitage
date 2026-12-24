@@ -431,6 +431,28 @@ impl Mixer {
         }
     }
 
+    /// A sound's volume, changed while it plays: each of its voices follows.
+    pub fn set_sound_volume(&mut self, sound_id: &str, volume: f32) {
+        for id in self.voices_of(sound_id) {
+            self.set_volume(id, volume);
+        }
+    }
+
+    /// A sound's speed, changed while it plays: each of its voices follows.
+    pub fn set_sound_rate(&mut self, sound_id: &str, rate: f32) {
+        for id in self.voices_of(sound_id) {
+            self.set_rate(id, rate);
+        }
+    }
+
+    fn voices_of(&self, sound_id: &str) -> Vec<u64> {
+        self.voices
+            .iter()
+            .filter(|v| v.sound_id == sound_id)
+            .map(|v| v.id)
+            .collect()
+    }
+
     pub fn set_loop(&mut self, id: u64, looping: bool) {
         if let Some(v) = self.find(id) {
             v.looping = looping;
@@ -622,6 +644,38 @@ mod tests {
         assert_eq!(m.extra_volume, [0.0, 0.25, 0.3, 0.4]);
         assert_eq!(m.app_volume, 0.75);
         assert_eq!(m.routes, routes);
+    }
+
+    #[test]
+    fn a_sound_changed_while_it_plays_changes_its_voices_and_only_those() {
+        let mut m = mixer();
+        let (a1, a2, b) = (
+            m.start("a", "A", pcm(4800, 0.5), 1.0, 1.0, 0)
+                .unwrap()
+                .unwrap(),
+            m.start("a", "A", pcm(4800, 0.5), 1.0, 1.0, 0)
+                .unwrap()
+                .unwrap(),
+            m.start("b", "B", pcm(4800, 0.5), 1.0, 1.0, 0)
+                .unwrap()
+                .unwrap(),
+        );
+        m.set_sound_rate("a", 1.5);
+        m.set_sound_volume("a", 0.4);
+        let of = |m: &Mixer, id| m.voices().into_iter().find(|v| v.id == id).unwrap();
+        for id in [a1, a2] {
+            let v = of(&m, id);
+            assert_eq!((v.rate, v.volume), (1.5, 0.4));
+        }
+        let v = of(&m, b);
+        assert_eq!(
+            (v.rate, v.volume),
+            (1.0, 1.0),
+            "another sound is left alone"
+        );
+        // Out of range, like for one voice.
+        m.set_sound_rate("a", 9.0);
+        assert_eq!(of(&m, a1).rate, 2.0);
     }
 
     #[test]
