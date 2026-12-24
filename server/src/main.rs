@@ -216,7 +216,7 @@ fn env_or<T: std::str::FromStr>(name: &str, default: T) -> T {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let max_upload = env_or("MAX_UPLOAD_MB", 10usize) * 1024 * 1024;
     let max_storage = env_or("MAX_STORAGE_MB", 2048u64) * 1024 * 1024;
-    let max_friend = env_or("MAX_FRIEND_MB", 512u64) * 1024 * 1024;
+    let max_friend = env_or("MAX_FRIEND_MB", 2048u64) * 1024 * 1024;
     let dir: String = env_or("DATA_DIR", "data".into());
     let store = Arc::new(Mutex::new(Store::open(
         dir.into(),

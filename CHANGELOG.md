@@ -9,8 +9,8 @@ de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un ta
   compte et ton PC. Envoyer ce fichier à quelqu'un ne donne plus accès au serveur. En changeant de PC,
   colle de nouveau ton invitation ; Bruitage le dit s'il le faut. Une version plus ancienne la
   redemande aussi.
-- **Serveur : une part de la place par ami** (`MAX_FRIEND_MB`, 512 Mo si rien n'est réglé), pour qu'un
-  seul ne remplisse pas tout. `users` montre ce que chacun occupe. Ce qui est déjà envoyé reste.
+- **Serveur : une part de la place par ami** (`MAX_FRIEND_MB`, 2 Go si rien n'est réglé). Pour qu'un
+  seul ne remplisse pas tout, donne plus que cela à `MAX_STORAGE_MB` (2 Go aussi si rien n'est réglé). `users` montre ce que chacun occupe. Ce qui est déjà envoyé reste.
 - **Un serveur plein le dit** : l'appli répondait « fichier trop gros ».
 
 ## 0.13.5 — 24 décembre 2026

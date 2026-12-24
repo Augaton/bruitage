@@ -73,9 +73,9 @@ variables:
       - 'min:10'
   - sort: 3
     name: 'Espace par ami (Mo)'
-    description: 'Ce qu''un seul ami peut prendre de l''espace total.'
+    description: 'Ce qu''un seul ami peut prendre. À garder sous l''espace total, sinon un seul peut tout remplir.'
     env_variable: MAX_FRIEND_MB
-    default_value: '512'
+    default_value: '2048'
     user_viewable: true
     user_editable: true
     rules:

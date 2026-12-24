@@ -75,10 +75,11 @@ Dans Bruitage : « En ligne », coller l'invitation, « Se connecter ».
 ## Réglages (variables d'environnement)
 
 `SERVER_PORT` (8080), `BIND_IP` (0.0.0.0), `DATA_DIR` (`data`), `MAX_UPLOAD_MB` (10),
-`MAX_STORAGE_MB` (2048), `MAX_FRIEND_MB` (512), `PUBLIC_URL` (vide).
+`MAX_STORAGE_MB` (2048), `MAX_FRIEND_MB` (2048), `PUBLIC_URL` (vide).
 
 `MAX_FRIEND_MB` est la place qu'un ami peut prendre à lui seul, images comprises : au-delà, il doit
-retirer un de ses sons pour en envoyer un autre. Ce qu'il avait déjà envoyé reste.
+retirer un de ses sons pour en envoyer un autre. Ce qu'il avait déjà envoyé reste. Elle ne protège les
+autres que si `MAX_STORAGE_MB` est plus grand : avec 2048 pour les deux, un seul ami peut tout prendre.
 
 ## Compiler
 
