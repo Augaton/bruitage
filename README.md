@@ -254,7 +254,7 @@ le relance. Rien d'autre n'est modifié : ta bibliothèque et tes réglages rest
 | Alt+clic sur un son | L'écoute au casque seulement : les autres n'entendent rien. De nouveau, l'arrête |
 | Clic droit, ou bouton `•••` | Modifier : titre, image, partie jouée et fondus, raccourci, catégories, partage. Le volume, la vitesse, le comportement et le favori se règlent dans la colonne de droite, qui montre ce son |
 | Ctrl+clic, Maj+clic, Ctrl+A | Sélectionner plusieurs sons. Échap désélectionne |
-| Glisser un son | Le déplacer, avec le tri « Mon ordre » et sans recherche en cours |
+| Glisser un son | Le ranger dans une catégorie, en le lâchant sur elle dans le rail (toute la sélection, s'il en fait partie) ; ou le déplacer, avec le tri « Mon ordre » et sans recherche en cours |
 | Clic droit sur une catégorie | La renommer (F2), la supprimer (Suppr), ou lui donner un raccourci, qui joue un de ses sons au hasard |
 | Glisser une catégorie | La déplacer dans le rail ; au clavier, Alt + Haut ou Bas |
 | Glisser des fichiers ou dossiers | Les ajouter ; dans une catégorie ouverte, ils y sont rangés |

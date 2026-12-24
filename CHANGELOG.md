@@ -3,6 +3,13 @@
 Jusqu'à la 0.10.35, chaque push sur `main` publiait une Release : 0.3.8 était la huitième exécution
 de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un tag `v<version>`.
 
+## 0.13.16 — 24 décembre 2026
+
+- **Glisser un son sur une catégorie** du rail l'y range, quel que soit le tri. S'il fait partie d'une
+  sélection, toute la sélection y va.
+- **Corrigé : un fichier déjà dans la bibliothèque, déposé dans une catégorie ouverte, y est rangé.**
+  L'appli répondait seulement « Ces sons sont déjà dans la bibliothèque ».
+
 ## 0.13.15 — 24 décembre 2026
 
 - **Le tri et la taille de la fenêtre sont gardés** : à chaque lancement, le tri revenait à « Mon ordre » et

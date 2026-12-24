@@ -76,6 +76,7 @@ struct Drag {
     id: String,
     title: String,
     target: Option<(String, bool)>, // the sound it goes next to, after it (true) or before
+    category: Option<Arc<Category>>, // the one it is held over, in the rail: it goes in it
 }
 
 pub struct App {

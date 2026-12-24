@@ -102,32 +102,24 @@ impl Core {
         }
     }
 
-    /// Adds files to the library (and to `category` when given). Known paths are skipped.
+    /// Adds files to the library, and to `category` when given: those the library already has
+    /// are filed there too.
     pub fn add_paths(&self, paths: &[String], category: Option<&str>) {
         if paths.is_empty() {
             return;
         }
-        let added = self.edit(|lib| {
-            let mut known: HashSet<String> =
-                lib.sounds.iter().map(|s| s.path.to_lowercase()).collect();
-            let fresh: Vec<Arc<Sound>> = paths
-                .iter()
-                .filter(|p| known.insert(p.to_lowercase()))
-                .map(|p| Arc::new(Sound::new(p)))
-                .collect();
-            let ids: Vec<String> = fresh.iter().map(|s| s.id.clone()).collect();
-            lib.sounds.extend(fresh);
-            if let Some(cat) = category.and_then(|c| lib.category_mut(c)) {
-                cat.sound_ids.extend(ids.iter().cloned());
-            }
-            ids.len()
-        });
+        let (added, filed) = self.edit(|lib| lib.add_files(paths, category));
         self.save_now();
         self.toast(
-            match added {
-                0 => "Ces sons sont déjà dans la bibliothèque".to_string(),
-                1 => "1 son ajouté".to_string(),
-                n => format!("{n} sons ajoutés"),
+            match (added, filed) {
+                (0, 0) => "Ces sons sont déjà dans la bibliothèque".to_string(),
+                (0, 1) => "Ce son était déjà là : il est rangé dans la catégorie".to_string(),
+                (0, n) => {
+                    format!("Ces {n} sons étaient déjà là : ils sont rangés dans la catégorie")
+                }
+                (1, 0) => "1 son ajouté".to_string(),
+                (n, 0) => format!("{n} sons ajoutés"),
+                (n, m) => format!("Ajoutés : {n}. Déjà là, et rangés dans la catégorie : {m}"),
             },
             false,
         );

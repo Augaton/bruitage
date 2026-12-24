@@ -1017,6 +1017,41 @@ fn a_category_takes_a_name_that_no_other_has() {
 }
 
 #[test]
+fn sounds_are_filed_in_a_category_once_and_in_the_order_of_the_library() {
+    let mut lib = normalize_library(&json!({
+        "sounds": (["a", "b", "c", "d"].map(|id| json!({ "id": id, "path": format!("C:\\{id}.mp3") }))),
+        "categories": [{ "id": "j", "name": "Jeux", "soundIds": ["c"] }],
+    }));
+    let ids = |list: &[&str]| -> HashSet<String> { list.iter().map(|s| s.to_string()).collect() };
+    assert_eq!(lib.add_to_category("j", &ids(&["d", "c", "a", "gone"])), 2);
+    assert_eq!(lib.category("j").unwrap().sound_ids, ["c", "a", "d"]);
+    assert_eq!(lib.add_to_category("j", &ids(&["a"])), 0);
+    assert_eq!(lib.add_to_category("nowhere", &ids(&["a"])), 0);
+}
+
+#[test]
+fn files_dropped_in_a_category_go_in_it_even_when_the_library_has_them() {
+    let mut lib = normalize_library(&json!({
+        "sounds": [{ "id": "a", "path": "C:\\sons\\a.mp3" }, { "id": "b", "path": "C:\\sons\\b.mp3" }],
+        "categories": [{ "id": "j", "name": "Jeux", "soundIds": ["b"] }],
+    }));
+    let files = [
+        "C:\\SONS\\A.mp3",
+        "C:\\sons\\b.mp3",
+        "C:\\sons\\n.mp3",
+        "C:\\sons\\N.mp3",
+    ];
+    let files = files.map(String::from);
+    assert_eq!(lib.add_files(&files[..2], None), (0, 0), "nothing new");
+    // One is new, given twice; a is filed; b was in it already.
+    assert_eq!(lib.add_files(&files, Some("j")), (1, 1));
+    assert_eq!(lib.sounds.len(), 3);
+    let new = lib.sounds[2].id.clone();
+    assert_eq!(lib.category("j").unwrap().sound_ids, ["b", "a", &new]);
+    assert_eq!(lib.add_files(&files, Some("j")), (0, 0));
+}
+
+#[test]
 fn a_category_moves_among_those_the_profile_shows() {
     let mut lib = normalize_library(&json!({
         "categories": (["A", "B", "C", "D"].map(|n| json!({ "id": n, "name": n }))),

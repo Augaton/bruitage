@@ -79,13 +79,22 @@ impl App {
             .max_height((ui.available_height() - footer).max(0.0))
             .show(ui, |ui| {
                 let mut target = None;
+                // Let go while the grid was not drawn (another page, no sound left): forgotten.
+                if !ui.input(|i| i.pointer.any_down() || i.pointer.any_released()) {
+                    self.drag = None;
+                }
+                if let Some(drag) = &mut self.drag {
+                    drag.category = None;
+                }
                 for c in lib.categories.iter().filter(|c| lib.category_shown(&c.id)) {
                     // By its id: the keyboard focus follows a category that moves.
                     let tile = ui
                         .push_id(&c.id, |ui| self.category_tile(ui, snap, c))
                         .inner;
                     target = target.or_else(|| self.category_target(ui, &tile, c));
+                    self.sound_over(ui, &tile, c);
                 }
+                self.scroll_rail(ui);
                 self.end_category_drag(ui, target);
             });
         self.new_category_tile(ui);
@@ -300,22 +309,42 @@ impl App {
         Some((c.id.clone(), after))
     }
 
-    /// Held near an end of the list, the dragged category scrolls it; released, it takes its new
-    /// place.
+    /// A sound dragged from the grid, over the tile of `c`: let go there, it goes in it.
+    fn sound_over(&mut self, ui: &Ui, tile: &egui::Response, c: &Arc<Category>) {
+        let Some(drag) = &mut self.drag else { return };
+        let row = tile.rect.intersect(ui.clip_rect());
+        if ui.input(|i| i.pointer.interact_pos().is_some_and(|p| row.contains(p))) {
+            let edge = Stroke::new(2.0, ACCENT);
+            ui.painter()
+                .rect_stroke(tile.rect.shrink(1.0), RADIUS, edge, StrokeKind::Inside);
+            drag.category = Some(c.clone());
+        }
+    }
+
+    /// Something dragged and held near an end of the list scrolls it.
+    fn scroll_rail(&self, ui: &mut Ui) {
+        let Some(p) = ui.input(|i| i.pointer.interact_pos()) else {
+            return;
+        };
+        let clip = ui.clip_rect();
+        let sound = self.drag.is_some() && clip.x_range().contains(p.x);
+        if !sound && self.category_drag.is_none() {
+            return;
+        }
+        if p.y < clip.top() + 20.0 {
+            ui.scroll_with_delta(vec2(0.0, 8.0));
+        } else if p.y > clip.bottom() - 20.0 {
+            ui.scroll_with_delta(vec2(0.0, -8.0));
+        }
+    }
+
+    /// Released, the dragged category takes its new place.
     fn end_category_drag(&mut self, ui: &mut Ui, target: Option<(String, bool)>) {
         if self.category_drag.is_none() {
             return;
         }
         if ui.input(|i| i.pointer.any_down()) {
             ui.set_cursor_icon(CursorIcon::Grabbing);
-            if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
-                let clip = ui.clip_rect();
-                if p.y < clip.top() + 20.0 {
-                    ui.scroll_with_delta(vec2(0.0, 8.0));
-                } else if p.y > clip.bottom() - 20.0 {
-                    ui.scroll_with_delta(vec2(0.0, -8.0));
-                }
-            }
             ui.request_repaint(); // the scrolling goes on while the pointer stays still
             return;
         }

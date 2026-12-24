@@ -52,8 +52,10 @@ impl App {
         let cols = (((width + GAP) / (PAD_MIN_WIDTH + GAP)).floor() as usize).max(1);
         let pad_w = (width - GAP * (cols - 1) as f32) / cols as f32;
         let rows = list.len().div_ceil(cols);
-        // Sounds move by dragging only where the grid shows their own order, all of them.
-        let draggable = lib.settings.sort == Sort::Manual && self.query.trim().is_empty();
+        // Sounds move by dragging only where the grid shows their own order, all of them. A
+        // category takes them from anywhere.
+        let movable = lib.settings.sort == Sort::Manual && self.query.trim().is_empty();
+        let draggable = movable || !lib.categories.is_empty();
         let pointer = ui.input(|i| i.pointer.interact_pos());
         let mut target = None;
         let mut hovered = false;
@@ -62,10 +64,11 @@ impl App {
             .auto_shrink(false)
             .show_rows(ui, PAD_HEIGHT, rows, |ui, range| {
                 // Held near the top or bottom edge, a dragged sound scrolls the grid.
+                // Not from over the rail, which scrolls by itself.
+                let clip = ui.clip_rect();
                 if self.drag.is_some()
-                    && let Some(p) = pointer
+                    && let Some(p) = pointer.filter(|p| clip.x_range().contains(p.x))
                 {
-                    let clip = ui.clip_rect();
                     if p.y < clip.top() + 40.0 {
                         ui.scroll_with_delta(vec2(0.0, 12.0));
                     } else if p.y > clip.bottom() - 40.0 {
@@ -112,13 +115,15 @@ impl App {
                                 id: sound.id.clone(),
                                 title: sound.title.clone(),
                                 target: None,
+                                category: None,
                             });
                         }
                         if let Some(drag) = &self.drag {
                             if drag.id == sound.id {
                                 ui.painter()
                                     .rect_filled(rect, RADIUS, BG.gamma_multiply(0.6));
-                            } else if let Some(p) = pointer
+                            } else if movable
+                                && let Some(p) = pointer
                                 && rect.expand(GAP / 2.0).contains(p)
                             {
                                 let after = p.x > rect.center().x;
@@ -187,11 +192,40 @@ impl App {
         }
     }
 
-    /// The dragged sound follows the pointer; released, it takes its new place.
+    /// What goes in a category when the sound `id` is dropped on it: the selection it is part of,
+    /// or that sound alone.
+    fn dragged(&self, id: &str) -> HashSet<String> {
+        if self.selected.contains(id) {
+            self.selected.clone()
+        } else {
+            HashSet::from([id.to_string()])
+        }
+    }
+
+    /// Files sounds in a category, and says so.
+    fn file_in(&self, c: &Category, ids: &HashSet<String>) {
+        let added = self.core.change(|lib| lib.add_to_category(&c.id, ids));
+        let text = match added {
+            0 => format!("Déjà dans « {} »", c.name),
+            1 => format!("1 son ajouté à « {} »", c.name),
+            n => format!("{n} sons ajoutés à « {} »", c.name),
+        };
+        self.core.toast(text, false);
+    }
+
+    /// The dragged sound follows the pointer; released, it takes its new place, or goes in the
+    /// category it is over.
     fn end_drag(&mut self, ctx: &Context) {
         let Some(drag) = &self.drag else { return };
         if ctx.input(|i| i.pointer.any_down()) {
             ctx.set_cursor_icon(CursorIcon::Grabbing);
+            let label = match &drag.category {
+                Some(c) => match self.dragged(&drag.id).len() {
+                    1 => format!("{} → {}", drag.title, c.name),
+                    n => format!("{n} sons → {}", c.name),
+                },
+                None => drag.title.clone(),
+            };
             if let Some(p) = ctx.input(|i| i.pointer.interact_pos()) {
                 egui::Area::new(Id::unique("drag"))
                     .fixed_pos(p + vec2(14.0, 10.0))
@@ -203,17 +237,22 @@ impl App {
                             .stroke(Stroke::new(1.0, ACCENT))
                             .corner_radius(RADIUS)
                             .inner_margin(Margin::symmetric(10, 6))
-                            .show(ui, |ui| ui.label(RichText::new(&drag.title).color(TEXT)));
+                            .show(ui, |ui| ui.label(RichText::new(label).color(TEXT)));
                     });
             }
             ctx.request_repaint(); // the edge scrolling goes on while the pointer stays still
             return;
         }
-        let Some(Drag {
+        let Some(drag) = self.drag.take() else { return };
+        if let Some(c) = &drag.category {
+            self.file_in(c, &self.dragged(&drag.id));
+            return;
+        }
+        let Drag {
             id,
             target: Some((target, after)),
             ..
-        }) = self.drag.take()
+        } = drag
         else {
             return;
         };
@@ -261,24 +300,7 @@ impl App {
                 }
                 for c in &lib.categories {
                     if ui.button(&c.name).clicked() {
-                        let category = c.id.clone();
-                        let selected = &self.selected;
-                        self.core.change(|lib| {
-                            let ids: Vec<String> = lib
-                                .sounds
-                                .iter()
-                                .filter(|s| selected.contains(&s.id))
-                                .map(|s| s.id.clone())
-                                .collect();
-                            if let Some(c) = lib.category_mut(&category) {
-                                let present: HashSet<String> =
-                                    c.sound_ids.iter().cloned().collect();
-                                c.sound_ids
-                                    .extend(ids.into_iter().filter(|id| !present.contains(id)));
-                            }
-                        });
-                        self.core
-                            .toast(format!("Ajouté{plural} à « {} »", c.name), false);
+                        self.file_in(c, &self.selected);
                         ui.close();
                     }
                 }

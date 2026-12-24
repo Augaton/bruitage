@@ -144,6 +144,53 @@ impl Library {
 
     // ---------- Categories ----------
 
+    /// Files these sounds in a category, in the order of the library and after those it has.
+    /// Returns how many were not in it yet.
+    pub fn add_to_category(&mut self, category: &str, ids: &HashSet<String>) -> usize {
+        let Some(c) = self.category(category) else {
+            return 0;
+        };
+        let inside: HashSet<&String> = c.sound_ids.iter().collect();
+        let fresh: Vec<String> = self
+            .sounds
+            .iter()
+            .map(|s| &s.id)
+            .filter(|id| ids.contains(*id) && !inside.contains(id))
+            .cloned()
+            .collect();
+        let added = fresh.len();
+        if let Some(c) = self.category_mut(category).filter(|_| added > 0) {
+            c.sound_ids.extend(fresh);
+        }
+        added
+    }
+
+    /// Adds files to the library, those it does not have, and all of them to `category` when
+    /// given. Returns how many sounds are new, and how many others were filed in the category.
+    pub fn add_files(&mut self, paths: &[String], category: Option<&str>) -> (usize, usize) {
+        let mut known: HashSet<String> =
+            self.sounds.iter().map(|s| s.path.to_lowercase()).collect();
+        let before = self.sounds.len();
+        for p in paths {
+            if known.insert(p.to_lowercase()) {
+                self.sounds.push(Arc::new(Sound::new(p)));
+            }
+        }
+        let added = self.sounds.len() - before;
+        let Some(category) = category else {
+            return (added, 0);
+        };
+        let paths: HashSet<String> = paths.iter().map(|p| p.to_lowercase()).collect();
+        let ids = self
+            .sounds
+            .iter()
+            .filter(|s| paths.contains(&s.path.to_lowercase()))
+            .map(|s| s.id.clone())
+            .collect();
+        let filed = self.add_to_category(category, &ids);
+        (added, filed.saturating_sub(added))
+    }
+
     /// Gives a category another name: not an empty one, nor another category's.
     pub fn rename_category(&mut self, id: &str, name: &str) -> Result<(), &'static str> {
         let name = name.trim();
