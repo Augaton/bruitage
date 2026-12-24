@@ -8,6 +8,10 @@ de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un ta
 - **Le volume et la vitesse d'un son se changent pendant qu'il joue** : dans la colonne de droite,
   les curseurs ne valaient que pour le prochain lancement ; ils agissent maintenant tout de suite
   sur les lectures de ce son en cours (celles de la liste « En cours » gardent leurs propres curseurs).
+- **Un noir plus foncé** : le fond passe de `#121212` à `#080909` et les panneaux de `#1a1a1a` à
+  `#111313`, avec une très légère teinte froide, comme dans les captures de référence. Les cartes,
+  les boutons et les traits suivent, les champs de texte restent plus sombres que le fond. Sous
+  Windows 11, la barre de titre prend la couleur du fond au lieu du gris du système.
 - **Une colonne de droite plus petite et plus simple** : elle passe de 288 à 240 pixels. La grande
   bannière disparaît, l'image du son est une vignette à côté de son nom (sur deux lignes si besoin),
   les titres de section et la phrase sous les modes de lecture s'en vont. Les quatre modes ne sont

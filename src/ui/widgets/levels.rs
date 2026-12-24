@@ -304,7 +304,7 @@ pub fn bar_slider(
         rect.min,
         pos2(rect.left() + t * rect.width(), rect.bottom()),
     );
-    p.rect_filled(lit, RADIUS, if hot { HOVER } else { hex(0x333333) });
+    p.rect_filled(lit, RADIUS, if hot { HOVER } else { BAR_LIT });
     p.text(
         pos2(rect.left() + 14.0, rect.center().y),
         Align2::LEFT_CENTER,

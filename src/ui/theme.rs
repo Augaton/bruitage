@@ -1,10 +1,13 @@
-// Look: neutral dark greys, one turquoise accent, a yellow for what you hear, soft corners,
-// Windows' own fonts. Amber stays the app's own colour: its icon and logo, and the warnings of the bottom bar.
+// Look: near-black with a faint cool tint, one turquoise accent, a yellow for what you hear, soft
+// corners, Windows' own fonts. Amber stays the app's own colour: its icon and logo, and the
+// warnings of the bottom bar.
 use std::sync::Arc;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Dwm::{
+    DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
+};
 use windows::Win32::UI::WindowsAndMessaging::{CallWindowProcW, WM_SETTINGCHANGE, WNDPROC};
 use windows::core::BOOL;
 
@@ -17,32 +20,34 @@ pub const fn hex(rgb: u32) -> Color32 {
     Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
 
-pub const BG: Color32 = hex(0x121212);
-pub const SURFACE: Color32 = hex(0x1a1a1a);
-pub const SURFACE_2: Color32 = hex(0x232323);
-pub const SURFACE_3: Color32 = hex(0x2a2a2a);
-pub const HOVER: Color32 = hex(0x353535);
-pub const LINE: Color32 = hex(0x2c2c2c);
-pub const LINE_STRONG: Color32 = hex(0x474747);
+pub const BG: Color32 = hex(0x080909);
+pub const SURFACE: Color32 = hex(0x111313);
+pub const SURFACE_2: Color32 = hex(0x1a1c1c);
+pub const SURFACE_3: Color32 = hex(0x232626);
+pub const HOVER: Color32 = hex(0x313535);
+pub const LINE: Color32 = hex(0x202323);
+pub const LINE_STRONG: Color32 = hex(0x3a3e3e);
 pub const TEXT: Color32 = hex(0xececec);
 pub const TEXT_2: Color32 = hex(0xb4b4b4);
 pub const TEXT_3: Color32 = hex(0x8e8e8e);
 pub const ACCENT: Color32 = hex(0x22e1d3);
 pub const ACCENT_TEXT: Color32 = hex(0x04201e);
-pub const ACCENT_SOFT: Color32 = hex(0x1f3f3e); // the accent at 14 % over SURFACE_2
+pub const ACCENT_SOFT: Color32 = hex(0x1b3a38); // the accent at 15 % over SURFACE_2
 /// What you hear (the headphones): the yellow of their faders and of the "Moi" buttons. The
 /// accent is what the others hear.
 pub const HEADPHONES: Color32 = hex(0xd8e83a);
-pub const HEADPHONES_SOFT: Color32 = hex(0x34370f);
+pub const HEADPHONES_SOFT: Color32 = hex(0x2c2f0d);
 /// The app's own colour: its icon and its logo; also what warns in the bottom bar.
 pub const BRAND: Color32 = hex(0xe0a046);
 pub const BRAND_TEXT: Color32 = hex(0x1c1407);
 pub const DANGER: Color32 = hex(0xe2766a);
-pub const WELL: Color32 = hex(0x0d0d0d); // text fields, slider rails, the track of a bar
+pub const WELL: Color32 = hex(0x040505); // text fields, slider rails, the track of a bar: under BG
+/// The lit part of a bar you drag, over its rail (SURFACE_3).
+pub const BAR_LIT: Color32 = hex(0x2c3030);
 pub const OK: Color32 = hex(0x9fd8ae); // "all well": the same green as the covers' ink
 /// The lit dots of a level meter.
 pub const LED: Color32 = hex(0x62e22f);
-pub const LED_OFF: Color32 = hex(0x363636);
+pub const LED_OFF: Color32 = hex(0x2b2e2e);
 
 pub const SIDEBAR_WIDTH: f32 = 208.0;
 pub const MICRO_WIDTH: f32 = 240.0;
@@ -156,7 +161,8 @@ fn system_font(names: &[&str]) -> Option<Vec<u8>> {
     names.iter().find_map(|n| std::fs::read(dir.join(n)).ok())
 }
 
-/// A dark title bar, whatever the Windows theme (light app mode included).
+/// A dark title bar, whatever the Windows theme (light app mode included), in the colour of the
+/// window where Windows allows it.
 ///
 /// egui asks winit for a dark window (ThemePreference::Dark in `install`), but winit forgets it
 /// and puts the system's theme back on every WM_SETTINGCHANGE Windows broadcasts: the window
@@ -193,6 +199,16 @@ fn set_dark(hwnd: HWND) {
             DWMWA_USE_IMMERSIVE_DARK_MODE,
             (&raw const on).cast(),
             size_of::<BOOL>() as u32,
+        );
+        // Windows 11 only: the title bar takes the colour of the window; before, the call fails
+        // and the bar stays the dark grey of the system.
+        let caption =
+            COLORREF(u32::from(BG.r()) | u32::from(BG.g()) << 8 | u32::from(BG.b()) << 16);
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_CAPTION_COLOR,
+            (&raw const caption).cast(),
+            size_of::<COLORREF>() as u32,
         );
         if IsWindowVisible(hwnd).as_bool() {
             let flags = SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER;
