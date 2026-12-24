@@ -3,7 +3,7 @@
 Jusqu'à la 0.10.35, chaque push sur `main` publiait une Release : 0.3.8 était la huitième exécution
 de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un tag `v<version>`.
 
-## À venir
+## 0.13.1 — 24 décembre 2026
 
 - **Sécurité** : l'exe ne charge ses DLL que depuis System32, jamais un fichier du même nom posé à
   côté de lui (dans « Téléchargements », par exemple). Un son qui, une fois décodé, prendrait des
