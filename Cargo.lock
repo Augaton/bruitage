@@ -478,7 +478,7 @@ dependencies = [
 
 [[package]]
 name = "bruitage"
-version = "0.13.15"
+version = "0.13.16"
 dependencies = [
  "cpal",
  "eframe",
