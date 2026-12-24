@@ -2,36 +2,60 @@
 
 use super::*;
 
-/// Peak and gated RMS of interleaved samples (50 ms blocks, blocks quieter than -50 dBFS
-/// ignored, so silence around a short sound does not drag its loudness down).
-pub fn analyse(samples: &[f32], channels: usize, rate: u32) -> (f32, f32) {
-    let frames = samples.len() / channels.max(1);
-    let block = ((rate as f64 * 0.05).round() as usize).max(1);
-    let gate = 10f64.powf(-50.0 / 10.0);
-    let mut peak = 0f32;
-    let (mut gated_sum, mut gated_blocks) = (0f64, 0u32);
-    let mut start = 0;
-    while start < frames {
-        let end = frames.min(start + block);
-        let chunk = &samples[start * channels..end * channels];
-        let mut sum = 0f64;
-        for &v in chunk {
-            sum += f64::from(v) * f64::from(v);
-            peak = peak.max(v.abs());
+/// Peak and gated RMS of the samples of a sound, given as they come (50 ms blocks, blocks quieter
+/// than -50 dBFS ignored, so silence around a short sound does not drag its loudness down).
+pub struct Loudness {
+    block: usize, // samples of a block, every channel counted
+    filled: usize,
+    sum: f64,
+    peak: f32,
+    gated_sum: f64,
+    gated_blocks: u32,
+}
+
+impl Loudness {
+    pub fn new(channels: usize, rate: u32) -> Loudness {
+        Loudness {
+            block: ((f64::from(rate) * 0.05).round() as usize).max(1) * channels.max(1),
+            filled: 0,
+            sum: 0.0,
+            peak: 0.0,
+            gated_sum: 0.0,
+            gated_blocks: 0,
         }
-        let mean_square = sum / chunk.len() as f64;
-        if mean_square > gate {
-            gated_sum += mean_square;
-            gated_blocks += 1;
-        }
-        start = end;
     }
-    let rms = if gated_blocks > 0 {
-        (gated_sum / f64::from(gated_blocks)).sqrt() as f32
-    } else {
-        0.0
-    };
-    (peak, rms)
+
+    pub fn push(&mut self, v: f32) {
+        self.sum += f64::from(v) * f64::from(v);
+        self.peak = self.peak.max(v.abs());
+        self.filled += 1;
+        if self.filled == self.block {
+            self.end_block();
+        }
+    }
+
+    fn end_block(&mut self) {
+        const GATE: f64 = 1e-5; // -50 dB, as a mean square
+        let mean_square = self.sum / self.filled.max(1) as f64;
+        if mean_square > GATE {
+            self.gated_sum += mean_square;
+            self.gated_blocks += 1;
+        }
+        (self.filled, self.sum) = (0, 0.0);
+    }
+
+    /// (peak, RMS)
+    pub fn finish(mut self) -> (f32, f32) {
+        if self.filled > 0 {
+            self.end_block();
+        }
+        let rms = if self.gated_blocks > 0 {
+            (self.gated_sum / f64::from(self.gated_blocks)).sqrt() as f32
+        } else {
+            0.0
+        };
+        (self.peak, rms)
+    }
 }
 
 /// Gain that brings a sound to -18 dBFS RMS without pushing its peak past 0 dBFS, capped at +12 dB.

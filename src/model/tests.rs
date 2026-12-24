@@ -248,6 +248,12 @@ fn sine(amp: f32, seconds: usize) -> Vec<f32> {
         .collect()
 }
 
+fn analyse(samples: &[f32], channels: usize, rate: u32) -> (f32, f32) {
+    let mut loudness = Loudness::new(channels, rate);
+    samples.iter().for_each(|&v| loudness.push(v));
+    loudness.finish()
+}
+
 #[test]
 fn analyse_measures_peak_and_gated_rms_ignoring_silence() {
     let tone = sine(0.5, 1);

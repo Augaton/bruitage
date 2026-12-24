@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
-use rubato::{Fft, FixedSync, Resampler};
+use rubato::{Fft, FixedSync, Indexing, Resampler};
 use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::codecs::registry::CodecRegistry;
 use symphonia::core::errors::Error;
@@ -14,14 +14,11 @@ use symphonia::core::formats::{FormatOptions, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 
-use crate::model::{analyse, normalize_gain};
+use crate::model::{Loudness, normalize_gain};
 
 pub const RATE: u32 = 48000;
 const MAX_AUDIO_BYTES: u64 = 512 * 1024 * 1024;
-const MAX_MINUTES: u64 = 20; // a small compressed file can unpack to hours: memory stays bounded
-/// The rate past which the minutes count for more: a silent 384 kHz file of a few hundred KB would
-/// unpack to 4 GB in 20 minutes.
-const FULL_RATE: u32 = 96_000;
+const MAX_MINUTES: u64 = 20; // a small compressed file can unpack to hours: 230 MB at most
 const RATES: std::ops::RangeInclusive<u32> = 8000..=384_000;
 const SILENCE: f32 = 0.003_16; // -50 dBFS
 const PRE_ROLL: usize = RATE as usize / 200; // 5 ms kept before the first sound, for the attack
@@ -43,12 +40,10 @@ pub struct Pcm {
 }
 
 impl Pcm {
+    #[cfg(test)]
     pub fn new(stereo: &[f32], gain: f32) -> Pcm {
         Pcm {
-            samples: stereo
-                .iter()
-                .map(|&s| (s.clamp(-1.0, 1.0) * 32767.0).round() as i16)
-                .collect(),
+            samples: stereo.iter().map(|&s| to_i16(s)).collect(),
             gain,
         }
     }
@@ -138,6 +133,10 @@ impl Pcm {
     }
 }
 
+fn to_i16(s: f32) -> i16 {
+    (s.clamp(-1.0, 1.0) * 32767.0).round() as i16
+}
+
 /// Reads a whole audio file. A bug of the decoder on a damaged file is an error like any other: it
 /// must not take down the thread that asked (the audio control, the preloader, a download).
 pub fn decode(path: &str) -> Result<Pcm, String> {
@@ -178,10 +177,13 @@ fn read(path: &str) -> Result<Pcm, String> {
         .make_audio_decoder(params, &AudioDecoderOptions::default())
         .map_err(|_| "codec non pris en charge".to_string())?;
     let track_id = track.id;
+    let announced = track.num_frames;
 
-    // Stereo from the first packet on, so a surround file does not take more memory.
-    let (mut stereo, mut chunk, mut channels, mut rate) =
-        (Vec::<f32>::new(), Vec::<f32>::new(), 0usize, 0u32);
+    // Each packet is brought at once to what is kept, 16-bit stereo at RATE: the floats of a long
+    // sound, at the rate of its file, would take five times the memory of the sound.
+    let mut kept = Kept::new();
+    let mut resampler: Option<Stream> = None;
+    let (mut chunk, mut channels, mut rate, mut frames) = (Vec::<f32>::new(), 0usize, 0u32, 0u64);
     loop {
         let packet = match format.next_packet() {
             Ok(Some(p)) => p,
@@ -200,6 +202,14 @@ fn read(path: &str) -> Result<Pcm, String> {
                     if !RATES.contains(&rate) {
                         return Err(format!("fréquence non prise en charge ({rate} Hz)"));
                     }
+                    if rate != RATE {
+                        resampler = Some(Stream::new(rate)?);
+                    }
+                    // What the file says of its length only saves copies: it may be wrong.
+                    if let Some(n) = announced {
+                        let n = n.min(MAX_MINUTES * 60 * u64::from(rate));
+                        kept.reserve((n * u64::from(RATE)).div_ceil(u64::from(rate)) as usize)?;
+                    }
                 }
                 if buf.spec().channels().count() != channels {
                     continue; // a mid-stream layout change: not worth supporting
@@ -207,40 +217,92 @@ fn read(path: &str) -> Result<Pcm, String> {
                 chunk.resize(buf.samples_interleaved(), 0.0);
                 buf.copy_to_slice_interleaved(&mut chunk[..]);
                 let part = to_stereo(&chunk, channels);
-                let limit = max_frames(rate);
-                if ((stereo.len() + part.len()) / 2) as u64 > limit {
-                    let minutes = limit / 60 / u64::from(rate);
-                    return Err(format!("son trop long (plus de {minutes} minutes)"));
+                frames += (part.len() / 2) as u64;
+                if frames > MAX_MINUTES * 60 * u64::from(rate) {
+                    return Err(format!("son trop long (plus de {MAX_MINUTES} minutes)"));
                 }
-                // Out of memory is an error here: `extend` alone would end the whole app.
-                stereo
-                    .try_reserve(part.len())
-                    .map_err(|_| "pas assez de mémoire pour ce son")?;
-                stereo.extend(part);
+                match &mut resampler {
+                    Some(r) => r.push(&part, &mut kept)?,
+                    None => kept.push(&part)?,
+                }
             }
             Err(Error::DecodeError(_)) => {} // a damaged packet: skip it
             Err(e) => return Err(e.to_string()),
         }
     }
-    if stereo.is_empty() || rate == 0 {
+    if frames == 0 {
         return Err("fichier vide".into());
     }
-    let stereo = if rate == RATE {
-        stereo
-    } else {
-        let resampled = resample(&stereo, rate)?;
-        drop(stereo); // before the copy in 16 bits: hundreds of MB for a long sound
-        resampled
-    };
-    // The silence some files start with would delay the sound after the key press.
-    let stereo = &stereo[2 * leading_silence(&stereo)..];
-    let (peak, rms) = analyse(stereo, 2, RATE);
-    Ok(Pcm::new(stereo, normalize_gain(peak, rms)))
+    if let Some(r) = resampler {
+        r.finish(&mut kept)?;
+    }
+    Ok(kept.finish())
 }
 
-/// The longest sound accepted at `rate`, in frames.
-fn max_frames(rate: u32) -> u64 {
-    MAX_MINUTES * 60 * u64::from(rate.min(FULL_RATE))
+/// A sound being decoded, as it will be kept: without the silence some files start with, which
+/// would delay it after the key press. A sound silent all along is kept whole.
+struct Kept {
+    samples: Vec<i16>,
+    loudness: Option<Loudness>, // from the first sound on
+}
+
+impl Kept {
+    fn new() -> Kept {
+        Kept {
+            samples: Vec::new(),
+            loudness: None,
+        }
+    }
+
+    /// Room for `frames` more. Out of memory is an error here: `extend` alone would end the app.
+    fn reserve(&mut self, frames: usize) -> Result<(), String> {
+        self.samples
+            .try_reserve(frames * 2)
+            .map_err(|_| "pas assez de mémoire pour ce son".into())
+    }
+
+    /// Adds interleaved stereo at RATE.
+    fn push(&mut self, stereo: &[f32]) -> Result<(), String> {
+        self.reserve(stereo.len() / 2)?;
+        let mut quiet = 0;
+        if self.loudness.is_none() {
+            let first = stereo.iter().position(|s| s.abs() > SILENCE);
+            quiet = first.map_or(stereo.len(), |i| i / 2 * 2);
+            self.samples
+                .extend(stereo[..quiet].iter().map(|&s| to_i16(s)));
+            if first.is_none() {
+                return Ok(());
+            }
+            // The start is known now: PRE_ROLL before the first sound, for its attack.
+            let silence = self.samples.len().saturating_sub(PRE_ROLL * 2);
+            self.samples.drain(..silence);
+        }
+        let samples = &self.samples;
+        let loudness = self.loudness.get_or_insert_with(|| {
+            let mut loudness = Loudness::new(2, RATE);
+            let pre_roll = samples.iter().map(|&s| f32::from(s) / 32767.0);
+            pre_roll.for_each(|s| loudness.push(s));
+            loudness
+        });
+        for &s in &stereo[quiet..] {
+            loudness.push(s);
+        }
+        self.samples
+            .extend(stereo[quiet..].iter().map(|&s| to_i16(s)));
+        Ok(())
+    }
+
+    fn finish(mut self) -> Pcm {
+        // Giving the room left back may copy the whole sound: not for a few percent of it.
+        if self.samples.capacity() > self.samples.len() / 8 * 9 {
+            self.samples.shrink_to_fit();
+        }
+        let (peak, rms) = self.loudness.map_or((0.0, 0.0), Loudness::finish);
+        Pcm {
+            samples: self.samples,
+            gain: normalize_gain(peak, rms),
+        }
+    }
 }
 
 /// 48 kHz stereo as a 16-bit WAV file.
@@ -260,18 +322,9 @@ pub fn wav(stereo: &[f32]) -> Vec<u8> {
     file.extend(b"data");
     file.extend(data.to_le_bytes());
     for s in stereo {
-        file.extend(((s.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes());
+        file.extend(to_i16(*s).to_le_bytes());
     }
     file
-}
-
-/// Frames of silence at the start of interleaved stereo, minus PRE_ROLL. A sound silent all
-/// along is kept whole.
-fn leading_silence(stereo: &[f32]) -> usize {
-    stereo
-        .iter()
-        .position(|s| s.abs() > SILENCE)
-        .map_or(0, |i| (i / 2).saturating_sub(PRE_ROLL))
 }
 
 fn to_stereo(samples: &[f32], channels: usize) -> Vec<f32> {
@@ -286,19 +339,83 @@ fn to_stereo(samples: &[f32], channels: usize) -> Vec<f32> {
     }
 }
 
-fn resample(stereo: &[f32], rate: u32) -> Result<Vec<f32>, String> {
-    let frames = stereo.len() / 2;
-    let mut resampler = Fft::<f32>::new(rate as usize, RATE as usize, 1024, 2, FixedSync::Input)
-        .map_err(|e| e.to_string())?;
-    let needed = resampler.process_all_needed_output_len(frames);
-    let mut out = vec![0f32; needed * 2];
-    let input = InterleavedSlice::new(stereo, 2, frames).map_err(|e| e.to_string())?;
-    let mut output = InterleavedSlice::new_mut(&mut out, 2, needed).map_err(|e| e.to_string())?;
-    let (_, produced) = resampler
-        .process_all_into_buffer(&input, &mut output, frames, None)
-        .map_err(|e| e.to_string())?;
-    out.truncate(produced * 2);
-    Ok(out)
+/// Resampling to RATE of a sound that comes in pieces: what rubato's `process_all` does with a
+/// whole one in memory.
+struct Stream {
+    fft: Fft<f32>,
+    pending: Vec<f32>, // interleaved stereo not resampled yet
+    out: Vec<f32>,
+    delay: usize, // frames the resampler starts with that are not the sound
+    taken: usize, // frames given to it
+    made: usize,  // frames of the sound it gave back
+}
+
+impl Stream {
+    fn new(rate: u32) -> Result<Stream, String> {
+        let fft = Fft::<f32>::new(rate as usize, RATE as usize, 1024, 2, FixedSync::Input)
+            .map_err(|e| e.to_string())?;
+        Ok(Stream {
+            out: vec![0.0; fft.output_frames_max() * 2],
+            delay: fft.output_delay(),
+            pending: Vec::new(),
+            taken: 0,
+            made: 0,
+            fft,
+        })
+    }
+
+    fn push(&mut self, stereo: &[f32], kept: &mut Kept) -> Result<(), String> {
+        self.pending.extend(stereo);
+        let mut at = 0;
+        loop {
+            let need = self.fft.input_frames_next();
+            if self.pending.len() / 2 - at < need {
+                break;
+            }
+            self.step(at, need, usize::MAX, kept)?;
+            at += need;
+        }
+        self.pending.drain(..at * 2);
+        Ok(())
+    }
+
+    /// Resamples `frames` frames of `pending` from `at`, silence after them if there are fewer than
+    /// it takes, and keeps at most `most` frames of what comes out.
+    fn step(
+        &mut self,
+        at: usize,
+        frames: usize,
+        most: usize,
+        kept: &mut Kept,
+    ) -> Result<(), String> {
+        let input = InterleavedSlice::new(&self.pending[at * 2..], 2, self.pending.len() / 2 - at)
+            .map_err(|e| e.to_string())?;
+        let room = self.out.len() / 2;
+        let mut output =
+            InterleavedSlice::new_mut(&mut self.out, 2, room).map_err(|e| e.to_string())?;
+        let partial = Indexing::new().partial_len(frames);
+        let (_, made) = self
+            .fft
+            .process_into_buffer(&input, &mut output, Some(&partial))
+            .map_err(|e| e.to_string())?;
+        self.taken += frames;
+        let skipped = self.delay.min(made);
+        self.delay -= skipped;
+        let end = made.min(skipped.saturating_add(most));
+        self.made += end - skipped;
+        kept.push(&self.out[skipped * 2..end * 2])
+    }
+
+    /// The last samples, then silence until everything given has come out.
+    fn finish(mut self, kept: &mut Kept) -> Result<(), String> {
+        let rest = self.pending.len() / 2;
+        let whole = (self.fft.resample_ratio() * (self.taken + rest) as f64).ceil() as usize;
+        self.step(0, rest, whole.saturating_sub(self.made), kept)?;
+        while self.made < whole {
+            self.step(0, 0, whole - self.made, kept)?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -321,13 +438,6 @@ mod tests {
         let peaks = pcm.peaks(4);
         assert_eq!(peaks.len(), 4);
         assert!((peaks[0] - 0.5).abs() < 0.01 && (peaks[3] - 1.0).abs() < 0.01);
-    }
-
-    #[test]
-    fn a_high_rate_does_not_multiply_the_memory() {
-        assert_eq!(max_frames(44_100), 20 * 60 * 44_100);
-        assert_eq!(max_frames(96_000), 20 * 60 * 96_000);
-        assert_eq!(max_frames(384_000), max_frames(96_000)); // 5 minutes
     }
 
     #[test]
@@ -368,13 +478,9 @@ mod tests {
                 [v, v]
             })
             .collect();
-        let out = resample(&input, 44100).unwrap();
-        assert!(
-            (out.len() as i64 / 2 - 48000).abs() <= 2,
-            "{} frames",
-            out.len() / 2
-        );
-        let left: Vec<f32> = out.iter().step_by(2).copied().collect();
+        let out = streamed(&input, 44100, 1000);
+        assert!(out.frames().abs_diff(48000) <= 2, "{} frames", out.frames());
+        let left: Vec<f32> = (0..48000).map(|i| out.frame(i)[0]).collect();
         let crossings = left[4800..43200]
             .windows(2)
             .filter(|w| (w[0] < 0.0) != (w[1] < 0.0))
@@ -395,14 +501,76 @@ mod tests {
         );
     }
 
+    /// `stereo` decoded at `rate`, given `piece` frames at a time.
+    fn streamed(stereo: &[f32], rate: u32, piece: usize) -> Pcm {
+        let mut kept = Kept::new();
+        let mut stream = Stream::new(rate).unwrap();
+        for p in stereo.chunks(piece * 2) {
+            stream.push(p, &mut kept).unwrap();
+        }
+        stream.finish(&mut kept).unwrap();
+        kept.finish()
+    }
+
+    /// The pieces must not be heard: the same samples as when the whole sound is resampled at once.
+    #[test]
+    fn a_sound_resampled_in_pieces_is_the_one_resampled_whole() {
+        for (rate, frames) in [
+            (44_100, 30_000),
+            (44_100, 100),
+            (44_100, 1),
+            (22_050, 2048),
+            (8_000, 5_000),
+            (96_000, 20_000),
+            (384_000, 50_000),
+            (11_111, 7_000),
+        ] {
+            let stereo: Vec<f32> = (0..frames)
+                .flat_map(|i| {
+                    [
+                        (i as f32 * 0.05).cos() * 0.5,
+                        (i as f32 * 0.031).cos() * 0.4,
+                    ]
+                })
+                .collect();
+            let mut fft =
+                Fft::<f32>::new(rate as usize, RATE as usize, 1024, 2, FixedSync::Input).unwrap();
+            let needed = fft.process_all_needed_output_len(frames);
+            let mut out = vec![0f32; needed * 2];
+            let input = InterleavedSlice::new(&stereo, 2, frames).unwrap();
+            let mut output = InterleavedSlice::new_mut(&mut out, 2, needed).unwrap();
+            let (_, made) = fft
+                .process_all_into_buffer(&input, &mut output, frames, None)
+                .unwrap();
+            let mut whole = Kept::new();
+            whole.push(&out[..made * 2]).unwrap();
+            let whole = whole.finish();
+            for piece in [61, 1024, 100_000] {
+                let pieces = streamed(&stereo, rate, piece);
+                assert_eq!(pieces.frames(), whole.frames(), "{rate} Hz by {piece}");
+                assert!(pieces.samples == whole.samples, "{rate} Hz by {piece}");
+                assert!((pieces.gain - whole.gain).abs() < 1e-6);
+            }
+        }
+    }
+
     #[test]
     fn leading_silence_is_cut_but_the_attack_is_kept() {
+        let kept = |stereo: &[f32], piece: usize| {
+            let mut kept = Kept::new();
+            stereo.chunks(piece).for_each(|p| kept.push(p).unwrap());
+            kept.finish()
+        };
         let mut stereo = vec![0.0f32; 2 * 4800]; // 100 ms
-        stereo.extend([0.5, 0.5, 0.0, 0.0]);
-        assert_eq!(leading_silence(&stereo), 4800 - PRE_ROLL);
-        assert_eq!(leading_silence(&[0.001; 960]), 0, "silent all along");
-        assert_eq!(leading_silence(&[0.5, 0.5]), 0);
-        assert_eq!(leading_silence(&[]), 0);
+        stereo.extend([0.0, 0.5, 0.0, 0.0]);
+        for piece in [2, 480, 9600, 20_000] {
+            let pcm = kept(&stereo, piece);
+            assert_eq!(pcm.frames(), PRE_ROLL + 2, "by {piece}");
+            assert_eq!(pcm.frame(PRE_ROLL), [0.0, to_i16(0.5) as f32 / 32767.0]);
+        }
+        assert_eq!(kept(&[0.001; 960], 100).frames(), 480, "silent all along");
+        assert_eq!(kept(&[0.001; 960], 100).gain, 1.0);
+        assert_eq!(kept(&[0.5, 0.5], 2).frames(), 1);
     }
 
     #[test]
