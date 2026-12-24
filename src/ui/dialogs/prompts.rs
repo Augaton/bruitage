@@ -1,6 +1,8 @@
 // The small windows that ask for one thing: the name of a profile, the application to send, the
 // link of a sound, the hotkey of a category, a confirmation.
 
+use std::collections::HashSet;
+
 use super::*;
 
 impl App {
@@ -352,10 +354,12 @@ impl App {
         let clips = match c {
             Confirm::RemoveSounds { ids, .. } => {
                 let dir = crate::store::clips_dir();
+                // One pass over the library: this runs at each frame, maybe for all of it.
+                let ids: HashSet<&String> = ids.iter().collect();
                 self.core.read(|l| {
-                    ids.iter()
-                        .filter_map(|id| l.sound(id))
-                        .filter(|s| crate::store::is_in(&s.path, &dir))
+                    l.sounds
+                        .iter()
+                        .filter(|s| ids.contains(&s.id) && crate::store::is_in(&s.path, &dir))
                         .count()
                 })
             }

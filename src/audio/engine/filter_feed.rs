@@ -17,6 +17,7 @@ impl FilterFeed {
         let thread = thread::Builder::new()
             .name("filtre micro".into())
             .spawn(move || {
+                crate::winutil::audio_priority();
                 let name = ring::ring_name();
                 let mut ring: Option<Ring> = None;
                 let mut last_open: Option<Instant> = None;

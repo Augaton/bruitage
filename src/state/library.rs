@@ -336,7 +336,7 @@ impl Core {
         self.save_now();
         // Never when the library on disk is left as it was: it still names these files.
         if self.writable {
-            for s in &removed {
+            for s in removed.iter().filter(|s| s.image) {
                 images::remove(&s.id);
             }
             let dead = self.read(|l| orphan_clips(&removed, &l.sounds, &store::clips_dir()));

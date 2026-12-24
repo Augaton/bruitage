@@ -6,6 +6,7 @@ use std::ffi::c_void;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use serde_json::Value;
 use windows::Win32::Networking::WinHttp::{
@@ -17,6 +18,7 @@ use windows::Win32::Networking::WinHttp::{
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
+use crate::online::clean;
 use crate::soundpad::decode_entities;
 use crate::store::AUDIO_EXT;
 
@@ -132,7 +134,7 @@ pub fn find_sound(page_url: &str, html: &str) -> Option<Found> {
             .and_then(|i| image_url(i, &blocks))
             .or_else(|| text("thumbnailUrl").map(str::to_string));
         return Some(Found {
-            title: text("name").unwrap_or_default().trim().to_string(),
+            title: clean(text("name").unwrap_or_default().trim()),
             audio: absolute(page_url, text("contentUrl")?)?,
             image: image.and_then(|u| absolute(page_url, &u)),
         });
@@ -141,7 +143,7 @@ pub fn find_sound(page_url: &str, html: &str) -> Option<Found> {
         .iter()
         .find_map(|k| meta(html, k))?;
     let title = meta(html, "og:title")
-        .map(|t| clean_page_title(&t))
+        .map(|t| clean(&clean_page_title(&t)))
         .unwrap_or_default();
     Some(Found {
         title,
@@ -213,8 +215,8 @@ fn scripts<'a>(html: &'a str, kind: &str) -> Vec<&'a str> {
     out
 }
 
-/// Attributes of one tag's text, values with or without quotes.
-fn attributes(tag: &str) -> Vec<(String, String)> {
+/// Attributes of one tag's text, values with or without quotes, their entities left as written.
+fn attributes(tag: &str) -> Vec<(String, &str)> {
     let mut out = Vec::new();
     let mut rest = tag
         .trim_start_matches('<')
@@ -230,7 +232,7 @@ fn attributes(tag: &str) -> Vec<(String, String)> {
         let name = rest[..name_end].to_ascii_lowercase();
         rest = rest[name_end..].trim_start();
         let Some(after) = rest.strip_prefix('=') else {
-            out.push((name, String::new()));
+            out.push((name, ""));
             continue;
         };
         let after = after.trim_start();
@@ -244,7 +246,7 @@ fn attributes(tag: &str) -> Vec<(String, String)> {
                 (&after[..end], &after[end..])
             }
         };
-        out.push((name, decode_entities(value)));
+        out.push((name, value));
         rest = next;
     }
     out
@@ -252,15 +254,23 @@ fn attributes(tag: &str) -> Vec<(String, String)> {
 
 /// content of <meta property|name="key">.
 fn meta(html: &str, key: &str) -> Option<String> {
-    html.match_indices("<meta").find_map(|(i, _)| {
-        let tag = &html[i..i + html[i..].find('>')?];
+    // Each tag is searched after the end of the one before: a page made of unclosed "<meta"
+    // would otherwise be read again to its end at each of them.
+    let mut rest = html;
+    std::iter::from_fn(|| {
+        let tag = &rest[rest.find("<meta")?..];
+        let (tag, after) = tag.split_at(tag.find('>')?);
+        rest = after;
+        Some(tag)
+    })
+    .find_map(|tag| {
         let attrs = attributes(tag);
-        let get = |k: &str| attrs.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        let get = |k: &str| attrs.iter().find(|(n, _)| n == k).map(|(_, v)| *v);
         let named = get("property")
             .or(get("name"))
             .is_some_and(|n| n.eq_ignore_ascii_case(key));
         named
-            .then(|| get("content").map(str::to_string))
+            .then(|| get("content").map(decode_entities))
             .flatten()
             .filter(|c| !c.trim().is_empty())
     })
@@ -486,6 +496,33 @@ fn opened(h: *mut c_void) -> Result<Handle, String> {
     }
 }
 
+/// The one session of the app, never closed: Windows keeps a site's connection open in it, so a
+/// list of pictures does not cost a TLS handshake for each.
+fn session() -> Result<*mut c_void, String> {
+    static SESSION: OnceLock<usize> = OnceLock::new(); // a handle any thread may use
+    if let Some(&open) = SESSION.get() {
+        return Ok(open as *mut c_void);
+    }
+    let new = unsafe {
+        let new = opened(WinHttpOpen(
+            w!("Bruitage"),
+            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+            PCWSTR::null(),
+            PCWSTR::null(),
+            0,
+        ))?;
+        WinHttpSetTimeouts(new.0, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS)
+            .map_err(|e| e.message())?;
+        new
+    };
+    // Another thread may have been first: its session is the one kept, and this one closes.
+    let kept = *SESSION.get_or_init(|| new.0 as usize);
+    if kept == new.0 as usize {
+        std::mem::forget(new);
+    }
+    Ok(kept as *mut c_void)
+}
+
 /// GET over HTTPS (redirects followed, never down to http). Fails past `max` bytes.
 pub fn get(url: &str, max: usize) -> Result<Response, String> {
     send("GET", url, None, &[], max)
@@ -524,16 +561,7 @@ fn send_with(
     let (host, path) = (HSTRING::from(&u.host), HSTRING::from(&u.path));
     let err = |e: windows::core::Error| e.message();
     unsafe {
-        let session = opened(WinHttpOpen(
-            w!("Bruitage"),
-            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-            PCWSTR::null(),
-            PCWSTR::null(),
-            0,
-        ))?;
-        WinHttpSetTimeouts(session.0, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS)
-            .map_err(err)?;
-        let connection = opened(WinHttpConnect(session.0, &host, u.port, 0))?;
+        let connection = opened(WinHttpConnect(session()?, &host, u.port, 0))?;
         let method = HSTRING::from(method);
         let request = opened(WinHttpOpenRequest(
             connection.0,
@@ -677,6 +705,31 @@ mod tests {
             find_sound("https://example.com/", "<html><title>rien</title></html>"),
             None
         );
+    }
+
+    /// Read in one pass: well under a second, where going back over it took minutes.
+    #[test]
+    fn a_page_made_to_be_slow_is_read_in_one_pass() {
+        let start = std::time::Instant::now();
+        let bulk = |part: &str| part.repeat(1024 * 1024 / part.len());
+        for page in [
+            bulk("<meta "),
+            bulk("<meta ") + ">",
+            format!(
+                "<meta property=\"og:audio\" content=\"&#10;{};\">",
+                bulk("&")
+            ),
+        ] {
+            std::hint::black_box(find_sound("https://s.fr/", &page));
+        }
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+        // A title is one short line, whatever the page says.
+        let page = format!(
+            r#"<meta property="og:audio" content="/a.mp3"><meta property="og:title" content="a&#10;{}">"#,
+            "b".repeat(5000)
+        );
+        let title = find_sound("https://s.fr/", &page).unwrap().title;
+        assert!(title.starts_with("a b") && title.len() == 100, "{title}");
     }
 
     #[test]

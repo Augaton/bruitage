@@ -13,6 +13,11 @@ fn main() {
         println!("cargo::rustc-cfg=apo_dll");
         println!("cargo::rustc-env=SPI_APO_DLL={}", path.display());
     }
+    // The exe runs from wherever it was downloaded: the DLLs it needs are taken from System32
+    // only, never from a file of the same name left beside it.
+    if env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|e| e == "msvc") {
+        println!("cargo::rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+    }
     windows_resources();
 }
 

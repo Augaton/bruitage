@@ -1,5 +1,7 @@
 // The library file, read back: untrusted JSON, of which only what is well formed is kept.
 
+use std::collections::HashSet;
+
 use serde::Serialize;
 use serde_json::Value;
 
@@ -155,6 +157,7 @@ pub fn normalize_library(raw: &Value) -> Library {
             })
         })
         .collect();
+    let known: HashSet<&str> = sounds.iter().map(|s| s.id.as_str()).collect();
     let categories: Vec<Category> = src
         .get("categories")
         .and_then(Value::as_array)
@@ -168,7 +171,7 @@ pub fn normalize_library(raw: &Value) -> Library {
                 .into_iter()
                 .flatten()
                 .filter_map(Value::as_str)
-                .filter(|id| sounds.iter().any(|s| s.id == *id))
+                .filter(|id| known.contains(id))
                 .map(str::to_string)
                 .collect();
             Some(Category {

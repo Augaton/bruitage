@@ -19,6 +19,9 @@ use crate::model::{analyse, normalize_gain};
 pub const RATE: u32 = 48000;
 const MAX_AUDIO_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_MINUTES: u64 = 20; // a small compressed file can unpack to hours: memory stays bounded
+/// The rate past which the minutes count for more: a silent 384 kHz file of a few hundred KB would
+/// unpack to 4 GB in 20 minutes.
+const FULL_RATE: u32 = 96_000;
 const RATES: std::ops::RangeInclusive<u32> = 8000..=384_000;
 const SILENCE: f32 = 0.003_16; // -50 dBFS
 const PRE_ROLL: usize = RATE as usize / 200; // 5 ms kept before the first sound, for the attack
@@ -203,10 +206,17 @@ fn read(path: &str) -> Result<Pcm, String> {
                 }
                 chunk.resize(buf.samples_interleaved(), 0.0);
                 buf.copy_to_slice_interleaved(&mut chunk[..]);
-                stereo.extend(to_stereo(&chunk, channels));
-                if (stereo.len() / 2) as u64 > MAX_MINUTES * 60 * u64::from(rate) {
-                    return Err(format!("son trop long (plus de {MAX_MINUTES} minutes)"));
+                let part = to_stereo(&chunk, channels);
+                let limit = max_frames(rate);
+                if ((stereo.len() + part.len()) / 2) as u64 > limit {
+                    let minutes = limit / 60 / u64::from(rate);
+                    return Err(format!("son trop long (plus de {minutes} minutes)"));
                 }
+                // Out of memory is an error here: `extend` alone would end the whole app.
+                stereo
+                    .try_reserve(part.len())
+                    .map_err(|_| "pas assez de mémoire pour ce son")?;
+                stereo.extend(part);
             }
             Err(Error::DecodeError(_)) => {} // a damaged packet: skip it
             Err(e) => return Err(e.to_string()),
@@ -218,12 +228,19 @@ fn read(path: &str) -> Result<Pcm, String> {
     let stereo = if rate == RATE {
         stereo
     } else {
-        resample(&stereo, rate)?
+        let resampled = resample(&stereo, rate)?;
+        drop(stereo); // before the copy in 16 bits: hundreds of MB for a long sound
+        resampled
     };
     // The silence some files start with would delay the sound after the key press.
     let stereo = &stereo[2 * leading_silence(&stereo)..];
     let (peak, rms) = analyse(stereo, 2, RATE);
     Ok(Pcm::new(stereo, normalize_gain(peak, rms)))
+}
+
+/// The longest sound accepted at `rate`, in frames.
+fn max_frames(rate: u32) -> u64 {
+    MAX_MINUTES * 60 * u64::from(rate.min(FULL_RATE))
 }
 
 /// 48 kHz stereo as a 16-bit WAV file.
@@ -304,6 +321,13 @@ mod tests {
         let peaks = pcm.peaks(4);
         assert_eq!(peaks.len(), 4);
         assert!((peaks[0] - 0.5).abs() < 0.01 && (peaks[3] - 1.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_high_rate_does_not_multiply_the_memory() {
+        assert_eq!(max_frames(44_100), 20 * 60 * 44_100);
+        assert_eq!(max_frames(96_000), 20 * 60 * 96_000);
+        assert_eq!(max_frames(384_000), max_frames(96_000)); // 5 minutes
     }
 
     #[test]

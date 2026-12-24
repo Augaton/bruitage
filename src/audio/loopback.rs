@@ -364,6 +364,7 @@ pub fn start(
     let thread = thread::Builder::new()
         .name("capture appli".into())
         .spawn(move || {
+            crate::winutil::audio_priority();
             let mut ready = Some(ready); // taken once the capture runs
             // A panic would end this thread with `failed` never raised: the application would
             // stay sent with nothing coming in, and nothing would rebuild the capture.

@@ -27,4 +27,5 @@ récente existe.
 - Les sons en ligne sont téléchargés en HTTPS seulement, avec une taille plafonnée, et gardés
   seulement s'ils se décodent.
 - Une bibliothèque lue sur le disque est traitée comme non fiable : champs validés, chemins de
-  périphérique refusés, décodage borné en durée et protégé des plantages.
+  périphérique refusés, décodage borné en durée et en mémoire, et protégé des plantages.
+- Les DLL dont l'exe a besoin sont chargées depuis System32 seulement, jamais depuis son dossier.

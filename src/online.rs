@@ -7,8 +7,8 @@ use crate::link::{self, Response};
 
 const MAX_LIST_BYTES: usize = 4 * 1024 * 1024;
 
-/// What a server says is shown and saved: one line, not too long.
-fn clean(text: &str) -> String {
+/// What a server or a site says is shown and saved: one line, not too long.
+pub fn clean(text: &str) -> String {
     text.chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .take(100)

@@ -1,4 +1,6 @@
 // Import of Soundpad's soundlist.spl: sounds, hotkeys and (nested) categories.
+use std::collections::{HashMap, HashSet};
+
 use crate::keys;
 use crate::model::{
     Action, Category, Library, Sound, clean_title, new_id, parse_duration, title_from_path,
@@ -25,12 +27,16 @@ pub struct Parsed {
 }
 
 pub fn decode_entities(s: &str) -> String {
+    // "#x10FFFF" is the longest. Looking no further also keeps a web page made of "&" (link.rs)
+    // from being read again to its end at each one.
+    const LONGEST: usize = 10;
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(i) = rest.find('&') {
         out.push_str(&rest[..i]);
         rest = &rest[i..];
-        let decoded = rest.find(';').filter(|&end| end > 1).and_then(|end| {
+        let end = rest.bytes().take(LONGEST).position(|b| b == b';');
+        let decoded = end.filter(|&end| end > 1).and_then(|end| {
             let e = &rest[1..end];
             let c = match e {
                 "amp" => Some('&'),
@@ -233,16 +239,19 @@ pub fn parse_soundpad_list(text: &str) -> Parsed {
 /// (added, skipped).
 pub fn merge_import(library: &mut Library, parsed: &Parsed) -> (usize, usize) {
     let mut added = 0;
+    let mut known: HashMap<String, String> = HashMap::new(); // path in lower case -> id
+    for s in &library.sounds {
+        known
+            .entry(s.path.to_lowercase())
+            .or_insert_with(|| s.id.clone());
+    }
     let ids: Vec<String> = parsed
         .sounds
         .iter()
         .map(|p| {
-            if let Some(existing) = library
-                .sounds
-                .iter()
-                .find(|s| s.path.to_lowercase() == p.path.to_lowercase())
-            {
-                return existing.id.clone();
+            let path = p.path.to_lowercase();
+            if let Some(id) = known.get(&path) {
+                return id.clone();
             }
             let mut sound = Sound::new(&p.path);
             sound.title = p.title.clone();
@@ -255,6 +264,7 @@ pub fn merge_import(library: &mut Library, parsed: &Parsed) -> (usize, usize) {
             sound.duration = p.duration;
             let id = sound.id.clone();
             library.sounds.push(sound);
+            known.insert(path, id.clone());
             added += 1;
             id
         })
@@ -272,8 +282,9 @@ pub fn merge_import(library: &mut Library, parsed: &Parsed) -> (usize, usize) {
                 library.categories.last_mut().unwrap()
             }
         };
+        let mut inside: HashSet<String> = cat.sound_ids.iter().cloned().collect();
         for &i in &pc.indexes {
-            if !cat.sound_ids.contains(&ids[i]) {
+            if inside.insert(ids[i].clone()) {
                 cat.sound_ids.push(ids[i].clone());
             }
         }

@@ -3,6 +3,22 @@
 Jusqu'à la 0.10.35, chaque push sur `main` publiait une Release : 0.3.8 était la huitième exécution
 de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un tag `v<version>`.
 
+## À venir
+
+- **Sécurité** : l'exe ne charge ses DLL que depuis System32, jamais un fichier du même nom posé à
+  côté de lui (dans « Téléchargements », par exemple). Un son qui, une fois décodé, prendrait des
+  gigaoctets (384 kHz) est refusé au lieu de fermer l'appli : au-delà de 96 kHz, la limite de
+  20 minutes baisse en proportion. Une page faite pour bloquer la recherche d'un son est lue en une
+  passe, et le titre qu'elle donne tient en 100 caractères.
+- **Plus fluide avec une grosse bibliothèque** : l'import de Soundpad, l'ouverture et la confirmation
+  de « Retirer » ne ralentissent plus avec le carré du nombre de sons. Les images se chargent
+  par petits groupes au lieu de figer la fenêtre, et celles qui ne se voient plus sont libérées.
+- **Le son passe avant le reste** : les sons envoyés au filtre micro et la capture d'une appli ont la
+  priorité des autres flux audio, pour ne pas être coupés par un jeu qui occupe tout le processeur.
+- **En ligne** : la connexion au serveur reste ouverte d'une requête à l'autre.
+- **Serveur** : les sons et la liste sont sur le disque avant la réponse, et un changement qui ne peut
+  pas être écrit (disque plein) est refusé en entier.
+
 ## 0.13 — 24 décembre 2026
 
 - **La colonne de gauche devient un rail d'icônes** : elle passe de 208 à 64 pixels, une tuile par

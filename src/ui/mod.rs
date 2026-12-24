@@ -100,8 +100,9 @@ pub struct App {
     app_picker: bool,
     app_icons: HashMap<String, Option<TextureHandle>>, // by exe, lower case: None if unreadable
     app_choice: Option<String>,
-    covers: HashMap<PathBuf, Option<TextureHandle>>, // pictures loaded for drawing
-    invitation: String,                              // to the shared library, being typed
+    covers: HashMap<PathBuf, (Option<TextureHandle>, u64)>, // pictures loaded, and the frame that last drew them
+    cover_loads: (u64, usize),                              // how many were read in that frame
+    invitation: String,                                     // to the shared library, being typed
     downloaded: (u64, HashSet<String>), // titles already fetched, as of that library revision
     seeking: HashMap<u64, f32>,         // voice id -> position (0..1) while its bar is dragged
     warm: HashSet<String>,              // sounds already decoded ahead on hover
@@ -219,6 +220,7 @@ impl App {
             app_icons: HashMap::new(),
             app_choice: None,
             covers: HashMap::new(),
+            cover_loads: (0, 0),
             invitation: String::new(),
             downloaded: (u64::MAX, HashSet::new()),
             seeking: HashMap::new(),
@@ -284,11 +286,26 @@ impl App {
 
     /// The picture of a file, loaded once; None while there is none to read.
     fn picture(&mut self, ctx: &Context, file: PathBuf) -> Option<TextureHandle> {
-        if let Some(known) = self.covers.get(&file) {
+        const PER_FRAME: usize = 8; // read here, on the window's thread: a screenful would freeze it
+        const KEPT: usize = 600; // 100 KB each; more than the largest window shows
+        let frame = ctx.cumulative_frame_nr();
+        if let Some((known, drawn)) = self.covers.get_mut(&file) {
+            *drawn = frame;
             return known.clone();
         }
         if !file.exists() {
             return None; // not fetched yet: looked for again
+        }
+        if self.cover_loads.0 != frame {
+            self.cover_loads = (frame, 0);
+        }
+        if self.cover_loads.1 == PER_FRAME {
+            ctx.request_repaint(); // the others in the next frames
+            return None;
+        }
+        self.cover_loads.1 += 1;
+        if self.covers.len() >= KEPT {
+            self.covers.retain(|_, (_, drawn)| *drawn + 1 >= frame);
         }
         let texture = images::load(&file).map(|(size, rgba)| {
             ctx.load_texture(
@@ -297,7 +314,7 @@ impl App {
                 egui::TextureOptions::LINEAR,
             )
         });
-        self.covers.insert(file, texture.clone());
+        self.covers.insert(file, (texture.clone(), frame));
         texture
     }
 
