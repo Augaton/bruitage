@@ -302,6 +302,10 @@ impl Core {
             crate::installer::refresh();
             core.repaint();
             loop {
+                // Not a file that this version could not read, or not wholly.
+                if core.writable {
+                    store::back_up_today();
+                }
                 core.check_update(false);
                 thread::sleep(UPDATE_EVERY);
             }

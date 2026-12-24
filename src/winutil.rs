@@ -12,7 +12,9 @@ use windows::Win32::Security::Cryptography::{
     BCRYPT_SHA256_ALG_HANDLE, BCryptHash, CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN,
     CryptProtectData, CryptUnprotectData,
 };
-use windows::Win32::System::SystemInformation::{GetSystemDirectoryW, GetWindowsDirectoryW};
+use windows::Win32::System::SystemInformation::{
+    GetLocalTime, GetSystemDirectoryW, GetWindowsDirectoryW,
+};
 use windows::Win32::System::Threading::{
     GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
 };
@@ -123,6 +125,12 @@ pub fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = File::create(path)?;
     file.write_all(bytes)?;
     file.sync_all()
+}
+
+/// Today where the user is, "2026-12-24": sorted by name, such days are in order.
+pub fn today() -> String {
+    let now = unsafe { GetLocalTime() };
+    format!("{:04}-{:02}-{:02}", now.wYear, now.wMonth, now.wDay)
 }
 
 /// For a thread that produces sound on time, as cpal does for its own: a game that takes the

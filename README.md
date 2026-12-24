@@ -272,8 +272,11 @@ virtuel gratuit, que Discord écoute comme un micro.
 ## Données et sauvegarde
 
 - La bibliothèque et les réglages sont dans `%APPDATA%\bruitage\library.json`.
-- À chaque lancement, la bibliothèque est copiée dans `library.json.bak`. Après une erreur, quitte
-  Bruitage (clic droit sur son icône, « Quitter ») et remets ce fichier à la place de `library.json`.
+- À chaque lancement, la bibliothèque est copiée dans `library.json.bak`. Une copie par jour est aussi
+  gardée dans `%APPDATA%\bruitage\sauvegardes` (`library-2026-12-24.json`), telle qu'elle était au
+  premier lancement de ce jour, pour les 7 derniers jours où Bruitage a servi. Après une erreur, quitte
+  Bruitage (clic droit sur son icône, « Quitter ») et mets une de ces copies à la place de
+  `library.json`. Elles gardent la liste des sons et les réglages, pas les images ni les fichiers audio.
 - `library.json` garde la version de Bruitage qui l'a écrite (`savedBy`). Une version plus ancienne
   (la 0.12 devant une bibliothèque écrite par la 0.13) l'ouvre sans rien enregistrer et le dit, au
   lieu d'effacer ce qu'elle ne connaît pas : mets Bruitage à jour. Le dernier numéro, celui de la

@@ -219,7 +219,7 @@ impl App {
                         find = ui.button("Chercher dans un dossier…").on_hover_text("Retrouve les fichiers déplacés, d’après leur nom").clicked();
                         rule(ui);
                     }
-                    hint(ui, &format!("Ta bibliothèque : {}. Celle d’avant le dernier lancement est gardée dans library.json.bak.", crate::store::data_dir().join("library.json").display()));
+                    hint(ui, &format!("Ta bibliothèque : {}. Celle d’avant le dernier lancement est gardée dans library.json.bak, et une par jour, les 7 derniers jours d’utilisation, dans le dossier sauvegardes.", crate::store::data_dir().join("library.json").display()));
                     rule(ui);
                     ui.label(RichText::new("Mises à jour").family(strong()).color(TEXT));
                     let found = lock(&self.core.update).as_ref().map(|r| r.version.clone());

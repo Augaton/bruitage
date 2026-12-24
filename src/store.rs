@@ -9,12 +9,14 @@ use serde_json::Value;
 
 use crate::model::{Library, Saved, newer_writer, normalize_library};
 use crate::state::VERSION;
-use crate::winutil::{protect, unprotect, write_synced};
+use crate::winutil::{protect, today, unprotect, write_synced};
 
 pub const AUDIO_EXT: [&str; 10] = [
     "mp3", "wav", "ogg", "oga", "opus", "m4a", "aac", "flac", "webm", "aiff",
 ];
 const MAX_SCAN_FILES: usize = 5000;
+/// The days whose copy of the library is kept: the last ones Bruitage was used.
+const DAILY_COPIES: usize = 7;
 
 fn app_data() -> PathBuf {
     std::env::var_os("APPDATA")
@@ -71,6 +73,11 @@ fn library_file() -> PathBuf {
     data_dir().join("library.json")
 }
 
+/// Where the copies of the library are, one per day.
+pub fn backups_dir() -> PathBuf {
+    data_dir().join("sauvegardes")
+}
+
 pub fn soundpad_file() -> PathBuf {
     app_data().join("Leppsoft").join("soundlist.spl")
 }
@@ -123,6 +130,51 @@ fn seal_file(library: &mut Value) -> bool {
     changed
 }
 
+/// Keeps today's copy of the library, for a Bruitage that runs for days: the start only makes the
+/// one of its own day.
+pub fn back_up_today() {
+    let _ = keep_daily(&library_file(), &backups_dir(), &today());
+}
+
+/// Copies `file` into `dir` as the library of `day`, unless that day has its copy already: the
+/// first one is from before what was done that day. Only the last days are kept.
+fn keep_daily(file: &Path, dir: &Path, day: &str) -> io::Result<()> {
+    let copy = dir.join(format!("library-{day}.json"));
+    if copy.exists() {
+        return Ok(());
+    }
+    fs::create_dir_all(dir)?;
+    // Renamed into place: half a copy would stand for that day.
+    let tmp = copy.with_extension("json.tmp");
+    write_synced(&tmp, &fs::read(file)?)?;
+    fs::rename(&tmp, &copy)?;
+    let mut days: Vec<PathBuf> = fs::read_dir(dir)?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| is_daily(p))
+        .collect();
+    days.sort();
+    for old in days.iter().rev().skip(DAILY_COPIES) {
+        fs::remove_file(old)?;
+    }
+    Ok(())
+}
+
+/// A copy `keep_daily` made, and not a file the user put there or renamed to keep it.
+fn is_daily(file: &Path) -> bool {
+    let day = file
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.strip_prefix("library-")?.strip_suffix(".json"));
+    day.is_some_and(|d| {
+        d.len() == 10
+            && d.bytes().enumerate().all(|(i, b)| match i {
+                4 | 7 => b == b'-',
+                _ => b.is_ascii_digit(),
+            })
+    })
+}
+
 pub struct Loaded {
     pub lib: Library,
     pub warning: Option<String>,
@@ -132,7 +184,8 @@ pub struct Loaded {
 /// The library. A file that is not JSON is kept aside; one that cannot be read at all (locked,
 /// no access) stays where it is and nothing is saved over it, nor over one that a later release
 /// wrote: it holds what this one does not know. A good one is copied to library.json.bak: the
-/// library as it was at launch, should something be removed by mistake.
+/// library as it was at launch, should something be removed by mistake. The first one of the day is
+/// also kept in `backups_dir`, for a mistake seen some launches later.
 pub fn load_library() -> Loaded {
     let file = library_file();
     let text = match fs::read_to_string(&file) {
@@ -163,7 +216,10 @@ pub fn load_library() -> Loaded {
                 Ok(clean) if sealed => clean,
                 _ => text,
             };
-            let _ = fs::write(file.with_extension("json.bak"), copy);
+            let bak = file.with_extension("json.bak");
+            if fs::write(&bak, copy).is_ok() {
+                let _ = keep_daily(&bak, &backups_dir(), &today());
+            }
             let mut lib = normalize_library(&v);
             let newer = newer_writer(&v, VERSION);
             let code = unseal(&lib.settings.library_code);
@@ -338,6 +394,37 @@ mod tests {
             &mut serde_json::json!({"settings": {"libraryCode": ""}})
         ));
         assert!(!seal_file(&mut serde_json::json!([])));
+    }
+
+    #[test]
+    fn one_copy_a_day_and_only_the_last_days() {
+        let root = std::env::temp_dir().join(format!("spi-daily-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let (file, dir) = (root.join("library.json"), root.join("sauvegardes"));
+        assert!(keep_daily(&file, &dir, "2026-12-01").is_err(), "no library");
+        for day in 1..=9 {
+            fs::write(&file, format!("matin {day}")).unwrap();
+            keep_daily(&file, &dir, &format!("2026-12-0{day}")).unwrap();
+            fs::write(&file, format!("soir {day}")).unwrap();
+            keep_daily(&file, &dir, &format!("2026-12-0{day}")).unwrap();
+            if day == 1 {
+                fs::write(dir.join("library-a-garder.json"), "x").unwrap();
+            }
+        }
+        let mut names: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        let mut expected: Vec<String> = (3..=9)
+            .map(|d| format!("library-2026-12-0{d}.json"))
+            .collect();
+        expected.push("library-a-garder.json".into());
+        assert_eq!(names, expected);
+        let third = fs::read_to_string(dir.join("library-2026-12-03.json")).unwrap();
+        assert_eq!(third, "matin 3", "as the day began");
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
