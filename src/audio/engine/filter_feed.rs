@@ -38,7 +38,7 @@ impl FilterFeed {
                     }
                     if let Some(r) = ring.as_ref().filter(|r| r.ready()) {
                         let mut m = lock(&mixer);
-                        r.set_denoise(m.denoise, m.strength);
+                        r.set_voice(m.denoise, m.strength, m.effect);
                         m.voice = r.voice();
                     }
                     while done + FILTER_BLOCK as u64 <= due {

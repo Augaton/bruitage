@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::decode::{Pcm, RATE};
-use crate::model::{HEADPHONES, MAX_EXTRA_MICS, OTHERS, OUTPUTS, Routes};
+use crate::model::{HEADPHONES, MAX_EXTRA_MICS, OTHERS, OUTPUTS, Routes, VoiceEffect};
 
 pub const MONITOR: usize = HEADPHONES; // what you hear
 pub const CABLE: usize = OTHERS; // what the others hear
@@ -126,6 +126,7 @@ pub struct Mixer {
     chime: Option<(bool, u32)>,              // rising or falling, frames already played
     pub ducking: bool,                       // lower what the others hear while you speak
     pub voice: f32,                          // your voice's level, as the filter reports it
+    pub effect: Option<(VoiceEffect, u8)>,
 }
 
 impl Default for Mixer {
@@ -148,6 +149,7 @@ impl Default for Mixer {
             app_volume: 1.0,
             denoise: false,
             strength: 2,
+            effect: None,
             chime: None,
             ducking: false,
             voice: 0.0,

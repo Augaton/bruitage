@@ -10,7 +10,7 @@ use windows::Win32::System::Memory::{
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::core::HSTRING;
 
-use crate::model::FilterLive;
+use crate::model::{FilterLive, VoiceEffect};
 
 const MAGIC: u32 = 0x4D49_5053; // "SPIM"
 const VERSION: u32 = 1;
@@ -49,14 +49,21 @@ pub fn ring_name() -> String {
         .unwrap_or_else(|| DEFAULT_NAME.into())
 }
 
+const EFFECT_SHIFT: u32 = 4;
+const AMOUNT_SHIFT: u32 = 8;
+
 /// native/shared.h: bit 0 asks for the reduction, bits 1 and 2 say how much softer than the
 /// strongest, so that 0 there is the strongest.
-fn flags(on: bool, strength: u8) -> u32 {
-    if on {
+fn flags(on: bool, strength: u8, effect: Option<(VoiceEffect, u8)>) -> u32 {
+    let effect = effect.map_or(0, |(kind, amount)| {
+        (kind.code() << EFFECT_SHIFT) | (u32::from(amount.min(100)) << AMOUNT_SHIFT)
+    });
+    let denoise = if on {
         DENOISE | (u32::from(2 - strength.min(2)) << 1)
     } else {
         0
-    }
+    };
+    denoise | effect
 }
 
 pub struct Ring {
@@ -126,11 +133,10 @@ impl Ring {
             .store(unsafe { GetTickCount64() }, Ordering::Relaxed);
     }
 
-    /// Asks the filter to reduce the noise of your voice, at a strength from 0 (soft) to 2.
-    pub fn set_denoise(&self, on: bool, strength: u8) {
+    pub fn set_voice(&self, denoise: bool, strength: u8, effect: Option<(VoiceEffect, u8)>) {
         self.header()
             .flags
-            .store(flags(on, strength), Ordering::Relaxed);
+            .store(flags(denoise, strength, effect), Ordering::Relaxed);
     }
 
     /// The level of your voice on the microphone, 0 when nothing records it.
@@ -187,8 +193,15 @@ mod tests {
 
     #[test]
     fn flags_match_shared_h() {
-        assert_eq!(flags(false, 2), 0);
-        assert_eq!((flags(true, 2), flags(true, 1), flags(true, 0)), (1, 3, 5));
+        let denoise = |on, strength| flags(on, strength, None);
+        assert_eq!(denoise(false, 2), 0);
+        assert_eq!(
+            (denoise(true, 2), denoise(true, 1), denoise(true, 0)),
+            (1, 3, 5)
+        );
+        let robot = Some((VoiceEffect::Robot, 200));
+        assert_eq!(flags(false, 0, robot), (3 << 4) | (100 << 8));
+        assert_eq!(flags(true, 1, robot), 3 | (3 << 4) | (100 << 8));
     }
 
     /// native/shared.h, as text: the DLL is built from it, so this is what it will hold.
@@ -266,6 +279,8 @@ mod tests {
             ("SPI_CHANNELS", CHANNELS),
             ("SPI_CAPACITY", CAPACITY),
             ("SPI_DENOISE", DENOISE),
+            ("SPI_EFFECT_SHIFT", EFFECT_SHIFT),
+            ("SPI_AMOUNT_SHIFT", AMOUNT_SHIFT),
         ] {
             assert_eq!(constant(name), u64::from(ours), "{name}");
         }
@@ -274,7 +289,7 @@ mod tests {
         for strength in 0..=2u32 {
             let softer = u64::from(2 - strength) << shift;
             assert_eq!(
-                u64::from(flags(true, strength as u8)),
+                u64::from(flags(true, strength as u8, None)),
                 constant("SPI_DENOISE") | softer
             );
         }
@@ -298,6 +313,23 @@ mod tests {
         let theirs: Vec<(&str, usize)> = theirs.iter().map(|(n, at)| (n.as_str(), *at)).collect();
         assert_eq!(theirs, ours);
         assert_eq!(size, SIZE);
+    }
+
+    #[test]
+    fn the_effects_have_the_filter_s_numbers() {
+        let header = include_str!("../../native/voicefx.h");
+        for (name, effect) in [
+            ("FX_DEEP", VoiceEffect::Deep),
+            ("FX_HIGH", VoiceEffect::High),
+            ("FX_ROBOT", VoiceEffect::Robot),
+            ("FX_RADIO", VoiceEffect::Radio),
+            ("FX_ECHO", VoiceEffect::Echo),
+            ("FX_MONSTER", VoiceEffect::Monster),
+        ] {
+            let line = format!("  {name} = {},", effect.code());
+            assert!(header.lines().any(|l| l == line), "{line}");
+        }
+        assert!(header.contains(&format!("FX_COUNT = {},", VoiceEffect::ALL.len() + 1)));
     }
 
     #[test]

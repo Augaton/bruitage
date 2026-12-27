@@ -9,6 +9,7 @@
 #include "apo_sdk.h"
 #include "gate.h"
 #include "shared.h"
+#include "voicefx.h"
 extern "C" {
 #include "rnnoise/rnnoise.h"
 }
@@ -121,6 +122,7 @@ class Apo final : public IAudioProcessingObject,
   STDMETHODIMP Reset() override {
     primed_ = false;
     clearDenoise();
+    fx_.prepare(rate_);
     return S_OK;
   }
   STDMETHODIMP GetLatency(HNSTIME* time) override {
@@ -168,6 +170,7 @@ class Apo final : public IAudioProcessingObject,
     closeDenoise();
     if (ring_ && InitOnceExecuteOnce(&g_rnnoise, warmRnnoise, nullptr, nullptr)) denoise_ = rnnoise_create(nullptr);
     clearDenoise();
+    fx_.prepare(rate_);
     locked_ = true;
     return S_OK;
   }
@@ -272,6 +275,7 @@ class Apo final : public IAudioProcessingObject,
     denoising_ = on;
     if (softer != softer_) gate_ = VoiceGate(); // what it held is from before the change
     softer_ = softer;
+    bool changed = fx_.begin(live ? (flags >> SPI_EFFECT_SHIFT) & 15 : 0, (flags >> SPI_AMOUNT_SHIFT) & 127);
     double sum = 0;
     for (UINT32 i = 0; i < frames; i++) {
       float* f = d + size_t(i) * channels_;
@@ -279,18 +283,18 @@ class Apo final : public IAudioProcessingObject,
       for (UINT32 c = 0; c < channels_; c++) mono += f[c];
       mono /= float(channels_);
       if (!isfinite(mono)) mono = 0; // one bad sample would stay in RNNoise's memory
-      if (on) {
-        float out = rate_ == 48000.f ? denoise48(mono) : denoiseOther(mono);
-        for (UINT32 c = 0; c < channels_; c++) f[c] = out;
-        mono = out;
-      }
+      if (on) mono = rate_ == 48000.f ? denoise48(mono) : denoiseOther(mono);
       sum += double(mono) * mono;
+      if (on || changed) {
+        float out = changed ? clampSample(fx_.run(mono)) : mono;
+        for (UINT32 c = 0; c < channels_; c++) f[c] = out;
+      }
     }
     float rms = frames ? float(sqrt(sum / frames)) : 0.f;
     uint32_t bits;
     memcpy(&bits, &rms, sizeof bits);
     __atomic_store_n(&r->voice, bits, __ATOMIC_RELAXED);
-    return on;
+    return on || changed;
   }
 
   // Adds the ring's sounds to `d`. The ring runs at SPI_RATE on the app's clock, the microphone
@@ -360,6 +364,7 @@ class Apo final : public IAudioProcessingObject,
   double avgFill_ = 0;
   DenoiseState* denoise_ = nullptr;
   VoiceGate gate_;
+  VoiceFx fx_;
   uint32_t softer_ = 0;
   bool denoising_ = false;
   UINT32 fill_ = 0; // samples of the current RNNoise frame

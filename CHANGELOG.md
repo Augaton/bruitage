@@ -5,6 +5,9 @@ de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un ta
 
 ## À venir
 
+- **Modificateur de voix**, avec le filtre micro : grave, aiguë, robot, radio, écho ou monstre, avec son
+  intensité. Réglages, « Ma voix », « Modifier ma voix ». Un raccourci l'active ou le coupe. Il faut d'abord
+  « Mettre à jour le filtre ».
 - **Serveur : un envoi ne bloque plus les autres.** La liste et l'écoute répondent pendant qu'un son
   s'écrit sur le disque.
 - **Serveur : bien moins de mémoire.** Un son part par petits morceaux, au lieu d'être chargé en entier

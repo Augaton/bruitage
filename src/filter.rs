@@ -34,7 +34,7 @@ const DLL: Option<&[u8]> = Some(include_bytes!(env!("SPI_APO_DLL")));
 const DLL: Option<&[u8]> = None; // not built: the script answers "not-built"
 
 /// native/shared.h's SPI_FILTER_MARK: a filter without it is older than this app.
-const FILTER_MARK: &[u8] = b"bruitage-filtre-5";
+const FILTER_MARK: &[u8] = b"bruitage-filtre-6";
 
 fn has_mark(dll: &[u8]) -> bool {
     dll.windows(FILTER_MARK.len()).any(|w| w == FILTER_MARK)
@@ -235,7 +235,7 @@ mod tests {
     #[test]
     fn the_built_filter_carries_its_mark() {
         assert!(DLL.is_none_or(has_mark));
-        assert!(has_mark(b"...bruitage-filtre-5\0") && !has_mark(b"bruitage-filtre-4"));
+        assert!(has_mark(b"...bruitage-filtre-6\0") && !has_mark(b"bruitage-filtre-5"));
     }
 
     /// The mark the app looks for is the one the header gives the DLL to carry.

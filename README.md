@@ -100,6 +100,8 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 - **Réduction de bruit sur ta voix** (RNNoise), avec le filtre comme avec le câble : le micro se
   ferme quand tu ne parles pas (ventilateur, clavier, souffle), et les sons ne sont pas touchés,
   contrairement à la suppression de bruit de Discord.
+- **Modificateur de voix**, avec le filtre micro seulement : grave, aiguë, robot, radio, écho ou monstre,
+  avec son intensité. Les sons ne sont pas touchés, et un raccourci l'active ou le coupe, avec un bip.
 - **Plusieurs micros** : jusqu'à quatre micros de plus (un invité, un instrument) se mélangent à ce
   que les autres entendent, chacun avec son volume, son bouton pour le couper et son niveau. Avec le
   filtre, ils s'ajoutent à côté des sons ; avec un câble virtuel, à côté de ta voix, qui a sa bande
@@ -131,7 +133,7 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 **Organiser**
 
 - **Des profils**, un par jeu ou par soirée, choisis par la pastille en haut du rail de gauche. Un profil
-  retient le mixage (volumes, envois, micros ajoutés, réduction de bruit, baisse automatique) et les
+  retient le mixage (volumes, envois, micros ajoutés, réduction de bruit, effet de voix, baisse automatique) et les
   catégories qu'il met de côté, avec leurs sons et leurs raccourcis : une catégorie décochée
   disparaît, sauf ses sons qui sont aussi dans une catégorie cochée ; les sons sans catégorie et les
   catégories créées ensuite restent affichés partout. Changer de profil charge son mixage, et celui
@@ -273,6 +275,8 @@ les applis reçoivent ce micro modifié.
 - Les micros qui ont déjà un effet du fabricant ne sont pas touchés.
 - « Retirer le filtre » rend à chaque micro l'effet qu'il avait avant, celui de Soundpad compris.
 - Sans Bruitage ouvert, le filtre laisse passer le micro tel quel, bruit compris.
+- Le modificateur de voix se règle dans « Ma voix ». Grave, aiguë et monstre ajoutent jusqu'à 16 ms de
+  retard, les autres effets aucun. Au-delà de 192 kHz, la voix n'est pas modifiée.
 - La réduction de bruit marche quel que soit le format du micro dans Windows. Sa force se règle :
   douce (bruit atténué, 20 ms de retard), moyenne ou forte (micro fermé hors parole, 60 ms). Elle
   reconnaît la parole, pas la tienne en particulier : une autre voix près du micro passe aussi.
@@ -487,7 +491,7 @@ Bruitage est écrit en Rust : [egui](https://github.com/emilk/egui) pour l'inter
 | `src/relaunch.rs` | Relancer l'exe par l'Explorateur (mise à jour, ou « Relancer Bruitage à part ») : l'instance qui ferme laisse une note, le nouvel exe attend sa fermeture avant de prendre la place. Sans PowerShell ; seul le retrait du dossier à la désinstallation en utilise un |
 | `src/model.rs`, `src/model/`, `src/keys.rs`, `src/soundpad.rs`, `src/store.rs` | La bibliothèque (le dossier `model/` la range : réglages, bibliothèque, lecture du JSON, textes, audio, périphériques), les noms de touches, l'import Soundpad, les fichiers |
 | `src/transfer.rs` | L'export de la bibliothèque dans un dossier, et sa lecture sur un autre PC |
-| `native/apo.cpp` | Le filtre : un APO d'effet de point de terminaison chargé par `audiodg.exe`. Il réduit le bruit de la voix si l'appli le demande (`native/rnnoise/`), puis ajoute au micro le son lu dans la mémoire partagée, avec un rééchantillonnage qui suit la dérive entre l'horloge de l'appli et celle du micro |
+| `native/apo.cpp` | Le filtre : un APO d'effet de point de terminaison chargé par `audiodg.exe`. Il réduit le bruit de la voix si l'appli le demande (`native/rnnoise/`), la transforme si un effet est choisi (`native/voicefx.h`), puis ajoute au micro le son lu dans la mémoire partagée, avec un rééchantillonnage qui suit la dérive entre l'horloge de l'appli et celle du micro |
 | `native/mic-filter.ps1` | État, installation et retrait du filtre (registre du micro, sauvegarde de l'effet d'origine) |
 | `build.rs`, `res/` | Embarque le filtre dans l'exe, et lui donne son nom, sa version, son éditeur, son icône (celle de `docs/logo.png`) et son manifeste |
 

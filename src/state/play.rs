@@ -19,6 +19,7 @@ impl Core {
             Action::Global(GlobalAction::VolUp) => self.engine.nudge_volumes(VOLUME_STEP),
             Action::Global(GlobalAction::VolDown) => self.engine.nudge_volumes(-VOLUME_STEP),
             Action::Global(GlobalAction::ToggleMic) => self.toggle_mics(),
+            Action::Global(GlobalAction::ToggleVoice) => self.toggle_voice(),
             Action::Global(GlobalAction::NextProfile) => self.next_profile(),
             Action::Global(GlobalAction::ToggleHotkeys) => {
                 let off = self.toggle_hotkeys();

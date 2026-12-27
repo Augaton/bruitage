@@ -19,6 +19,7 @@ impl Core {
         self.apply_levels(&s);
         let noise = s.mix.mic_noise_suppression.then_some(s.mix.noise_strength);
         self.engine.set_voice_options(noise, s.mix.ducking);
+        self.engine.set_voice_effect(s.voice_effect());
         let (known, filtered) = {
             let filter = lock(&self.filter);
             let status = filter.status.as_ref();
@@ -114,6 +115,23 @@ impl Core {
             Err(reason) => self.toast(reason, false),
         }
     }
+
+    pub fn refresh_voice_effect(&self) {
+        self.engine
+            .set_voice_effect(self.read(|l| l.settings.voice_effect()));
+    }
+
+    pub(super) fn toggle_voice(&self) {
+        match self.edit(|lib| lib.settings.toggle_voice()) {
+            Ok(on) => {
+                self.save();
+                self.refresh_voice_effect();
+                self.engine.chime(on);
+            }
+            Err(reason) => self.toast(reason, false),
+        }
+    }
+
     pub fn listening(&self) -> bool {
         self.listening.load(Ordering::Relaxed)
     }

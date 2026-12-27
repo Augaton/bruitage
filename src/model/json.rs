@@ -131,6 +131,13 @@ fn mix(m: &serde_json::Map<String, Value>, d: &Mix) -> Mix {
         mic_noise_suppression: boolean(m.get("micNoiseSuppression")) == Some(true),
         noise_strength: num(m.get("noiseStrength"), 0.0, 2.0)
             .map_or(d.noise_strength, |n| n.round() as u8),
+        voice_changer: boolean(m.get("voiceChanger")) == Some(true),
+        voice_effect: m
+            .get("voiceEffect")
+            .and_then(VoiceEffect::parse)
+            .unwrap_or(d.voice_effect),
+        voice_amount: num(m.get("voiceAmount"), 0.0, 100.0)
+            .map_or(d.voice_amount, |n| n.round() as u8),
         ducking: boolean(m.get("ducking")) == Some(true),
         extra_mics: extra_mics(m.get("extraMics")),
     }
@@ -236,6 +243,7 @@ pub fn normalize_library(raw: &Value) -> Library {
             vol_down: string(hk.get("volDown")),
             toggle_app: string(hk.get("toggleApp")),
             toggle_mic: string(hk.get("toggleMic")),
+            toggle_voice: string(hk.get("toggleVoice")),
             next_profile: string(hk.get("nextProfile")),
             toggle_hotkeys: string(hk.get("toggleHotkeys")),
         },
