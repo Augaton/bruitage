@@ -13,6 +13,23 @@ use crate::store;
 
 use super::*;
 
+pub(super) fn forget_pictures(dir: &Path, items: &[Remote]) {
+    let kept: HashSet<&str> = items
+        .iter()
+        .filter(|x| x.image)
+        .map(|x| x.id.as_str())
+        .collect();
+    for file in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = file.path();
+        let id = path.file_stem().and_then(|s| s.to_str());
+        if path.extension().is_some_and(|e| e == "png")
+            && id.is_some_and(|id| images::is_id(id) && !kept.contains(id))
+        {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
 impl Core {
     pub fn server(&self) -> Result<Server, String> {
         let (url, code) = self.read(|l| {
@@ -58,6 +75,7 @@ impl Core {
                     o.items = items.clone();
                     drop(o);
                     core.repaint();
+                    forget_pictures(&store::data_dir().join("cache-en-ligne"), &items);
                     for item in items.iter().filter(|x| x.image) {
                         let file = remote_image(&item.id);
                         if !file.exists()
