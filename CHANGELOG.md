@@ -11,6 +11,12 @@ de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un ta
   pour chaque ami qui le télécharge.
 - **Serveur : 512 Mo par ami si rien n'est réglé** (`MAX_FRIEND_MB`), au lieu des 2 Go de tout l'espace. Un
   réglage déjà fait est gardé, comme les sons déjà envoyés.
+- **Serveur : le programme est vérifié à l'installation** sur Pelican, avec la somme SHA-256 de GitHub.
+  Réimporte l'egg pour en profiter.
+- **Filtre micro plus résistant** : des données abîmées par un autre programme n'arrivent plus dans le micro.
+  Réglages, « Mettre à jour le filtre ».
+- **Moins d'écritures sur le disque** : jouer un son ne réécrit plus la bibliothèque à chaque fois, et les
+  images des sons retirés du serveur sont effacées.
 
 ## 0.14 — 24 décembre 2026
 

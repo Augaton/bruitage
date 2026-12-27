@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -35,6 +35,7 @@ mod updates;
 
 pub const VOLUME_STEP: f32 = 0.1;
 const SAVE_DELAY: Duration = Duration::from_millis(400);
+const PLAYS_DELAY: Duration = Duration::from_secs(30);
 /// How often a running Bruitage looks for a newer version: it can stay in the notification area
 /// for days, and would otherwise only learn of one at its next start.
 const UPDATE_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
@@ -44,6 +45,19 @@ pub const UNDO_FOR: Duration = Duration::from_secs(10);
 const MISSING_EVERY: Duration = Duration::from_secs(20);
 /// The version CI gives the exe ("0.2.13"); None for a build from the sources.
 pub const VERSION: Option<&str> = option_env!("SPI_VERSION");
+
+#[derive(Clone, Copy)]
+enum Save {
+    Soon,
+    Later,
+}
+
+fn save_due(pending: Option<Instant>, save: Save, now: Instant) -> Instant {
+    match save {
+        Save::Soon => now + SAVE_DELAY,
+        Save::Later => pending.unwrap_or(now + PLAYS_DELAY),
+    }
+}
 
 pub struct Toast {
     pub text: String,
@@ -119,7 +133,7 @@ pub struct Core {
     hotkeys_off: Mutex<bool>, // suspended: the keys go to the other applications; never saved
     talk: Mutex<Talk>,        // the "push to talk" key, while Bruitage holds it
     talk_thread: OnceLock<thread::Thread>,
-    saves: Mutex<Option<Sender<()>>>,
+    saves: Mutex<Option<Sender<Save>>>,
     write_lock: Mutex<()>,
     ctx: OnceLock<eframe::egui::Context>,
 }
@@ -371,18 +385,18 @@ impl Core {
                     self.look_at_talk_key();
                 }
                 // Auditions come at every handle let go: write only if there is something new.
-                let known = local
-                    && self.read(|l| {
-                        l.sound(&sound_id)
-                            .is_none_or(|s| s.duration == Some(duration))
-                    });
-                if !known {
-                    self.change(|lib| {
+                let known = self.read(|l| {
+                    l.sound(&sound_id)
+                        .is_none_or(|s| s.duration == Some(duration))
+                });
+                if !(known && local) {
+                    self.edit(|lib| {
                         if let Some(s) = lib.sound_mut(&sound_id) {
                             s.plays += u64::from(!local); // an audition is not a play
                             s.duration = Some(duration); // the file's own, its leading silence cut
                         }
                     });
+                    self.ask_save(if known { Save::Later } else { Save::Soon });
                 }
                 self.repaint();
             }
@@ -394,20 +408,19 @@ impl Core {
     // ---------- Saving ----------
 
     fn start_saver(self: &Arc<Core>) {
-        let (tx, rx) = mpsc::channel::<()>();
+        let (tx, rx) = mpsc::channel::<Save>();
         *lock(&self.saves) = Some(tx);
         let weak = Arc::downgrade(self);
         thread::Builder::new()
             .name("sauvegarde".into())
             .spawn(move || {
-                while rx.recv().is_ok() {
+                while let Ok(first) = rx.recv() {
                     // Grouped: one write for a burst of changes (a slider being dragged...).
-                    loop {
-                        match rx.recv_timeout(SAVE_DELAY) {
-                            Ok(()) => continue,
-                            Err(RecvTimeoutError::Timeout) => break,
-                            Err(RecvTimeoutError::Disconnected) => break,
-                        }
+                    let mut due = save_due(None, first, Instant::now());
+                    while let Ok(save) =
+                        rx.recv_timeout(due.saturating_duration_since(Instant::now()))
+                    {
+                        due = save_due(Some(due), save, Instant::now());
                     }
                     let Some(core) = weak.upgrade() else { break };
                     core.save_now();
@@ -418,9 +431,13 @@ impl Core {
 
     /// Saves a little later, grouped with the changes that follow.
     pub fn save(&self) {
+        self.ask_save(Save::Soon);
+    }
+
+    fn ask_save(&self, save: Save) {
         match lock(&self.saves).as_ref() {
             Some(tx) => {
-                let _ = tx.send(());
+                let _ = tx.send(save);
             }
             None => self.save_now(),
         }
