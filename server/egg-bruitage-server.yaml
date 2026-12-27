@@ -29,13 +29,29 @@ scripts:
       #!/bin/bash
       mkdir -p /mnt/server
       cd /mnt/server
-      if curl -fSL -o bruitage-server.new "${DOWNLOAD_URL}"; then
+      pattern='^https://github\.com/([^/]+/[^/]+)/releases/(latest/download|download/([^/]+))/([^/]+)$'
+      expected=''
+      if [[ "${DOWNLOAD_URL}" =~ $pattern ]]; then
+        repo="${BASH_REMATCH[1]}"
+        tag="${BASH_REMATCH[3]}"
+        file="${BASH_REMATCH[4]}"
+        release="https://api.github.com/repos/${repo}/releases/${tag:+tags/}${tag:-latest}"
+        expected=$(curl -fsSL "$release" | tr ',' '\n' | awk -v file="$file" '
+          /"name": *"/ { found = index($0, "\"" file "\"") > 0 }
+          found && match($0, /sha256:[0-9a-f]+/) { print substr($0, RSTART + 7, RLENGTH - 7); exit }')
+      fi
+      if [[ ! "$expected" =~ ^[0-9a-f]{64}$ ]]; then
+        echo "Somme SHA-256 introuvable : programme non installé. Réessaie, ou envoie le fichier bruitage-server avec le gestionnaire de fichiers."
+      elif ! curl -fSL -o bruitage-server.new "${DOWNLOAD_URL}"; then
+        echo "Téléchargement impossible : envoie le fichier bruitage-server avec le gestionnaire de fichiers."
+      elif ! echo "$expected  bruitage-server.new" | sha256sum --check --status; then
+        echo "Programme altéré (somme SHA-256 différente) : il n'a pas été installé."
+      else
         mv bruitage-server.new bruitage-server
         chmod +x bruitage-server
-      else
-        rm -f bruitage-server.new
-        echo "Téléchargement impossible : envoie le fichier bruitage-server avec le gestionnaire de fichiers."
+        echo "Programme vérifié et installé."
       fi
+      rm -f bruitage-server.new
       exit 0
 variables:
   - sort: 0
@@ -84,7 +100,7 @@ variables:
       - 'min:1'
   - sort: 4
     name: 'Adresse du programme'
-    description: 'Téléchargé à l''installation et à la réinstallation.'
+    description: 'Une Release GitHub, téléchargée et vérifiée à l''installation et à la réinstallation.'
     env_variable: DOWNLOAD_URL
     default_value: 'https://github.com/Augaton/bruitage/releases/latest/download/bruitage-server-linux-x86_64'
     user_viewable: true

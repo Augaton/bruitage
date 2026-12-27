@@ -9,7 +9,7 @@ visible. Les sons et la liste sont des fichiers dans `data/` : sauvegarder ce do
 2. Créer une allocation : IP `127.0.0.1`, port `8090` (Wings occupe déjà le 8080). Puis créer un
    serveur avec cet egg et cette allocation. Wings la place sur son réseau interne : le port n'est
    pas joignable de l'extérieur.
-3. Si le téléchargement du programme a échoué à l'installation, envoyer `bruitage-server` (Linux
+3. L'installation vérifie la somme SHA-256 publiée par GitHub. Si elle a échoué, envoyer `bruitage-server` (Linux
    x86_64) à la racine avec le gestionnaire de fichiers.
 4. Mettre dans « Adresse publique » l'adresse HTTPS du serveur (voir plus bas).
 5. Démarrer, puis taper dans la console `invite <nom>` pour chaque ami, toi compris. La console
