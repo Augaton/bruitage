@@ -65,10 +65,12 @@ struct Feeder {
   uint32_t lastRate = 0;
   std::string output; // "LIVE <rate>" each time the reported rate changes
   uint32_t flags = 0;
+  uint32_t effect[4] = {0};
   float level = 0.5f; // of the sine
   bool broken = false;
   void write(const std::vector<float>& frames) {
     if (!ring) ring = spiOpenRing(&mapping, false);
+    if (ring) memcpy(ring->effect, effect, sizeof effect);
     if (ring) __atomic_store_n(&ring->flags, flags, __ATOMIC_RELAXED);
     if (ring && spiReady(ring)) spiWrite(ring, frames.data(), uint32_t(frames.size() / SPI_CHANNELS));
     if (ring && broken)
@@ -206,12 +208,25 @@ static void analyse(const std::vector<float>& x, size_t skip, float rate, double
 
 static VoiceFx g_fx;
 
-static std::vector<float> transform(uint32_t effect, uint32_t amount, float rate, double freq) {
+struct Params {
+  uint8_t at[FX_PARAMS] = {0};
+  Params() {
+    set(FX_PITCH, 16);
+    set(FX_SECOND_PITCH, 16);
+    set(FX_GAIN, 1);
+  }
+  Params& set(uint32_t param, float value) {
+    at[param] = uint8_t(lroundf(value * kFxScale[param]));
+    return *this;
+  }
+};
+
+static std::vector<float> transform(const Params& params, float rate, double freq) {
   g_fx.prepare(rate);
   std::vector<float> out;
   size_t block = size_t(rate / 100), total = size_t(rate);
   for (size_t i = 0; i < total; i++) {
-    if (i % block == 0) g_fx.begin(effect, amount);
+    if (i % block == 0) g_fx.begin(1, params.at);
     out.push_back(g_fx.run(i < total * 3 / 4 ? float(0.5 * sin(2 * kPi * freq * double(i) / rate)) : 0.f));
   }
   return out;
@@ -224,30 +239,42 @@ static double frequency(const std::vector<float>& x, float rate) {
   return crossings / 2.0 / (double(to - from) / rate);
 }
 
+static double loudness(const std::vector<float>& x) {
+  double sum = 0;
+  size_t from = x.size() / 4, to = x.size() * 7 / 10;
+  for (size_t i = from; i < to; i++) sum += double(x[i]) * x[i];
+  return sqrt(sum / double(to - from));
+}
+
 static void testEffects() {
   for (float rate : {8000.f, 16000.f, 44100.f, 48000.f, 96000.f, 192000.f}) {
-    for (uint32_t effect = FX_DEEP; effect < FX_COUNT; effect++) {
-      for (uint32_t amount : {0u, 50u, 100u}) {
-        float peak = 0, tail = 0;
-        bool finite = true;
-        std::vector<float> out = transform(effect, amount, rate, 220);
-        for (size_t i = 0; i < out.size(); i++) {
-          finite = finite && isfinite(out[i]);
-          peak = fmaxf(peak, fabsf(out[i]));
-          if (i > out.size() * 9 / 10) tail = fmaxf(tail, fabsf(out[i]));
-        }
-        CHECK(finite && peak > 0.1f && peak < 2.f, "effet %u à %.0f Hz : crête %.3f", effect, rate, peak);
-        CHECK(effect == FX_ECHO || tail < 0.01f, "effet %u à %.0f Hz : fin %.3f", effect, rate, tail);
-      }
-    }
-    double deep = frequency(transform(FX_DEEP, 50, rate, 220), rate);
-    double high = frequency(transform(FX_HIGH, 50, rate, 220), rate);
+    std::vector<float> dry = transform(Params(), rate, 220);
+    CHECK(fabs(loudness(dry) - 0.3536) < 0.01, "réglages neutres à %.0f Hz : %.3f", rate, loudness(dry));
+    double deep = frequency(transform(Params().set(FX_PITCH, 11), rate, 220), rate);
+    double high = frequency(transform(Params().set(FX_PITCH, 22), rate, 220), rate);
     CHECK(fabs(deep - 164.8) < 6 && fabs(high - 311.1) < 9, "hauteur à %.0f Hz : %.1f et %.1f", rate, deep, high);
+    double low = loudness(transform(Params().set(FX_HIGH_CUT, 500), rate, 2000));
+    double cut = loudness(transform(Params().set(FX_LOW_CUT, 1000), rate, 220));
+    CHECK(low < 0.05 && cut < 0.05, "filtres à %.0f Hz : %.3f et %.3f", rate, low, cut);
+    std::vector<float> echo = transform(Params().set(FX_DELAY, 200).set(FX_DELAY_MIX, 1), rate, 220);
+    float late = 0;
+    for (size_t i = echo.size() * 8 / 10; i < echo.size() * 9 / 10; i++) late = fmaxf(late, fabsf(echo[i]));
+    CHECK(fabsf(late - 0.5f) < 0.03f, "écho à %.0f Hz : %.3f", rate, late);
   }
+  srand(1);
+  for (int round = 0; round < 300; round++) {
+    Params params;
+    for (uint8_t& b : params.at) b = uint8_t(rand());
+    float rate = round % 2 ? 48000.f : 16000.f;
+    bool good = true;
+    for (float x : transform(params, rate, 220)) good = good && isfinite(x) && fabsf(x) < 100;
+    CHECK(good, "réglages au hasard %d", round);
+  }
+  Params params;
   g_fx.prepare(384000);
-  CHECK(!g_fx.begin(FX_DEEP, 50), "fréquence trop haute acceptée");
+  CHECK(!g_fx.begin(1, params.at), "fréquence trop haute acceptée");
   g_fx.prepare(48000);
-  CHECK(!g_fx.begin(FX_NONE, 50) && !g_fx.begin(FX_COUNT, 50), "effet inconnu accepté");
+  CHECK(!g_fx.begin(0, params.at), "effet actif sans style");
 }
 
 int main(int argc, char** argv) {
@@ -422,15 +449,20 @@ int main(int argc, char** argv) {
 
   testEffects();
   feeder.level = 0;
+  feeder.flags = 1 << SPI_EFFECT_SHIFT;
+  Params echo, deep;
+  echo.set(FX_DELAY, 250).set(FX_FEEDBACK, 0.6f).set(FX_DELAY_MIX, 0.7f);
+  deep.set(FX_PITCH, 8);
+  memcpy(feeder.effect, echo.at, sizeof echo.at);
   for (DWORD channels : {1, 2}) {
-    feeder.flags = (FX_ECHO << SPI_EFFECT_SHIFT) | (100 << SPI_AMOUNT_SHIFT);
     r = run(factory, &feeder, channels, 48000, 0.25f, 1.0, 48000, true);
     CHECK(r.maxOut > 0.4f, "écho absent : crête %.3f", r.maxOut);
     if (channels == 2) CHECK(r.second == r.extra, "écho différent d'un canal à l'autre");
     CHECK(fabs(voiceLevel() - 0.25f) < 0.01f, "niveau de la voix avec effet %.4f", voiceLevel());
   }
   feeder.level = 0.5f;
-  feeder.flags = (FX_DEEP << SPI_EFFECT_SHIFT) | (100 << SPI_AMOUNT_SHIFT);
+  feeder.flags = 2 << SPI_EFFECT_SHIFT;
+  memcpy(feeder.effect, deep.at, sizeof deep.at);
   r = run(factory, &feeder, 1, 48000, 0.f, 1.5, 48000, true);
   analyse(r.extra, 48000 / 2, 48000, &rms, &freq, &jumps);
   CHECK(fabs(rms - 0.3536) < 0.03 && fabs(freq - 1000) < 15 && jumps == 0, "son modifié par l'effet : %.3f %.0f Hz", rms, freq);

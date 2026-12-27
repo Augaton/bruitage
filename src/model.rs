@@ -11,6 +11,7 @@ mod settings;
 #[cfg(test)]
 mod tests;
 mod text;
+mod voice;
 
 pub use audio::*;
 pub use devices::*;
@@ -18,6 +19,7 @@ pub use json::*;
 pub use library::*;
 pub use settings::*;
 pub use text::*;
+pub use voice::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "lowercase")]

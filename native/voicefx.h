@@ -3,16 +3,27 @@
 #include <stdint.h>
 #include <string.h>
 
-enum VoiceEffect : uint32_t {
-  FX_NONE = 0,
-  FX_DEEP = 1,
-  FX_HIGH = 2,
-  FX_ROBOT = 3,
-  FX_RADIO = 4,
-  FX_ECHO = 5,
-  FX_MONSTER = 6,
-  FX_COUNT = 7,
+enum VoiceParam : uint32_t {
+  FX_PITCH,
+  FX_VIBRATO_HZ,
+  FX_VIBRATO,
+  FX_SECOND_PITCH,
+  FX_SECOND,
+  FX_LOW_CUT,
+  FX_HIGH_CUT,
+  FX_RING_HZ,
+  FX_RING,
+  FX_CRUSH,
+  FX_DRIVE,
+  FX_DELAY,
+  FX_FEEDBACK,
+  FX_DELAY_MIX,
+  FX_GAIN,
+  FX_RESERVED,
+  FX_PARAMS,
 };
+
+static const float kFxScale[FX_PARAMS] = {8, 10, 50, 8, 255, 0.1f, 0.02f, 0.5f, 255, 10, 16, 0.8f, 255, 255, 64, 1};
 
 inline float fxFlush(float x) { return fabsf(x) < 1e-15f ? 0.f : x; }
 
@@ -130,105 +141,120 @@ class VoiceFx {
     rate_ = rate;
     supported_ = rate <= kMaxRate;
     if (!supported_) return;
-    pitch_.prepare(rate);
-    for (Biquad& f : low_) f.set(rate, 3000.f, false);
-    for (Biquad& f : high_) f.set(rate, 400.f, true);
-    effect_ = wanted_ = FX_NONE;
+    first_.prepare(rate);
+    second_.prepare(rate);
+    style_ = wanted_ = 0;
     gain_ = 1;
-    clear();
+    start();
   }
 
-  bool begin(uint32_t effect, uint32_t percent) {
+  bool begin(uint32_t style, const uint8_t* params) {
     if (!supported_) return false;
-    wanted_ = effect < FX_COUNT ? effect : uint32_t(FX_NONE);
-    float target = float(percent < 100 ? percent : 100) / 100.f;
-    amount_ = effect_ == FX_NONE ? target : amount_ + (target - amount_) * 0.3f;
-    tune();
-    return wanted_ != FX_NONE || effect_ != FX_NONE || gain_ < 1;
+    wanted_ = style;
+    for (uint32_t i = 0; i < FX_PARAMS; i++) target_[i] = float(params[i]) / kFxScale[i];
+    if (wanted_ == style_ && style_) {
+      for (uint32_t i = 0; i < FX_PARAMS; i++) now_[i] += (target_[i] - now_[i]) * 0.3f;
+      tune();
+    }
+    return wanted_ || style_ || gain_ < 1;
   }
 
   float run(float x) {
     float step = 1.f / (0.005f * rate_);
-    if (wanted_ != effect_) {
+    if (wanted_ != style_) {
       gain_ -= step;
       if (gain_ <= 0) {
         gain_ = 0;
-        effect_ = wanted_;
-        clear();
-        tune();
+        style_ = wanted_;
+        start();
       }
     } else if (gain_ < 1) {
       gain_ = fminf(1.f, gain_ + step);
     }
-    return shape(x) * gain_;
+    return (style_ ? shape(x) : x) * gain_;
   }
 
  private:
   static const uint32_t kEcho = 65536;
 
-  void clear() {
-    pitch_.clear();
+  void start() {
+    first_.clear();
+    second_.clear();
     memset(echo_, 0, sizeof echo_);
     echoAt_ = 0;
-    phase_ = 0;
+    ringPhase_ = vibratoPhase_ = 0;
+    held_ = 0;
+    holdLeft_ = 0;
+    pitched_ = false;
     for (Biquad& f : low_) f.clear();
     for (Biquad& f : high_) f.clear();
+    memcpy(now_, target_, sizeof now_);
+    if (style_) tune();
   }
+
+  static double ratioOf(float semitones) { return pow(2.0, fminf(10.f, fmaxf(-12.f, semitones)) / 12.0); }
 
   void tune() {
-    float semitones = 0;
-    if (effect_ == FX_DEEP) semitones = -(2 + 6 * amount_);
-    if (effect_ == FX_HIGH) semitones = 2 + 8 * amount_;
-    if (effect_ == FX_MONSTER) semitones = -(5 + 7 * amount_);
-    ratio_ = pow(2.0, semitones / 12.0);
-    drive_ = effect_ == FX_RADIO ? 2 + 10 * amount_ : 2 + 4 * amount_;
+    float pitch = now_[FX_PITCH] - 16, vibrato = now_[FX_VIBRATO];
+    if (fabsf(pitch) > 0.05f || vibrato > 0.01f) pitched_ = true;
+    float bend = vibrato > 0.01f ? vibrato * sinf(vibratoPhase_) : 0.f;
+    ratio_ = ratioOf(pitch + bend);
+    secondRatio_ = ratioOf(now_[FX_SECOND_PITCH] - 16 + bend);
+    if (now_[FX_LOW_CUT] > 1)
+      for (Biquad& f : low_) f.set(rate_, now_[FX_LOW_CUT], true);
+    if (now_[FX_HIGH_CUT] > 1)
+      for (Biquad& f : high_) f.set(rate_, now_[FX_HIGH_CUT], false);
+    drive_ = 1 + now_[FX_DRIVE];
     makeup_ = 1.f / sqrtf(drive_);
+    late_ = uint32_t(now_[FX_DELAY] * 0.001f * rate_);
+    if (late_ > kEcho - 1) late_ = kEcho - 1;
+    feedback_ = fminf(now_[FX_FEEDBACK], 0.8f);
   }
 
-  float delayed(float seconds) const { return echo_[(echoAt_ - uint32_t(seconds * rate_)) & (kEcho - 1)]; }
-  void remember(float x) { echo_[echoAt_++ & (kEcho - 1)] = fxFlush(x); }
+  void turn(float* phase, float hz) const {
+    *phase += 6.28318531f * hz / rate_;
+    if (*phase > 6.28318531f) *phase -= 6.28318531f;
+  }
 
   float shape(float x) {
-    switch (effect_) {
-      case FX_DEEP:
-      case FX_HIGH:
-        return pitch_.run(x, ratio_);
-      case FX_MONSTER:
-        return tanhf(pitch_.run(x, ratio_) * drive_) * makeup_ * 1.4f;
-      case FX_ROBOT: {
-        float ring = x * sinf(phase_) * 1.4f;
-        phase_ += 6.28318531f * 60.f / rate_;
-        if (phase_ > 6.28318531f) phase_ -= 6.28318531f;
-        float wet = 0.3f + 0.7f * amount_;
-        float y = x + (ring - x) * wet + delayed(0.008f) * 0.6f * wet;
-        remember(y);
-        return y * 0.8f;
-      }
-      case FX_RADIO: {
-        float y = x;
-        for (Biquad& f : high_) y = f.run(y);
-        y = tanhf(y * drive_) * makeup_ * 1.4f;
-        for (Biquad& f : low_) y = f.run(y);
-        return y;
-      }
-      case FX_ECHO: {
-        float late = delayed(0.25f);
-        remember(x + late * (0.2f + 0.4f * amount_));
-        return x + late * (0.3f + 0.4f * amount_);
-      }
-      default:
-        return x;
+    turn(&vibratoPhase_, now_[FX_VIBRATO_HZ]);
+    float y = pitched_ ? first_.run(x, ratio_) : x;
+    if (now_[FX_SECOND] > 0) y += second_.run(x, secondRatio_) * now_[FX_SECOND];
+    if (now_[FX_LOW_CUT] > 1)
+      for (Biquad& f : low_) y = f.run(y);
+    if (now_[FX_RING] > 0) {
+      y += (y * sinf(ringPhase_) * 1.4f - y) * now_[FX_RING];
+      turn(&ringPhase_, now_[FX_RING_HZ]);
     }
+    if (now_[FX_CRUSH] > 0) {
+      if (holdLeft_ <= 0) {
+        held_ = roundf(y * 64.f) / 64.f;
+        holdLeft_ += (1 + now_[FX_CRUSH]) * rate_ / 48000.f;
+      }
+      holdLeft_ -= 1;
+      y = held_;
+    }
+    if (now_[FX_DRIVE] > 0) y = tanhf(y * drive_) * makeup_;
+    if (now_[FX_HIGH_CUT] > 1)
+      for (Biquad& f : high_) y = f.run(y);
+    if (late_ > 0) {
+      float late = echo_[(echoAt_ - late_) & (kEcho - 1)];
+      echo_[echoAt_++ & (kEcho - 1)] = fxFlush(y + late * feedback_);
+      y += late * now_[FX_DELAY_MIX];
+    }
+    return y * now_[FX_GAIN];
   }
 
   float rate_ = 48000.f;
-  bool supported_ = false;
-  uint32_t effect_ = FX_NONE, wanted_ = FX_NONE;
-  float amount_ = 0.5f, gain_ = 1;
-  double ratio_ = 1;
-  float drive_ = 1, makeup_ = 1, phase_ = 0;
-  PitchShifter pitch_;
+  bool supported_ = false, pitched_ = false;
+  uint32_t style_ = 0, wanted_ = 0;
+  float target_[FX_PARAMS] = {0}, now_[FX_PARAMS] = {0};
+  float gain_ = 1;
+  double ratio_ = 1, secondRatio_ = 1;
+  float drive_ = 1, makeup_ = 1, feedback_ = 0;
+  float ringPhase_ = 0, vibratoPhase_ = 0, held_ = 0, holdLeft_ = 0;
+  PitchShifter first_, second_;
   Biquad low_[2], high_[2];
+  uint32_t late_ = 0, echoAt_ = 0;
   float echo_[kEcho];
-  uint32_t echoAt_ = 0;
 };
