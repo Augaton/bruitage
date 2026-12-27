@@ -168,10 +168,13 @@ impl App {
                     if filter {
                         toggle_row(ui, &mut s.mix.voice_changer, "Modifier ma voix", "Les autres entendent ta voix transformée. Tes sons ne changent pas.");
                         if s.mix.voice_changer {
-                            field_label(ui, "Effet");
+                            field_label(ui, "Style");
                             combo("voice-effect").selected_text(s.mix.voice_effect.label()).width(ui.available_width()).show_ui(ui, |ui| {
-                                for e in VoiceEffect::ALL {
-                                    ui.selectable_value(&mut s.mix.voice_effect, e, e.label());
+                                for group in VoiceGroup::ALL {
+                                    hint(ui, group.label());
+                                    for e in VoiceEffect::all().filter(|e| e.group() == group) {
+                                        ui.selectable_value(&mut s.mix.voice_effect, e, e.label());
+                                    }
                                 }
                             });
                             field_label(ui, "Intensité");
@@ -182,7 +185,7 @@ impl App {
                             }
                             if filter_status.as_ref().is_some_and(|st| st.outdated) {
                                 hint(ui, "Mets d’abord le filtre à jour, plus haut.");
-                            } else if s.mix.voice_effect.shifts_pitch() {
+                            } else if s.mix.voice_effect.delays_voice() {
                                 hint(ui, "Actif tant que Bruitage est ouvert. Jusqu’à 16 ms de retard en plus.");
                             } else {
                                 hint(ui, "Actif tant que Bruitage est ouvert, sans retard en plus.");

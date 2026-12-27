@@ -268,14 +268,17 @@ class Apo final : public IAudioProcessingObject,
     // The app's tick first: read after the clock, a newer one would wrap the difference around.
     uint64_t tick = __atomic_load_n(&r->writerTick, __ATOMIC_RELAXED);
     bool live = GetTickCount64() - tick <= kStaleMs;
-    uint32_t flags = __atomic_load_n(&r->flags, __ATOMIC_RELAXED);
+    uint32_t flags = __atomic_load_n(&r->flags, __ATOMIC_ACQUIRE);
     bool on = live && denoise_ && (flags & SPI_DENOISE);
     uint32_t softer = (flags >> SPI_SOFTER_SHIFT) & 3;
     if (!on && denoising_) clearDenoise();
     denoising_ = on;
     if (softer != softer_) gate_ = VoiceGate(); // what it held is from before the change
     softer_ = softer;
-    bool changed = fx_.begin(live ? (flags >> SPI_EFFECT_SHIFT) & 15 : 0, (flags >> SPI_AMOUNT_SHIFT) & 127);
+    uint32_t words[4];
+    static_assert(sizeof words == FX_PARAMS, "effect");
+    for (int i = 0; i < 4; i++) words[i] = __atomic_load_n(&r->effect[i], __ATOMIC_RELAXED);
+    bool changed = fx_.begin(live ? (flags >> SPI_EFFECT_SHIFT) & 255 : 0, reinterpret_cast<const uint8_t*>(words));
     double sum = 0;
     for (UINT32 i = 0; i < frames; i++) {
       float* f = d + size_t(i) * channels_;

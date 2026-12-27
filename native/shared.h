@@ -15,8 +15,7 @@ enum : uint32_t {
   SPI_CAPACITY = 32768, // frames, a power of two (~680 ms)
   SPI_DENOISE = 1,      // flags: reduce the noise of the voice
   SPI_SOFTER_SHIFT = 1, // flags, 2 bits: 0 strongest, 1 medium, 2 soft (no gate)
-  SPI_EFFECT_SHIFT = 4,
-  SPI_AMOUNT_SHIFT = 8,
+  SPI_EFFECT_SHIFT = 8,
 };
 
 // Written in the DLL, so that the app can tell an older filter is installed (src/filter.rs).
@@ -30,7 +29,8 @@ struct SpiRing {
   uint32_t readerRate; // frame rate of that microphone
   uint32_t flags;      // from the app: SPI_DENOISE, then how much softer
   uint32_t voice;      // from the APO: level of the voice before the sounds, RMS as a float's bits
-  uint32_t reserved2[7];
+  uint32_t effect[4];
+  uint32_t reserved2[3];
   float data[SPI_CAPACITY * SPI_CHANNELS]; // interleaved stereo
 };
 

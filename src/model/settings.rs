@@ -91,62 +91,6 @@ impl GlobalHotkeys {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum VoiceEffect {
-    Deep,
-    High,
-    Robot,
-    Radio,
-    Echo,
-    Monster,
-}
-
-impl VoiceEffect {
-    pub const ALL: [VoiceEffect; 6] = [
-        VoiceEffect::Deep,
-        VoiceEffect::High,
-        VoiceEffect::Robot,
-        VoiceEffect::Radio,
-        VoiceEffect::Echo,
-        VoiceEffect::Monster,
-    ];
-
-    pub(super) fn parse(v: &Value) -> Option<VoiceEffect> {
-        Some(match v.as_str()? {
-            "deep" => VoiceEffect::Deep,
-            "high" => VoiceEffect::High,
-            "robot" => VoiceEffect::Robot,
-            "radio" => VoiceEffect::Radio,
-            "echo" => VoiceEffect::Echo,
-            "monster" => VoiceEffect::Monster,
-            _ => return None,
-        })
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            VoiceEffect::Deep => "Grave",
-            VoiceEffect::High => "Aiguë",
-            VoiceEffect::Robot => "Robot",
-            VoiceEffect::Radio => "Radio",
-            VoiceEffect::Echo => "Écho",
-            VoiceEffect::Monster => "Monstre",
-        }
-    }
-
-    pub fn code(self) -> u32 {
-        self as u32 + 1
-    }
-
-    pub fn shifts_pitch(self) -> bool {
-        matches!(
-            self,
-            VoiceEffect::Deep | VoiceEffect::High | VoiceEffect::Monster
-        )
-    }
-}
-
 /// How the grid sorts the sounds.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -447,7 +391,7 @@ impl Default for Mix {
             mic_noise_suppression: false,
             noise_strength: 2,
             voice_changer: false,
-            voice_effect: VoiceEffect::Deep,
+            voice_effect: VoiceEffect::default(),
             voice_amount: 50,
             ducking: false,
             extra_mics: Vec::new(),

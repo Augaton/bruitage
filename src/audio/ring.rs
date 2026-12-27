@@ -10,7 +10,7 @@ use windows::Win32::System::Memory::{
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::core::HSTRING;
 
-use crate::model::{FilterLive, VoiceEffect};
+use crate::model::{FilterLive, PARAMS, VoiceEffect};
 
 const MAGIC: u32 = 0x4D49_5053; // "SPIM"
 const VERSION: u32 = 1;
@@ -35,7 +35,8 @@ pub struct Header {
     reader_rate: AtomicU32, // frame rate of that microphone
     flags: AtomicU32,       // to the filter: DENOISE
     voice: AtomicU32,       // from it: the level of your voice, RMS as a float's bits
-    reserved2: [u32; 7],
+    effect: [AtomicU32; PARAMS / 4],
+    reserved2: [u32; 3],
 }
 
 pub const SIZE: usize = size_of::<Header>() + (CAPACITY * CHANNELS) as usize * 4;
@@ -49,15 +50,12 @@ pub fn ring_name() -> String {
         .unwrap_or_else(|| DEFAULT_NAME.into())
 }
 
-const EFFECT_SHIFT: u32 = 4;
-const AMOUNT_SHIFT: u32 = 8;
+const EFFECT_SHIFT: u32 = 8;
 
 /// native/shared.h: bit 0 asks for the reduction, bits 1 and 2 say how much softer than the
 /// strongest, so that 0 there is the strongest.
-fn flags(on: bool, strength: u8, effect: Option<(VoiceEffect, u8)>) -> u32 {
-    let effect = effect.map_or(0, |(kind, amount)| {
-        (kind.code() << EFFECT_SHIFT) | (u32::from(amount.min(100)) << AMOUNT_SHIFT)
-    });
+fn flags(on: bool, strength: u8, effect: Option<VoiceEffect>) -> u32 {
+    let effect = effect.map_or(0, |e| e.code() << EFFECT_SHIFT);
     let denoise = if on {
         DENOISE | (u32::from(2 - strength.min(2)) << 1)
     } else {
@@ -134,9 +132,15 @@ impl Ring {
     }
 
     pub fn set_voice(&self, denoise: bool, strength: u8, effect: Option<(VoiceEffect, u8)>) {
-        self.header()
-            .flags
-            .store(flags(denoise, strength, effect), Ordering::Relaxed);
+        let h = self.header();
+        if let Some((style, amount)) = effect {
+            let params = style.params(amount);
+            for (word, bytes) in h.effect.iter().zip(params.as_chunks::<4>().0) {
+                word.store(u32::from_le_bytes(*bytes), Ordering::Relaxed);
+            }
+        }
+        let flags = flags(denoise, strength, effect.map(|(style, _)| style));
+        h.flags.store(flags, Ordering::Release);
     }
 
     /// The level of your voice on the microphone, 0 when nothing records it.
@@ -199,9 +203,9 @@ mod tests {
             (denoise(true, 2), denoise(true, 1), denoise(true, 0)),
             (1, 3, 5)
         );
-        let robot = Some((VoiceEffect::Robot, 200));
-        assert_eq!(flags(false, 0, robot), (3 << 4) | (100 << 8));
-        assert_eq!(flags(true, 1, robot), 3 | (3 << 4) | (100 << 8));
+        let robot = VoiceEffect::from_key("robot");
+        assert_eq!(flags(false, 0, robot), 3 << 8);
+        assert_eq!(flags(true, 1, robot), 3 | (3 << 8));
     }
 
     /// native/shared.h, as text: the DLL is built from it, so this is what it will hold.
@@ -280,7 +284,6 @@ mod tests {
             ("SPI_CAPACITY", CAPACITY),
             ("SPI_DENOISE", DENOISE),
             ("SPI_EFFECT_SHIFT", EFFECT_SHIFT),
-            ("SPI_AMOUNT_SHIFT", AMOUNT_SHIFT),
         ] {
             assert_eq!(constant(name), u64::from(ours), "{name}");
         }
@@ -306,6 +309,7 @@ mod tests {
             ("readerRate", std::mem::offset_of!(Header, reader_rate)),
             ("flags", std::mem::offset_of!(Header, flags)),
             ("voice", std::mem::offset_of!(Header, voice)),
+            ("effect", std::mem::offset_of!(Header, effect)),
             ("reserved2", std::mem::offset_of!(Header, reserved2)),
             ("data", size_of::<Header>()),
         ];
@@ -313,23 +317,6 @@ mod tests {
         let theirs: Vec<(&str, usize)> = theirs.iter().map(|(n, at)| (n.as_str(), *at)).collect();
         assert_eq!(theirs, ours);
         assert_eq!(size, SIZE);
-    }
-
-    #[test]
-    fn the_effects_have_the_filter_s_numbers() {
-        let header = include_str!("../../native/voicefx.h");
-        for (name, effect) in [
-            ("FX_DEEP", VoiceEffect::Deep),
-            ("FX_HIGH", VoiceEffect::High),
-            ("FX_ROBOT", VoiceEffect::Robot),
-            ("FX_RADIO", VoiceEffect::Radio),
-            ("FX_ECHO", VoiceEffect::Echo),
-            ("FX_MONSTER", VoiceEffect::Monster),
-        ] {
-            let line = format!("  {name} = {},", effect.code());
-            assert!(header.lines().any(|l| l == line), "{line}");
-        }
-        assert!(header.contains(&format!("FX_COUNT = {},", VoiceEffect::ALL.len() + 1)));
     }
 
     #[test]
