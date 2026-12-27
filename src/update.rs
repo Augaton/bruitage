@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::link;
+use crate::model::release_of;
 use crate::relaunch;
 use crate::winutil::{sha256, write_synced};
 
@@ -130,7 +131,7 @@ fn dotted(version: &str) -> bool {
 fn versioned(name: &str) -> bool {
     name.strip_prefix("Bruitage-")
         .and_then(|n| n.strip_suffix(".exe"))
-        .is_some_and(dotted)
+        .is_some_and(|version| dotted(release_of(version)))
 }
 
 /// Where the new exe goes: over the running one, or, when its name holds its version, next to it
@@ -413,6 +414,10 @@ mod tests {
         // A download keeps the name of the Release: the new one sits next to it, renamed.
         assert_eq!(
             target(&at("Bruitage-0.10.28.exe"), "0.10.29"),
+            at("Bruitage-0.10.29.exe")
+        );
+        assert_eq!(
+            target(&at("Bruitage-0.10.29-beta.1.exe"), "0.10.29"),
             at("Bruitage-0.10.29.exe")
         );
         // An installed or renamed exe has a name of its own: replaced where it is.

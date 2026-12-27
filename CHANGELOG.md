@@ -3,7 +3,9 @@
 Jusqu'à la 0.10.35, chaque push sur `main` publiait une Release : 0.3.8 était la huitième exécution
 de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un tag `v<version>`.
 
-## À venir
+## 0.15.0-beta.1 — 27 décembre 2026
+
+Version bêta : elle n'est pas proposée à ceux qui ont la version stable.
 
 - **Modificateur de voix**, avec le filtre micro : vingt styles (robot, démon, fantôme, mégaphone,
   talkie-walkie, grotte…), avec leur intensité. Réglages, « Ma voix », « Modifier ma voix ». Un raccourci l'active ou le coupe. Il faut d'abord
