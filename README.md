@@ -100,7 +100,7 @@ virtuel à configurer. Un seul exe d'environ 13 Mo, sans installation.
 - **Réduction de bruit sur ta voix** (RNNoise), avec le filtre comme avec le câble : le micro se
   ferme quand tu ne parles pas (ventilateur, clavier, souffle), et les sons ne sont pas touchés,
   contrairement à la suppression de bruit de Discord.
-- **Modificateur de voix**, avec le filtre micro seulement : vingt styles (robot, démon, fantôme,
+- **Modificateur de voix**, avec le filtre micro seulement : trente-deux styles (robot, démon, fantôme,
   mégaphone, talkie-walkie, grotte…), avec leur intensité. Les sons ne sont pas touchés, et un raccourci l'active ou le coupe, avec un bip.
 - **Plusieurs micros** : jusqu'à quatre micros de plus (un invité, un instrument) se mélangent à ce
   que les autres entendent, chacun avec son volume, son bouton pour le couper et son niveau. Avec le
