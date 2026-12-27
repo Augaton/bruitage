@@ -6,10 +6,10 @@ rem Everything is linked statically: audiodg.exe cannot find MinGW's DLLs.
 setlocal
 cd /d "%~dp0"
 if not exist bin mkdir bin
-set FLAGS=-O2 -std=c++17 -Wall -Wextra -static -static-libgcc -static-libstdc++
+set FLAGS=-O2 -std=c++17 -Wall -Wextra -fstack-protector-strong -static -static-libgcc -static-libstdc++
 rem RNNoise is C (third party: no warnings asked of it), written before C23.
 for %%f in (celt_lpc denoise kiss_fft pitch rnn rnn_data) do (
-  gcc -O2 -std=gnu11 -D_USE_MATH_DEFINES -Irnnoise -c rnnoise\%%f.c -o bin\%%f.o || exit /b 1
+  gcc -O2 -std=gnu11 -fstack-protector-strong -D_USE_MATH_DEFINES -Irnnoise -c rnnoise\%%f.c -o bin\%%f.o || exit /b 1
 )
 set OBJECTS=bin\celt_lpc.o bin\denoise.o bin\kiss_fft.o bin\pitch.o bin\rnn.o bin\rnn_data.o
 g++ %FLAGS% -fno-exceptions -fno-rtti -shared -o bin\SoundpadImprovedApo.dll apo.cpp apo.def %OBJECTS% -lole32 -luuid -ladvapi32 || exit /b 1
