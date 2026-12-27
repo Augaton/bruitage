@@ -3,6 +3,7 @@
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,14 @@ pub enum Error {
 impl Error {
     pub fn disk(e: io::Error) -> Error {
         Error::Disk(e.to_string())
+    }
+
+    pub fn missing_or_disk(e: io::Error) -> Error {
+        if e.kind() == io::ErrorKind::NotFound {
+            Error::NotFound
+        } else {
+            Error::disk(e)
+        }
     }
 
     pub fn message(&self) -> &'static str {
@@ -82,7 +91,8 @@ pub struct Listed {
 
 pub struct Store {
     dir: PathBuf,
-    db: Db,
+    db: RwLock<Db>,
+    writing: Mutex<()>,
     max_upload: usize,
     max_storage: u64,
     max_friend: u64, // of it, for the sounds of one friend
@@ -183,21 +193,34 @@ impl Store {
         };
         Ok(Store {
             dir,
-            db,
+            db: RwLock::new(db),
+            writing: Mutex::new(()),
             max_upload,
             max_storage,
             max_friend,
         })
     }
 
+    fn db(&self) -> RwLockReadGuard<'_, Db> {
+        self.db.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn writing(&self) -> MutexGuard<'_, ()> {
+        self.writing.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Changes the index, on the disk too. One that cannot be written (disk full) is left as it
     /// was: what the server answers is always what it will still know once restarted.
-    fn commit(&mut self, change: impl FnOnce(&mut Db)) -> Result<(), Error> {
-        let mut db = self.db.clone();
+    fn commit(
+        &self,
+        _writing: &MutexGuard<'_, ()>,
+        change: impl FnOnce(&mut Db),
+    ) -> Result<(), Error> {
+        let mut db = self.db().clone();
         change(&mut db);
         let text = serde_json::to_vec_pretty(&db).map_err(|e| Error::Disk(e.to_string()))?;
         write_synced(&self.dir.join("db.json"), &text)?;
-        self.db = db;
+        *self.db.write().unwrap_or_else(|e| e.into_inner()) = db;
         Ok(())
     }
 
@@ -207,21 +230,22 @@ impl Store {
 
     pub fn user(&self, code: &str) -> Option<String> {
         let hash = sha256(code.as_bytes());
-        self.db
+        self.db()
             .friends
             .iter()
             .find(|f| f.code_sha256 == hash)
             .map(|f| f.name.clone())
     }
 
-    pub fn users(&self) -> impl Iterator<Item = &str> {
-        self.db.friends.iter().map(|f| f.name.as_str())
+    pub fn users(&self) -> Vec<String> {
+        self.db().friends.iter().map(|f| f.name.clone()).collect()
     }
 
     /// A new code for `name`; only its hash is kept.
-    pub fn invite(&mut self, name: &str) -> Result<String, Error> {
+    pub fn invite(&self, name: &str) -> Result<String, Error> {
         let name = clean(name);
-        if name.is_empty() || self.users().any(|u| u.eq_ignore_ascii_case(&name)) {
+        let writing = self.writing();
+        if name.is_empty() || self.users().iter().any(|u| u.eq_ignore_ascii_case(&name)) {
             return Err(Error::Duplicate);
         }
         let code = random()?;
@@ -229,21 +253,24 @@ impl Store {
             name,
             code_sha256: sha256(code.as_bytes()),
         };
-        self.commit(|db| db.friends.push(friend))?;
+        self.commit(&writing, |db| db.friends.push(friend))?;
         Ok(code)
     }
 
-    pub fn revoke(&mut self, name: &str) -> Result<(), Error> {
-        if !self.users().any(|u| u.eq_ignore_ascii_case(name)) {
+    pub fn revoke(&self, name: &str) -> Result<(), Error> {
+        let writing = self.writing();
+        if !self.users().iter().any(|u| u.eq_ignore_ascii_case(name)) {
             return Err(Error::NotFound);
         }
-        self.commit(|db| db.friends.retain(|f| !f.name.eq_ignore_ascii_case(name)))
+        self.commit(&writing, |db| {
+            db.friends.retain(|f| !f.name.eq_ignore_ascii_case(name))
+        })
     }
 
     /// Newest first.
     pub fn list(&self, me: &str, query: &str) -> Vec<Listed> {
         let q = query.trim().to_lowercase();
-        self.db
+        self.db()
             .sounds
             .iter()
             .rev()
@@ -261,7 +288,7 @@ impl Store {
 
     /// Bytes taken by the sounds and their pictures: those of one friend, or all.
     pub fn used(&self, by: Option<&str>) -> u64 {
-        self.db
+        self.db()
             .sounds
             .iter()
             .filter(|s| by.is_none_or(|name| s.author == name))
@@ -280,7 +307,7 @@ impl Store {
         }
     }
 
-    pub fn add(&mut self, me: &str, title: &str, bytes: &[u8]) -> Result<String, Error> {
+    pub fn add(&self, me: &str, title: &str, bytes: &[u8]) -> Result<String, Error> {
         if bytes.len() > self.max_upload {
             return Err(Error::TooBig);
         }
@@ -290,10 +317,11 @@ impl Store {
             return Err(Error::Format);
         }
         let hash = sha256(bytes);
-        if self.db.sounds.iter().any(|s| s.sha256 == hash) {
+        let writing = self.writing();
+        if self.db().sounds.iter().any(|s| s.sha256 == hash) {
             return Err(Error::Duplicate);
         }
-        if self.db.sounds.len() >= MAX_SOUNDS {
+        if self.db().sounds.len() >= MAX_SOUNDS {
             return Err(Error::Full);
         }
         self.room(me, bytes.len() as u64, 0)?;
@@ -313,57 +341,67 @@ impl Store {
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs()),
         };
-        self.commit(|db| db.sounds.push(entry)).inspect_err(|_| {
-            let _ = fs::remove_file(&file); // in no index: nothing would ever remove it
-        })?;
+        self.commit(&writing, |db| db.sounds.push(entry))
+            .inspect_err(|_| {
+                let _ = fs::remove_file(&file); // in no index: nothing would ever remove it
+            })?;
         Ok(id)
     }
 
+    fn entry(&self, id: &str) -> Result<Entry, Error> {
+        let db = self.db();
+        let found = db.sounds.iter().find(|s| s.id == id);
+        found.cloned().ok_or(Error::NotFound)
+    }
+
     fn find(&self, id: &str) -> Result<usize, Error> {
-        self.db
+        self.db()
             .sounds
             .iter()
             .position(|s| s.id == id)
             .ok_or(Error::NotFound)
     }
 
-    pub fn set_image(&mut self, me: &str, id: &str, png: &[u8]) -> Result<(), Error> {
+    pub fn set_image(&self, me: &str, id: &str, png: &[u8]) -> Result<(), Error> {
+        let writing = self.writing();
         let i = self.find(id)?;
-        if self.db.sounds[i].author != me {
+        if self.db().sounds[i].author != me {
             return Err(Error::Forbidden);
         }
         if !png.starts_with(b"\x89PNG\r\n\x1a\n") {
             return Err(Error::Format);
         }
         let size = png.len() as u64;
-        self.room(me, size, self.db.sounds[i].image_size)?;
+        let replaced = self.db().sounds[i].image_size;
+        self.room(me, size, replaced)?;
         write_synced(&self.file(id, "png"), png)?;
-        self.commit(|db| {
+        self.commit(&writing, |db| {
             db.sounds[i].image = true;
             db.sounds[i].image_size = size;
         })
     }
 
     pub fn audio(&self, id: &str) -> Result<(PathBuf, String), Error> {
-        let s = &self.db.sounds[self.find(id)?];
-        Ok((self.file(&s.id, &s.ext), s.ext.clone()))
+        let s = self.entry(id)?;
+        Ok((self.file(&s.id, &s.ext), s.ext))
     }
 
     pub fn image(&self, id: &str) -> Result<PathBuf, Error> {
-        let s = &self.db.sounds[self.find(id)?];
+        let s = self.entry(id)?;
         s.image
             .then(|| self.file(&s.id, "png"))
             .ok_or(Error::NotFound)
     }
 
     /// `by`: the friend asking, who may only remove their own; None is the console.
-    pub fn remove(&mut self, id: &str, by: Option<&str>) -> Result<(), Error> {
+    pub fn remove(&self, id: &str, by: Option<&str>) -> Result<(), Error> {
+        let writing = self.writing();
         let i = self.find(id)?;
-        if by.is_some_and(|me| self.db.sounds[i].author != me) {
+        let s = self.db().sounds[i].clone();
+        if by.is_some_and(|me| s.author != me) {
             return Err(Error::Forbidden);
         }
-        let s = self.db.sounds[i].clone();
-        self.commit(|db| {
+        self.commit(&writing, |db| {
             db.sounds.remove(i);
         })?;
         let _ = fs::remove_file(self.file(&s.id, &s.ext));
@@ -386,7 +424,7 @@ mod tests {
     #[test]
     fn invitations_sounds_and_owners() {
         let dir = temp("store");
-        let mut s = Store::open(dir.clone(), 1000, 40, 40).unwrap();
+        let s = Store::open(dir.clone(), 1000, 40, 40).unwrap();
         let code = s.invite("Alice").unwrap();
         assert_eq!(s.user(&code).as_deref(), Some("Alice"));
         assert_eq!(s.user("nope"), None);
@@ -412,7 +450,7 @@ mod tests {
         assert_eq!(s.remove("../db.json", Some("Alice")), Err(Error::NotFound));
 
         // Reopened from disk, then removed by the console.
-        let mut s = Store::open(dir.clone(), 1000, 40, 40).unwrap();
+        let s = Store::open(dir.clone(), 1000, 40, 40).unwrap();
         assert_eq!(s.user(&code).as_deref(), Some("Alice"));
         s.remove(&id, None).unwrap();
         assert_eq!(fs::read_dir(dir.join("files")).unwrap().count(), 0);
@@ -434,7 +472,7 @@ mod tests {
     #[test]
     fn one_friend_cannot_take_the_place_of_the_others() {
         let dir = temp("quota");
-        let mut s = Store::open(dir.clone(), 1000, 100, 25).unwrap();
+        let s = Store::open(dir.clone(), 1000, 100, 25).unwrap();
         let id = s.add("Alice", "un", WAV).unwrap(); // 20 bytes
         assert_eq!(s.add("Alice", "deux", b"OggS deux"), Err(Error::Quota));
         s.add("Bob", "deux", b"OggS deux").unwrap();
@@ -452,7 +490,7 @@ mod tests {
     #[test]
     fn a_change_that_cannot_be_written_did_not_happen() {
         let dir = temp("full");
-        let mut s = Store::open(dir.clone(), 1000, 1000, 1000).unwrap();
+        let s = Store::open(dir.clone(), 1000, 1000, 1000).unwrap();
         let code = s.invite("Alice").unwrap();
         let id = s.add("Alice", "un", WAV).unwrap();
         // A folder where the temp file goes: the index can no longer be written.
@@ -464,12 +502,48 @@ mod tests {
             Err(Error::Disk(_))
         ));
         assert!(matches!(s.remove(&id, None), Err(Error::Disk(_))));
-        assert_eq!(s.users().collect::<Vec<_>>(), ["Alice"]);
+        assert_eq!(s.users(), ["Alice"]);
         assert_eq!(s.user(&code).as_deref(), Some("Alice"));
         assert_eq!(s.list("Alice", "").len(), 1);
         // The sound kept its file, the one refused left none.
         assert!(s.audio(&id).unwrap().0.exists());
         assert_eq!(fs::read_dir(dir.join("files")).unwrap().count(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reading_goes_on_while_a_change_is_written() {
+        let dir = temp("reading");
+        let s = Store::open(dir.clone(), 1000, 1000, 1000).unwrap();
+        let code = s.invite("Alice").unwrap();
+        let id = s.add("Alice", "un", WAV).unwrap();
+        let writing = s.writing();
+        std::thread::scope(|scope| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (s, code, id) = (&s, &code, &id);
+            scope.spawn(move || {
+                let read = s.user(code).is_some() && s.audio(id).is_ok();
+                let _ = tx.send(read && s.list("Alice", "").len() == 1);
+            });
+            let read = rx.recv_timeout(std::time::Duration::from_secs(5));
+            drop(writing);
+            assert_eq!(read, Ok(true));
+        });
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn sounds_sent_together_never_exceed_the_quota() {
+        let dir = temp("together");
+        let s = Store::open(dir.clone(), 1000, 1000, 30).unwrap();
+        std::thread::scope(|scope| {
+            for i in 0..8 {
+                let s = &s;
+                scope.spawn(move || s.add("Alice", "x", format!("OggS 0000{i}").as_bytes()));
+            }
+        });
+        assert_eq!((s.list("Alice", "").len(), s.used(None)), (3, 30));
+        assert_eq!(fs::read_dir(dir.join("files")).unwrap().count(), 3);
         fs::remove_dir_all(dir).unwrap();
     }
 

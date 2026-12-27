@@ -33,8 +33,8 @@ jobs:
           tar -xzf audit.tgz -C "$RUNNER_TEMP" --strip-components=1 "$name/cargo-audit"
 
       # A known flaw fails; a crate that is only unmaintained or withdrawn is a warning.
-      - name: Appli
-        run: '"$RUNNER_TEMP/cargo-audit" audit --file Cargo.lock'
+      - name: Appli (sans RUSTSEC-2026-0724, zbus ne sert que sous Linux)
+        run: '"$RUNNER_TEMP/cargo-audit" audit --file Cargo.lock --ignore RUSTSEC-2026-0724'
 
       - name: Serveur
         if: always()

@@ -5,26 +5,25 @@ mod store;
 
 use std::io::BufRead;
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use axum::Router;
-use axum::body::Bytes;
+use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{delete, get, put};
 use serde::Deserialize;
+use tokio_util::io::ReaderStream;
 
 use store::{Error, Store};
 
 const MAX_IMAGE_BYTES: usize = 512 * 1024;
+const CHUNK_BYTES: usize = 64 * 1024;
 
-type Shared = Arc<Mutex<Store>>;
-
-fn lock(s: &Shared) -> MutexGuard<'_, Store> {
-    s.lock().unwrap_or_else(|e| e.into_inner())
-}
+type Shared = Arc<Store>;
 
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
@@ -57,7 +56,7 @@ impl FromRequestParts<Shared> for User {
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "))
-            .and_then(|code| lock(store).user(code.trim()))
+            .and_then(|code| store.user(code.trim()))
             .map(User)
             .ok_or(Error::Unauthorized)
     }
@@ -84,16 +83,22 @@ async fn blocking<T: Send + 'static>(
 }
 
 /// A file a friend sent: never to be taken for anything but what it is said to be.
-fn file(kind: &'static str, body: Vec<u8>) -> Response {
+async fn file(kind: &'static str, path: PathBuf) -> Result<Response, Error> {
+    let file = tokio::fs::File::open(path)
+        .await
+        .map_err(Error::missing_or_disk)?;
+    let size = file.metadata().await.map_err(Error::disk)?.len();
     let headers = [
-        (header::CONTENT_TYPE, kind),
-        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (header::CONTENT_TYPE, kind.to_string()),
+        (header::CONTENT_LENGTH, size.to_string()),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
     ];
-    (headers, body).into_response()
+    let body = Body::from_stream(ReaderStream::with_capacity(file, CHUNK_BYTES));
+    Ok((headers, body).into_response())
 }
 
 async fn list(State(s): State<Shared>, User(me): User, Query(search): Query<Search>) -> Response {
-    Json(lock(&s).list(&me, &search.q)).into_response()
+    Json(s.list(&me, &search.q)).into_response()
 }
 
 async fn upload(
@@ -102,7 +107,7 @@ async fn upload(
     Query(up): Query<Upload>,
     body: Bytes,
 ) -> Result<String, Error> {
-    blocking(move || lock(&s).add(&me, &up.title, &body)).await
+    blocking(move || s.add(&me, &up.title, &body)).await
 }
 
 async fn set_image(
@@ -111,7 +116,7 @@ async fn set_image(
     Path(id): Path<String>,
     body: Bytes,
 ) -> Result<(), Error> {
-    blocking(move || lock(&s).set_image(&me, &id, &body)).await
+    blocking(move || s.set_image(&me, &id, &body)).await
 }
 
 async fn audio(
@@ -119,9 +124,8 @@ async fn audio(
     _: User,
     Path(id): Path<String>,
 ) -> Result<Response, Error> {
-    let (path, ext) = lock(&s).audio(&id)?;
-    let body = tokio::fs::read(path).await.map_err(Error::disk)?;
-    Ok(file(store::content_type(&ext), body))
+    let (path, ext) = s.audio(&id)?;
+    file(store::content_type(&ext), path).await
 }
 
 async fn image(
@@ -129,9 +133,8 @@ async fn image(
     _: User,
     Path(id): Path<String>,
 ) -> Result<Response, Error> {
-    let path = lock(&s).image(&id)?;
-    let body = tokio::fs::read(path).await.map_err(Error::disk)?;
-    Ok(file("image/png", body))
+    let path = s.image(&id)?;
+    file("image/png", path).await
 }
 
 async fn remove(
@@ -139,7 +142,7 @@ async fn remove(
     User(me): User,
     Path(id): Path<String>,
 ) -> Result<(), Error> {
-    blocking(move || lock(&s).remove(&id, Some(&me))).await
+    blocking(move || s.remove(&id, Some(&me))).await
 }
 
 fn app(store: Shared, max_upload: usize) -> Router {
@@ -176,27 +179,28 @@ fn command(store: &Shared, public_url: &str, line: &str) -> bool {
     let line = line.trim();
     let (verb, arg) = line.split_once(' ').unwrap_or((line, ""));
     let arg = arg.trim();
-    let mut s = lock(store);
     match verb {
         "" => {}
         "stop" => return false,
-        "invite" if !arg.is_empty() => match s.invite(arg) {
+        "invite" if !arg.is_empty() => match store.invite(arg) {
             Ok(code) => println!("{}", invitation(public_url, arg, &code)),
             Err(e) => println!("Impossible : {}", e.message()),
         },
-        "revoke" if !arg.is_empty() => match s.revoke(arg) {
+        "revoke" if !arg.is_empty() => match store.revoke(arg) {
             Ok(()) => println!("{arg} n'a plus accès. Ses sons restent."),
             Err(e) => println!("Impossible : {}", e.message()),
         },
-        "users" => s
-            .users()
-            .for_each(|u| println!("{u}  ({} Mo)", s.used(Some(u)).div_ceil(1024 * 1024))),
+        "users" => {
+            for u in store.users() {
+                println!("{u}  ({} Mo)", store.used(Some(&u)).div_ceil(1024 * 1024));
+            }
+        }
         "list" => {
-            for x in s.list("", "") {
+            for x in store.list("", "") {
                 println!("{}  {}  ({})", x.id, x.title, x.author);
             }
         }
-        "remove" if !arg.is_empty() => match s.remove(arg, None) {
+        "remove" if !arg.is_empty() => match store.remove(arg, None) {
             Ok(()) => println!("Son retiré."),
             Err(e) => println!("Impossible : {}", e.message()),
         },
@@ -216,20 +220,20 @@ fn env_or<T: std::str::FromStr>(name: &str, default: T) -> T {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let max_upload = env_or("MAX_UPLOAD_MB", 10usize) * 1024 * 1024;
     let max_storage = env_or("MAX_STORAGE_MB", 2048u64) * 1024 * 1024;
-    let max_friend = env_or("MAX_FRIEND_MB", 2048u64) * 1024 * 1024;
+    let max_friend = env_or("MAX_FRIEND_MB", 512u64) * 1024 * 1024;
     let dir: String = env_or("DATA_DIR", "data".into());
-    let store = Arc::new(Mutex::new(Store::open(
+    let store = Arc::new(Store::open(
         dir.into(),
         max_upload,
         max_storage,
         max_friend,
-    )?));
+    )?);
     let ip = env_or("BIND_IP", std::net::IpAddr::from([0, 0, 0, 0]));
     let address = SocketAddr::new(ip, env_or("SERVER_PORT", 8080));
     let listener = tokio::net::TcpListener::bind(address).await?;
     println!("Bruitage prêt sur {address}");
     println!("{HELP}");
-    if lock(&store).users().next().is_none() {
+    if store.users().is_empty() {
         println!("Personne n'a encore de code : tape « invite <ton nom> ».");
     }
 
@@ -260,6 +264,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_file_is_sent_whole_with_its_size() {
+        let path =
+            std::env::temp_dir().join(format!("bruitage-server-send-{}", std::process::id()));
+        let bytes: Vec<u8> = (0..3 * CHUNK_BYTES + 7).map(|i| i as u8).collect();
+        std::fs::write(&path, &bytes).unwrap();
+        let response = file("audio/ogg", path.clone()).await.unwrap();
+        assert_eq!(
+            response.headers()[header::CONTENT_LENGTH],
+            bytes.len().to_string()
+        );
+        assert_eq!(
+            response.headers()[header::X_CONTENT_TYPE_OPTIONS],
+            "nosniff"
+        );
+        let sent = axum::body::to_bytes(response.into_body(), usize::MAX).await;
+        assert_eq!(sent.unwrap(), bytes);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(file("audio/ogg", path).await.unwrap_err(), Error::NotFound);
+    }
 
     #[test]
     fn an_invitation_is_one_text() {
