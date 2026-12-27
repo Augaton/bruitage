@@ -16,8 +16,8 @@ use crate::filter::FilterAction;
 use crate::images;
 use crate::keys::format_accelerator;
 use crate::model::{
-    Action, Cable, Device, GlobalAction, Library, MAX_FADE, Mode, Profile, Sound, filter_message,
-    is_virtual_cable, resolve_device,
+    Action, Cable, Device, GlobalAction, Library, MAX_FADE, Mode, Profile, Sound, VoiceEffect,
+    filter_message, is_virtual_cable, resolve_device,
 };
 use crate::state::{Snapshot, lock};
 

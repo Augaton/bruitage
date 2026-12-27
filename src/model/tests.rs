@@ -652,6 +652,41 @@ fn one_key_cuts_every_microphone_and_brings_them_back() {
     assert!(s.toggle_mics().unwrap_err().contains("envoi"));
 }
 
+#[test]
+fn the_voice_changer_needs_the_filter_and_keeps_its_effect() {
+    let mut s = Settings::default();
+    assert!(s.toggle_voice().is_err() && !s.mix.voice_changer);
+    s.cable_device = Cable::Filter;
+    assert_eq!(s.voice_effect(), None);
+    s.mix.voice_effect = VoiceEffect::Radio;
+    s.mix.voice_amount = 80;
+    assert_eq!(s.toggle_voice(), Ok(true));
+    assert_eq!(s.voice_effect(), Some((VoiceEffect::Radio, 80)));
+    assert_eq!(s.toggle_voice(), Ok(false));
+    assert_eq!(s.voice_effect(), None);
+    s.mix.voice_changer = true;
+    s.cable_device = Cable::Off;
+    assert_eq!(s.voice_effect(), None);
+}
+
+#[test]
+fn the_voice_effect_is_read_back_and_a_wrong_one_is_the_default() {
+    for effect in VoiceEffect::ALL {
+        let mut lib = Library::default();
+        lib.settings.mix.voice_changer = true;
+        lib.settings.mix.voice_effect = effect;
+        lib.settings.mix.voice_amount = 73;
+        let read = normalize_library(&serde_json::to_value(&lib).unwrap());
+        assert_eq!(read.settings.mix, lib.settings.mix);
+    }
+    let read = normalize_library(&json!({
+        "settings": { "voiceChanger": 1, "voiceEffect": "alien", "voiceAmount": 900 }
+    }));
+    let mix = read.settings.mix;
+    assert!(!mix.voice_changer && mix.voice_amount <= 100);
+    assert_eq!(mix.voice_effect, VoiceEffect::Deep);
+}
+
 /// A library with sounds a, b, c, d and categories one (a, b) and two (b, c); d is in none.
 fn library_with_categories() -> Library {
     normalize_library(&json!({

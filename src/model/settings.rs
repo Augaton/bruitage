@@ -15,6 +15,7 @@ pub struct GlobalHotkeys {
     pub vol_down: Option<String>,
     pub toggle_app: Option<String>,
     pub toggle_mic: Option<String>,
+    pub toggle_voice: Option<String>,
     pub next_profile: Option<String>,
     pub toggle_hotkeys: Option<String>,
 }
@@ -27,18 +28,20 @@ pub enum GlobalAction {
     VolDown,
     ToggleApp,
     ToggleMic,
+    ToggleVoice,
     NextProfile,
     ToggleHotkeys,
 }
 
 impl GlobalAction {
-    pub const ALL: [GlobalAction; 8] = [
+    pub const ALL: [GlobalAction; 9] = [
         GlobalAction::StopAll,
         GlobalAction::PauseAll,
         GlobalAction::VolUp,
         GlobalAction::VolDown,
         GlobalAction::ToggleApp,
         GlobalAction::ToggleMic,
+        GlobalAction::ToggleVoice,
         GlobalAction::NextProfile,
         GlobalAction::ToggleHotkeys,
     ];
@@ -51,6 +54,7 @@ impl GlobalAction {
             GlobalAction::VolDown => "Baisser le volume des sons en cours",
             GlobalAction::ToggleApp => "Couper / reprendre l’appli rejouée",
             GlobalAction::ToggleMic => "Couper / reprendre mes micros",
+            GlobalAction::ToggleVoice => "Activer / couper le modificateur de voix",
             GlobalAction::NextProfile => "Passer au profil suivant",
             GlobalAction::ToggleHotkeys => "Suspendre / reprendre les raccourcis",
         }
@@ -66,6 +70,7 @@ impl GlobalHotkeys {
             GlobalAction::VolDown => &self.vol_down,
             GlobalAction::ToggleApp => &self.toggle_app,
             GlobalAction::ToggleMic => &self.toggle_mic,
+            GlobalAction::ToggleVoice => &self.toggle_voice,
             GlobalAction::NextProfile => &self.next_profile,
             GlobalAction::ToggleHotkeys => &self.toggle_hotkeys,
         }
@@ -79,9 +84,66 @@ impl GlobalHotkeys {
             GlobalAction::VolDown => &mut self.vol_down,
             GlobalAction::ToggleApp => &mut self.toggle_app,
             GlobalAction::ToggleMic => &mut self.toggle_mic,
+            GlobalAction::ToggleVoice => &mut self.toggle_voice,
             GlobalAction::NextProfile => &mut self.next_profile,
             GlobalAction::ToggleHotkeys => &mut self.toggle_hotkeys,
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VoiceEffect {
+    Deep,
+    High,
+    Robot,
+    Radio,
+    Echo,
+    Monster,
+}
+
+impl VoiceEffect {
+    pub const ALL: [VoiceEffect; 6] = [
+        VoiceEffect::Deep,
+        VoiceEffect::High,
+        VoiceEffect::Robot,
+        VoiceEffect::Radio,
+        VoiceEffect::Echo,
+        VoiceEffect::Monster,
+    ];
+
+    pub(super) fn parse(v: &Value) -> Option<VoiceEffect> {
+        Some(match v.as_str()? {
+            "deep" => VoiceEffect::Deep,
+            "high" => VoiceEffect::High,
+            "robot" => VoiceEffect::Robot,
+            "radio" => VoiceEffect::Radio,
+            "echo" => VoiceEffect::Echo,
+            "monster" => VoiceEffect::Monster,
+            _ => return None,
+        })
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            VoiceEffect::Deep => "Grave",
+            VoiceEffect::High => "Aiguë",
+            VoiceEffect::Robot => "Robot",
+            VoiceEffect::Radio => "Radio",
+            VoiceEffect::Echo => "Écho",
+            VoiceEffect::Monster => "Monstre",
+        }
+    }
+
+    pub fn code(self) -> u32 {
+        self as u32 + 1
+    }
+
+    pub fn shifts_pitch(self) -> bool {
+        matches!(
+            self,
+            VoiceEffect::Deep | VoiceEffect::High | VoiceEffect::Monster
+        )
     }
 }
 
@@ -291,6 +353,19 @@ impl Settings {
         }
         Ok((live, voice))
     }
+
+    pub fn voice_effect(&self) -> Option<(VoiceEffect, u8)> {
+        (self.cable_device == Cable::Filter && self.mix.voice_changer)
+            .then_some((self.mix.voice_effect, self.mix.voice_amount))
+    }
+
+    pub fn toggle_voice(&mut self) -> Result<bool, &'static str> {
+        if self.cable_device != Cable::Filter {
+            return Err("Le modificateur de voix ne marche qu’avec le filtre micro");
+        }
+        self.mix.voice_changer = !self.mix.voice_changer;
+        Ok(self.mix.voice_changer)
+    }
 }
 
 fn is_unset(c: &Cable) -> bool {
@@ -349,7 +424,10 @@ pub struct Mix {
     pub app_volume: f64, // the captured application, for the others
     pub mic_noise_suppression: bool,
     pub noise_strength: u8, // of that reduction: 0 soft, 1 medium, 2 strong
-    pub ducking: bool,      // lower what the others hear while you speak
+    pub voice_changer: bool,
+    pub voice_effect: VoiceEffect,
+    pub voice_amount: u8,
+    pub ducking: bool, // lower what the others hear while you speak
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub extra_mics: Vec<ExtraMic>, // at most MAX_EXTRA_MICS, each device once
 }
@@ -368,6 +446,9 @@ impl Default for Mix {
             app_volume: 1.0,
             mic_noise_suppression: false,
             noise_strength: 2,
+            voice_changer: false,
+            voice_effect: VoiceEffect::Deep,
+            voice_amount: 50,
             ducking: false,
             extra_mics: Vec::new(),
         }

@@ -15,10 +15,12 @@ enum : uint32_t {
   SPI_CAPACITY = 32768, // frames, a power of two (~680 ms)
   SPI_DENOISE = 1,      // flags: reduce the noise of the voice
   SPI_SOFTER_SHIFT = 1, // flags, 2 bits: 0 strongest, 1 medium, 2 soft (no gate)
+  SPI_EFFECT_SHIFT = 4,
+  SPI_AMOUNT_SHIFT = 8,
 };
 
 // Written in the DLL, so that the app can tell an older filter is installed (src/filter.rs).
-#define SPI_FILTER_MARK "bruitage-filtre-5"
+#define SPI_FILTER_MARK "bruitage-filtre-6"
 
 struct SpiRing {
   uint32_t magic, version, rate, channels, capacity, reserved[3];

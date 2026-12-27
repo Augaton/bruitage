@@ -20,7 +20,7 @@ use nnnoiseless::DenoiseState;
 
 use crate::model::{
     Cable, Device, FIRST_ADDED, FilterLive, MAX_EXTRA_MICS, MAX_OUTPUTS, Routes, Sends,
-    is_cable_capture, resolve_device,
+    VoiceEffect, is_cable_capture, resolve_device,
 };
 
 use super::decode::{self, Pcm, RATE};
@@ -485,6 +485,10 @@ impl Engine {
         let mut m = self.mixer();
         (m.denoise, m.strength) = (denoise.is_some(), denoise.unwrap_or(2));
         m.ducking = ducking;
+    }
+
+    pub fn set_voice_effect(&self, effect: Option<(VoiceEffect, u8)>) {
+        self.mixer().effect = effect;
     }
 
     /// A short sound in your headphones only, to confirm a hotkey.

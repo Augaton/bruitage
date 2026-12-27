@@ -14,6 +14,7 @@
 #include <vector>
 #include "apo_sdk.h"
 #include "shared.h"
+#include "voicefx.h"
 #include <timeapi.h>
 
 static int failures = 0;
@@ -203,6 +204,52 @@ static void analyse(const std::vector<float>& x, size_t skip, float rate, double
   *freq = crossings / 2.0 / (double(n) / rate);
 }
 
+static VoiceFx g_fx;
+
+static std::vector<float> transform(uint32_t effect, uint32_t amount, float rate, double freq) {
+  g_fx.prepare(rate);
+  std::vector<float> out;
+  size_t block = size_t(rate / 100), total = size_t(rate);
+  for (size_t i = 0; i < total; i++) {
+    if (i % block == 0) g_fx.begin(effect, amount);
+    out.push_back(g_fx.run(i < total * 3 / 4 ? float(0.5 * sin(2 * kPi * freq * double(i) / rate)) : 0.f));
+  }
+  return out;
+}
+
+static double frequency(const std::vector<float>& x, float rate) {
+  size_t from = x.size() / 4, to = x.size() * 7 / 10;
+  int crossings = 0;
+  for (size_t i = from + 1; i < to; i++) crossings += (x[i - 1] < 0) != (x[i] < 0);
+  return crossings / 2.0 / (double(to - from) / rate);
+}
+
+static void testEffects() {
+  for (float rate : {8000.f, 16000.f, 44100.f, 48000.f, 96000.f, 192000.f}) {
+    for (uint32_t effect = FX_DEEP; effect < FX_COUNT; effect++) {
+      for (uint32_t amount : {0u, 50u, 100u}) {
+        float peak = 0, tail = 0;
+        bool finite = true;
+        std::vector<float> out = transform(effect, amount, rate, 220);
+        for (size_t i = 0; i < out.size(); i++) {
+          finite = finite && isfinite(out[i]);
+          peak = fmaxf(peak, fabsf(out[i]));
+          if (i > out.size() * 9 / 10) tail = fmaxf(tail, fabsf(out[i]));
+        }
+        CHECK(finite && peak > 0.1f && peak < 2.f, "effet %u à %.0f Hz : crête %.3f", effect, rate, peak);
+        CHECK(effect == FX_ECHO || tail < 0.01f, "effet %u à %.0f Hz : fin %.3f", effect, rate, tail);
+      }
+    }
+    double deep = frequency(transform(FX_DEEP, 50, rate, 220), rate);
+    double high = frequency(transform(FX_HIGH, 50, rate, 220), rate);
+    CHECK(fabs(deep - 164.8) < 6 && fabs(high - 311.1) < 9, "hauteur à %.0f Hz : %.1f et %.1f", rate, deep, high);
+  }
+  g_fx.prepare(384000);
+  CHECK(!g_fx.begin(FX_DEEP, 50), "fréquence trop haute acceptée");
+  g_fx.prepare(48000);
+  CHECK(!g_fx.begin(FX_NONE, 50) && !g_fx.begin(FX_COUNT, 50), "effet inconnu accepté");
+}
+
 int main(int argc, char** argv) {
   std::string dir = argc > 1 ? argv[1] : ".";
   bool listen = argc > 4 && strcmp(argv[2], "--listen") == 0;
@@ -372,6 +419,24 @@ int main(int argc, char** argv) {
     CHECK(!r.out.empty() && wrongSamples == 0, "anneau abîmé : %zu échantillons faux", wrongSamples);
   }
   feeder.broken = false;
+
+  testEffects();
+  feeder.level = 0;
+  for (DWORD channels : {1, 2}) {
+    feeder.flags = (FX_ECHO << SPI_EFFECT_SHIFT) | (100 << SPI_AMOUNT_SHIFT);
+    r = run(factory, &feeder, channels, 48000, 0.25f, 1.0, 48000, true);
+    CHECK(r.maxOut > 0.4f, "écho absent : crête %.3f", r.maxOut);
+    if (channels == 2) CHECK(r.second == r.extra, "écho différent d'un canal à l'autre");
+    CHECK(fabs(voiceLevel() - 0.25f) < 0.01f, "niveau de la voix avec effet %.4f", voiceLevel());
+  }
+  feeder.level = 0.5f;
+  feeder.flags = (FX_DEEP << SPI_EFFECT_SHIFT) | (100 << SPI_AMOUNT_SHIFT);
+  r = run(factory, &feeder, 1, 48000, 0.f, 1.5, 48000, true);
+  analyse(r.extra, 48000 / 2, 48000, &rms, &freq, &jumps);
+  CHECK(fabs(rms - 0.3536) < 0.03 && fabs(freq - 1000) < 15 && jumps == 0, "son modifié par l'effet : %.3f %.0f Hz", rms, freq);
+  Sleep(400);
+  r = run(factory, &feeder, 1, 48000, 0.25f, 0.3, 48000, false);
+  CHECK(r.passthroughErrors == 0, "effet actif sans l'appli : %d échantillons", r.passthroughErrors);
 
   feeder.stop();
   printf("micro vu par l'appli :\n%s", feeder.output.c_str());
