@@ -48,6 +48,7 @@ static LONG g_objects = 0;
 static LONG g_locks = 0;
 
 static float clampSample(float x) { return x > 1.f ? 1.f : (x < -1.f ? -1.f : x); }
+static float finiteSample(float x) { return isfinite(x) ? x : 0.f; }
 
 static bool floatFormat(IAudioMediaType* type, UNCOMPRESSEDAUDIOFORMAT* f) {
   return type && SUCCEEDED(type->GetUncompressedAudioFormat(f)) && IsEqualGUID(f->guidFormatType, SUBTYPE_IEEE_FLOAT) &&
@@ -333,8 +334,8 @@ class Apo final : public IAudioProcessingObject,
       float t = float(pos_ - double(k));
       const float* a = &r->data[(k & mask) * SPI_CHANNELS];
       const float* b = &r->data[((k + 1) & mask) * SPI_CHANNELS];
-      float left = a[0] + (b[0] - a[0]) * t;
-      float right = a[1] + (b[1] - a[1]) * t;
+      float left = finiteSample(a[0] + (b[0] - a[0]) * t);
+      float right = finiteSample(a[1] + (b[1] - a[1]) * t);
       float* f = d + size_t(i) * channels_;
       if (channels_ == 1) {
         f[0] = clampSample(f[0] + 0.5f * (left + right));

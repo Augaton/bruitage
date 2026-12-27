@@ -65,10 +65,13 @@ struct Feeder {
   std::string output; // "LIVE <rate>" each time the reported rate changes
   uint32_t flags = 0;
   float level = 0.5f; // of the sine
+  bool broken = false;
   void write(const std::vector<float>& frames) {
     if (!ring) ring = spiOpenRing(&mapping, false);
     if (ring) __atomic_store_n(&ring->flags, flags, __ATOMIC_RELAXED);
     if (ring && spiReady(ring)) spiWrite(ring, frames.data(), uint32_t(frames.size() / SPI_CHANNELS));
+    if (ring && broken)
+      for (size_t i = 0; i < SPI_CAPACITY * SPI_CHANNELS; i++) ring->data[i] = i % 4 < 2 ? NAN : INFINITY;
   }
   void poll() {
     if (!ring || !spiReady(ring)) return;
@@ -359,6 +362,16 @@ int main(int argc, char** argv) {
   CHECK(voiceLevel() < 1e-6f, "les sons comptent comme la voix : %.4f", voiceLevel());
   run(factory, &feeder, 1, 48000, 0.25f, 0.5, 48000, true);
   CHECK(fabs(voiceLevel() - 0.25f) < 0.01f, "niveau de la voix %.4f", voiceLevel());
+
+  feeder.broken = true;
+  for (DWORD channels : {1, 2}) {
+    r = run(factory, &feeder, channels, 48000, 0.25f, 0.5, 48000, true);
+    size_t wrongSamples = 0;
+    for (float x : r.out) wrongSamples += x != 0.25f;
+    for (float x : r.second) wrongSamples += x != 0.f;
+    CHECK(!r.out.empty() && wrongSamples == 0, "anneau abîmé : %zu échantillons faux", wrongSamples);
+  }
+  feeder.broken = false;
 
   feeder.stop();
   printf("micro vu par l'appli :\n%s", feeder.output.c_str());
