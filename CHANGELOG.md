@@ -3,6 +3,15 @@
 Jusqu'à la 0.10.35, chaque push sur `main` publiait une Release : 0.3.8 était la huitième exécution
 de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un tag `v<version>`.
 
+## À venir
+
+- **Serveur : un envoi ne bloque plus les autres.** La liste et l'écoute répondent pendant qu'un son
+  s'écrit sur le disque.
+- **Serveur : bien moins de mémoire.** Un son part par petits morceaux, au lieu d'être chargé en entier
+  pour chaque ami qui le télécharge.
+- **Serveur : 512 Mo par ami si rien n'est réglé** (`MAX_FRIEND_MB`), au lieu des 2 Go de tout l'espace. Un
+  réglage déjà fait est gardé, comme les sons déjà envoyés.
+
 ## 0.14 — 24 décembre 2026
 
 Rien ne change par rapport à la 0.13.16. La 0.14 réunit ce que les versions 0.13.1 à 0.13.16, détaillées
