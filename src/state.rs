@@ -384,25 +384,31 @@ impl Core {
                 if !local {
                     self.look_at_talk_key();
                 }
-                // Auditions come at every handle let go: write only if there is something new.
-                let known = self.read(|l| {
-                    l.sound(&sound_id)
-                        .is_none_or(|s| s.duration == Some(duration))
-                });
-                if !(known && local) {
-                    self.edit(|lib| {
-                        if let Some(s) = lib.sound_mut(&sound_id) {
-                            s.plays += u64::from(!local); // an audition is not a play
-                            s.duration = Some(duration); // the file's own, its leading silence cut
-                        }
-                    });
-                    self.ask_save(if known { Save::Later } else { Save::Soon });
-                }
-                self.repaint();
+                self.note_play(&sound_id, duration, !local);
+            }
+            Event::Length { sound_id, duration } => {
+                self.note_play(&sound_id, Some(duration), false);
             }
             Event::Error(text) => self.toast(text, true),
             Event::Changed => self.repaint(),
         }
+    }
+
+    /// Counts a play, and keeps the length of the file, its leading silence cut.
+    fn note_play(&self, sound_id: &str, duration: Option<f64>, played: bool) {
+        // Auditions come at every handle let go: write only if there is something new.
+        let known = duration.is_none()
+            || self.read(|l| l.sound(sound_id).is_none_or(|s| s.duration == duration));
+        if played || !known {
+            self.edit(|lib| {
+                if let Some(s) = lib.sound_mut(sound_id) {
+                    s.plays += u64::from(played);
+                    s.duration = duration.or(s.duration);
+                }
+            });
+            self.ask_save(if known { Save::Later } else { Save::Soon });
+        }
+        self.repaint();
     }
 
     // ---------- Saving ----------
