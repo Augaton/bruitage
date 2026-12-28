@@ -33,7 +33,7 @@ pub(super) struct BusDsp {
 pub(super) struct Feed {
     pipe: Arc<MicPipe>,
     gain: f32,
-    buf: Vec<f32>,
+    buf: Vec<[f32; 2]>,
 }
 
 impl Feed {
@@ -51,19 +51,19 @@ impl Feed {
         if !self.pipe.active.load(Ordering::Relaxed) {
             return 0.0;
         }
-        self.buf.resize(frames, 0.0);
+        self.buf.resize(frames, [0.0; 2]);
         self.pipe.pull(&mut self.buf, rate);
-        let sum: f32 = self.buf.iter().map(|s| s * s).sum();
-        (sum / frames.max(1) as f32).sqrt()
+        let sum: f32 = self.buf.as_flattened().iter().map(|s| s * s).sum();
+        (sum / (2 * frames.max(1)) as f32).sqrt()
     }
 
     /// Adds what was pulled to the stereo `mix`.
     pub(super) fn add(&mut self, mix: &mut [f32], volume: f32, rate: u32) {
         let smooth = 1.0 - (-1.0 / (0.02 * rate as f32)).exp();
-        for (f, &s) in mix.as_chunks_mut::<2>().0.iter_mut().zip(&self.buf) {
+        for (f, s) in mix.as_chunks_mut::<2>().0.iter_mut().zip(&self.buf) {
             self.gain += (volume - self.gain) * smooth;
-            f[0] += s * self.gain;
-            f[1] += s * self.gain;
+            f[0] += s[0] * self.gain;
+            f[1] += s[1] * self.gain;
         }
     }
 }

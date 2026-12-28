@@ -507,7 +507,7 @@ fn apply(
 
 /// What the capture of an application hands its sound to, 48 kHz stereo.
 pub(super) fn app_input(sh: &Shared) -> impl FnMut(&[f32]) + Send + 'static {
-    let mut input = MicInput::new(RATE, 2, None, sh.app.clone());
+    let fan = sh.app.clone();
     let history = sh.history.clone();
     let mut last = Instant::now();
     move |data: &[f32]| {
@@ -521,7 +521,7 @@ pub(super) fn app_input(sh: &Shared) -> impl FnMut(&[f32]) + Send + 'static {
             remember(&mut h, data, HISTORY);
         }
         last = now;
-        input.push(data);
+        fan.push_stereo(data);
     }
 }
 

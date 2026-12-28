@@ -119,15 +119,18 @@ fn the_sounds_are_lowered_while_you_speak() {
 #[test]
 fn the_mic_pipe_primes_then_follows_the_writer() {
     let pipe = MicPipe::new(MIC_TARGET);
-    let mut out = vec![1f32; 480];
-    pipe.push(&[0.5; 480]);
+    let mut out = vec![[1f32; 2]; 480];
+    pipe.push([[0.5; 2]; 480].into_iter());
     pipe.pull(&mut out, RATE);
-    assert!(out.iter().all(|&s| s == 0.0), "not enough buffered yet");
-    pipe.push(&[0.5; 1440]);
+    assert!(
+        out.iter().all(|&s| s == [0.0; 2]),
+        "not enough buffered yet"
+    );
+    pipe.push([[0.5; 2]; 1440].into_iter());
     pipe.pull(&mut out, RATE);
-    assert!(out.iter().all(|&s| s == 0.5));
+    assert!(out.iter().all(|&s| s == [0.5; 2]));
     // A writer far ahead is cut back to the target latency.
-    pipe.push(&[0.25; 20000]);
+    pipe.push([[0.25; 2]; 20000].into_iter());
     assert!(lock(&pipe.buf).data.len() <= MIC_TARGET as usize + 1);
 }
 
@@ -147,7 +150,7 @@ fn mic_input_resamples_to_48k() {
             .data
             .iter()
             .skip(1)
-            .all(|&s| (s - 0.3).abs() < 1e-6)
+            .all(|s| s.iter().all(|s| (s - 0.3).abs() < 1e-6))
     );
 }
 
@@ -160,12 +163,12 @@ fn a_captured_application_is_added_at_its_own_volume() {
     feed.add(&mut mix, 1.0, RATE);
     assert!(mix.iter().all(|&s| s == 0.1), "nothing captured: untouched");
     pipe.reset(true);
-    pipe.push(&[0.5; 9600]);
+    pipe.push([[0.5; 2]; 9600].into_iter());
     for _ in 0..8 {
         mix.fill(0.1);
         feed.pull(480, RATE);
         feed.add(&mut mix, 0.5, RATE);
-        pipe.push(&[0.5; 480]);
+        pipe.push([[0.5; 2]; 480].into_iter());
     }
     assert!((mix[959] - 0.35).abs() < 1e-2, "{}", mix[959]);
 }
@@ -1150,4 +1153,22 @@ fn a_sound_that_cannot_start_says_why() {
     player.play();
     assert!(matches!(player.next(), Event::Error(_)));
     assert!(player.engine.active().is_empty());
+}
+
+#[test]
+fn a_captured_application_keeps_its_two_sides() {
+    let sh = Shared::new(Arc::new(|_| {}));
+    quiet_mixer(&sh, [true; BUSES]);
+    sh.app.reset(true);
+    let mut capture = app_input(&sh);
+    let mut theirs = BusDsp::new(CABLE, RATE, &sh, false);
+    let mut out = vec![0f32; 960];
+    for _ in 0..30 {
+        capture(&[0.3, 0.1].repeat(480));
+        theirs.render(&mut out, 2);
+    }
+    assert!((out[958] - 0.3).abs() < 1e-3, "left: {}", out[958]);
+    assert!((out[959] - 0.1).abs() < 1e-3, "right: {}", out[959]);
+    let level = (0.05f32).sqrt();
+    assert!((sh.app_level.peek() - level).abs() < 1e-3);
 }
