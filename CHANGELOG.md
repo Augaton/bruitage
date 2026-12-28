@@ -3,17 +3,13 @@
 Jusqu'à la 0.10.35, chaque push sur `main` publiait une Release : 0.3.8 était la huitième exécution
 de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un tag `v<version>`.
 
-## À venir
-
-- **Une page « Voix »**, dans le rail de gauche, avec une icône par voix.
-- **Douze nouveaux styles de voix**, trente-deux en tout, et les vingt premiers peaufinés.
-
-## 0.15.0-beta.1 — 27 décembre 2026
+## 0.15.0-beta.1 — 28 décembre 2026
 
 Version bêta : elle n'est pas proposée à ceux qui ont la version stable.
 
-- **Modificateur de voix**, avec le filtre micro : vingt styles (robot, démon, fantôme, mégaphone,
-  talkie-walkie, grotte…), avec leur intensité. Réglages, « Ma voix », « Modifier ma voix ». Un raccourci l'active ou le coupe. Il faut d'abord
+- **Modificateur de voix**, avec le filtre micro : trente-deux styles (robot, démon, fantôme, mégaphone,
+  talkie-walkie, grotte…), avec leur intensité. Une page « Voix », dans le rail de gauche,
+  avec une icône par voix. Un raccourci l'active ou le coupe. Il faut d'abord
   « Mettre à jour le filtre ».
 - **Serveur : un envoi ne bloque plus les autres.** La liste et l'écoute répondent pendant qu'un son
   s'écrit sur le disque.
