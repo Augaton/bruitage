@@ -263,6 +263,7 @@ impl Serialize for Cable {
 
 // ---------- Ids ----------
 
+#[cfg(windows)]
 pub fn new_id() -> String {
     // A random GUID, written like crypto.randomUUID().
     let g = unsafe { windows::Win32::System::Com::CoCreateGuid() }.unwrap_or_default();
@@ -270,5 +271,20 @@ pub fn new_id() -> String {
     format!(
         "{:08x}-{:04x}-{:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
         g.data1, g.data2, g.data3, d4[0], d4[1], d4[2], d4[3], d4[4], d4[5], d4[6], d4[7]
+    )
+}
+
+#[cfg(not(windows))]
+pub fn new_id() -> String {
+    use std::hash::{BuildHasher, RandomState};
+    let part = || RandomState::new().hash_one(0u8);
+    let (a, b) = (part(), part());
+    format!(
+        "{:08x}-{:04x}-4{:03x}-8{:03x}-{:012x}",
+        a >> 32,
+        (a >> 16) & 0xffff,
+        a & 0xfff,
+        b >> 52,
+        b & 0xffff_ffff_ffff
     )
 }

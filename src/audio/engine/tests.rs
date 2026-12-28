@@ -625,7 +625,7 @@ fn the_added_outputs_are_chosen_once_and_never_one_in_use() {
     let with = |slots: [Option<&str>; MAX_OUTPUTS]| {
         let mut c = config(&[], &[]);
         c.outputs = slots.map(|n| n.map(Device::named));
-        added_outputs(&c, &l, "Casque", &cable)
+        added_outputs(&c, &l, "Casque", Some(&cable))
     };
     let named = |a: Option<&str>, b: Option<&str>| [a.map(String::from), b.map(String::from)];
     assert_eq!(
@@ -662,65 +662,255 @@ fn a_source_is_captured_only_when_it_reaches_an_output_that_runs() {
     assert!(sends_to_a_running_output(&sh, stream));
 }
 
+/// Windows' part, played by the test: the devices there are, and those that refuse to open.
+#[derive(Default)]
+struct Stage {
+    lists: Lists,
+    refused: Vec<String>,
+    opened: Vec<String>,
+    looks: usize,
+    restless: bool, // the devices change at every look
+    panics: bool,
+    watched: bool,
+}
+
+#[derive(Clone, Default)]
+struct Fake(Arc<Mutex<Stage>>);
+
+impl Fake {
+    fn open(&self, name: &str) -> Result<Held, String> {
+        let mut stage = lock(&self.0);
+        stage.opened.push(name.to_string());
+        let (panics, refused) = (stage.panics, stage.refused.iter().any(|n| n == name));
+        drop(stage);
+        assert!(!panics, "a driver gone wrong");
+        if refused {
+            return Err("occupé".into());
+        }
+        Ok(Box::new(()))
+    }
+
+    fn opened(&self, name: &str) -> usize {
+        lock(&self.0).opened.iter().filter(|n| *n == name).count()
+    }
+}
+
+impl System for Fake {
+    fn lists(&mut self) -> Lists {
+        let mut stage = lock(&self.0);
+        stage.looks += 1;
+        let mut lists = stage.lists.clone();
+        if stage.restless {
+            lists.outputs.push(stage.looks.to_string());
+        }
+        lists
+    }
+
+    fn watch(&mut self, _: &Arc<AtomicBool>) -> bool {
+        lock(&self.0).watched
+    }
+
+    fn output(&mut self, name: &str, _: usize, _: &Shared) -> Result<Held, String> {
+        self.open(name)
+    }
+
+    fn filter(&mut self, _: &Shared) -> Held {
+        Box::new(())
+    }
+
+    fn input(&mut self, input: &Input, _: usize, _: &Shared) -> Result<Held, String> {
+        self.open(&input.0)
+    }
+
+    fn process(&mut self, _: &str, _: u32) -> u32 {
+        0
+    }
+
+    fn capture(&mut self, _: u32, _: &Shared) -> Result<Held, String> {
+        Ok(Box::new(()))
+    }
+}
+
+struct Running {
+    fake: Fake,
+    sh: Shared,
+    errors: Arc<Mutex<Vec<String>>>,
+    commands: Sender<Command>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Running {
+    fn start(stage: Stage) -> Running {
+        const QUICK: Pace = Pace {
+            tick: Duration::from_millis(5),
+            look: Duration::from_millis(10),
+            watched: Duration::from_secs(60),
+            retry: Duration::from_millis(20),
+        };
+        let errors = Arc::new(Mutex::new(Vec::new()));
+        let told = errors.clone();
+        let sh = Shared::new(Arc::new(move |e| {
+            if let Event::Error(text) = e {
+                lock(&told).push(text);
+            }
+        }));
+        let fake = Fake(Arc::new(Mutex::new(stage)));
+        let (commands, rx) = mpsc::channel();
+        let (mut system, shared) = (fake.clone(), sh.clone());
+        let thread = thread::spawn(move || control(&rx, &shared, &mut system, QUICK));
+        Running {
+            fake,
+            sh,
+            errors,
+            commands,
+            thread: Some(thread),
+        }
+    }
+
+    fn configure(&self, config: AudioConfig) {
+        let command = Command::Configure(Box::new(config));
+        self.commands.send(command).unwrap();
+    }
+
+    fn wait(&self, what: &str, until: impl Fn(&Running) -> bool) {
+        let done = (0..600).any(|_| {
+            thread::sleep(Duration::from_millis(5));
+            until(self)
+        });
+        assert!(done, "{what}");
+    }
+
+    fn errors(&self) -> usize {
+        lock(&self.errors).len()
+    }
+
+    fn running(&self) -> [bool; BUSES] {
+        lock(&self.sh.mixer).running
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.commands.send(Command::Quit);
+        let ended = self.thread.take().map(JoinHandle::join);
+        if !thread::panicking() {
+            assert!(matches!(ended, Some(Ok(()))), "the thread outlives it all");
+        }
+    }
+}
+
+fn named(names: &[&str]) -> Vec<String> {
+    names.iter().map(|n| n.to_string()).collect()
+}
+
+fn with_a_cable() -> (Stage, AudioConfig) {
+    let stage = Stage {
+        lists: Lists {
+            outputs: named(&["Casque", "Câble"]),
+            inputs: named(&["Principal", "Scène", "Invité"]),
+            default_out: "Casque".into(),
+            default_in: "Principal".into(),
+            ..Lists::default()
+        },
+        watched: true,
+        ..Stage::default()
+    };
+    let config = AudioConfig {
+        cable: Cable::Device(Device::named("Câble")),
+        ..config(&["Scène", "Invité"], &[])
+    };
+    (stage, config)
+}
+
 #[test]
 fn a_panic_closes_the_streams_says_so_once_and_waits_for_the_next_configuration() {
-    use std::sync::atomic::AtomicUsize;
-    let errors = Arc::new(AtomicUsize::new(0));
-    let counted = errors.clone();
-    let sh = Shared::new(Arc::new(move |e| {
-        if matches!(e, Event::Error(_)) {
-            counted.fetch_add(1, Ordering::SeqCst);
-        }
-    }));
-    let mixer = sh.mixer.clone();
-    let (tx, rx) = mpsc::channel();
-    let opened = Arc::new(AtomicUsize::new(0));
-    let count = opened.clone();
-    let looks = AtomicUsize::new(0);
-    let thread = thread::spawn(move || {
-        control(
-            &rx,
-            &sh,
-            Duration::from_millis(10),
-            // Devices that change at every look: left alone, each poll would open the streams.
-            || Lists {
-                outputs: vec![looks.fetch_add(1, Ordering::SeqCst).to_string()],
-                ..Lists::default()
-            },
-            |_, _, _| {
-                // The first opening gets an output running, then the driver panics.
-                if count.fetch_add(1, Ordering::SeqCst) == 0 {
-                    sh.set_running(MONITOR, true);
-                    panic!("a driver gone wrong");
-                }
-            },
-        );
-        sh
+    let (stage, config) = with_a_cable();
+    let run = Running::start(Stage {
+        restless: true,
+        watched: false,
+        ..stage
     });
-    let wait = |until: &dyn Fn() -> bool| {
-        (0..300).any(|_| {
-            thread::sleep(Duration::from_millis(10));
-            until()
-        })
-    };
-    tx.send(Command::Configure(Box::new(config(&[], &[]))))
-        .unwrap();
-    assert!(wait(&|| errors.load(Ordering::SeqCst) == 1), "said");
-    assert_eq!(lock(&mixer).running, [false; BUSES], "closed");
-    // Many polls go by, and the devices change at each one: nothing is opened again. Nor after
+    run.configure(config.clone());
+    run.wait("open", |r| r.running()[MONITOR]);
+    lock(&run.fake.0).panics = true;
+    run.sh.failed[MONITOR].store(true, Ordering::Relaxed);
+    run.wait("said", |r| r.errors() == 1);
+    assert_eq!(run.running(), [false; BUSES], "closed");
+    // Many ticks go by, and the devices change at each one: nothing is opened again. Nor after
     // a reset, which is not a configuration.
-    thread::sleep(Duration::from_millis(150));
-    tx.send(Command::Reset).unwrap();
+    let opened = run.fake.opened("Casque");
+    thread::sleep(Duration::from_millis(80));
+    run.commands.send(Command::Reset).unwrap();
+    thread::sleep(Duration::from_millis(40));
+    assert_eq!(run.fake.opened("Casque"), opened);
+    assert_eq!(run.errors(), 1, "once");
+    lock(&run.fake.0).panics = false;
+    run.configure(config);
+    run.wait("open again", |r| r.running()[MONITOR]);
+    assert_eq!(run.errors(), 1);
+}
+
+#[test]
+fn an_output_that_refuses_to_open_is_tried_again_until_it_does() {
+    let (stage, config) = with_a_cable();
+    let run = Running::start(Stage {
+        refused: named(&["Casque"]),
+        ..stage
+    });
+    run.configure(config);
+    run.wait("three tries", |r| r.fake.opened("Casque") >= 3);
+    assert_eq!(run.errors(), 1, "said once, not at every try");
+    assert!(!run.running()[MONITOR]);
+    assert_eq!(run.fake.opened("Câble"), 1, "the others are left alone");
+    lock(&run.fake.0).refused.clear();
+    run.wait("open at last", |r| r.running()[MONITOR]);
+    let opened = run.fake.opened("Casque");
     thread::sleep(Duration::from_millis(60));
-    assert_eq!(opened.load(Ordering::SeqCst), 1);
-    assert_eq!(errors.load(Ordering::SeqCst), 1, "once");
-    // The next configuration opens them again.
-    tx.send(Command::Configure(Box::new(config(&[], &[]))))
+    assert_eq!(run.fake.opened("Casque"), opened, "and left open");
+}
+
+#[test]
+fn an_added_microphone_that_fails_leaves_the_others_open() {
+    let (stage, config) = with_a_cable();
+    let run = Running::start(stage);
+    run.configure(config);
+    run.wait("open", |r| r.fake.opened("Invité") == 1);
+    run.sh.failed[FIRST_EXTRA].store(true, Ordering::Relaxed);
+    run.wait("open again", |r| r.fake.opened("Scène") == 2);
+    assert_eq!(run.fake.opened("Principal"), 1, "your voice is not cut");
+    assert_eq!(run.fake.opened("Invité"), 1);
+    assert_eq!(run.errors(), 0);
+}
+
+#[test]
+fn the_devices_are_not_listed_at_every_tick_when_windows_tells() {
+    let (stage, config) = with_a_cable();
+    let run = Running::start(stage);
+    run.configure(config);
+    run.wait("listed", |r| lock(&r.fake.0).looks > 0);
+    thread::sleep(Duration::from_millis(80));
+    assert_eq!(lock(&run.fake.0).looks, 1);
+}
+
+#[test]
+fn a_stream_that_keeps_failing_is_tried_less_and_less_often() {
+    let mut slot = Slot::<u8>::default();
+    let mut now = Instant::now();
+    let mut waits = Vec::new();
+    for _ in 0..8 {
+        slot.bring(Some(1), now, PACE, |_| {}, |_| Ok(Box::new(())))
+            .unwrap();
+        slot.failed(now, PACE, |_| {});
+        waits.push(slot.again.unwrap().duration_since(now).as_secs());
+        now = slot.again.unwrap();
+    }
+    assert_eq!(waits, [2, 4, 8, 16, 32, 64, 64, 64]);
+    // One that ran for a while is opened again at once.
+    slot.bring(Some(1), now, PACE, |_| {}, |_| Ok(Box::new(())))
         .unwrap();
-    assert!(wait(&|| opened.load(Ordering::SeqCst) >= 2));
-    tx.send(Command::Quit).unwrap();
-    thread.join().expect("the thread outlives the panic");
-    assert_eq!(errors.load(Ordering::SeqCst), 1);
+    now += Duration::from_secs(60);
+    slot.failed(now, PACE, |_| {});
+    assert!(slot.due(now));
 }
 
 // ---------- Decoding cache ----------

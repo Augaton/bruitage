@@ -2,18 +2,16 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io;
-use std::path::{Component, Path, PathBuf, Prefix};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use serde_json::Value;
 
+pub use crate::audio::decode::{AUDIO_EXT, is_audio_path};
 use crate::model::{Library, Saved, newer_writer, normalize_library};
 use crate::state::VERSION;
 use crate::winutil::{protect, today, unprotect, write_synced};
 
-pub const AUDIO_EXT: [&str; 10] = [
-    "mp3", "wav", "ogg", "oga", "opus", "m4a", "aac", "flac", "webm", "aiff",
-];
 const MAX_SCAN_FILES: usize = 5000;
 /// The days whose copy of the library is kept: the last ones Bruitage was used.
 const DAILY_COPIES: usize = 7;
@@ -304,18 +302,6 @@ pub fn read_text(path: &Path) -> io::Result<String> {
         .strip_prefix('\u{feff}')
         .map(str::to_string)
         .unwrap_or(text))
-}
-
-/// An audio file the app may open: on a drive (C:\...) or a network share (\\server\share\...),
-/// with an audio extension. Device paths (\\.\pipe\x.mp3, \\?\...) are refused: opening one
-/// from a crafted library could hang a thread or reach a device.
-pub fn is_audio_path(p: &Path) -> bool {
-    let local_or_share = matches!(p.components().next(), Some(Component::Prefix(px)) if matches!(px.kind(), Prefix::Disk(_) | Prefix::UNC(..)));
-    local_or_share
-        && p.is_absolute()
-        && p.extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| AUDIO_EXT.contains(&e.to_lowercase().as_str()))
 }
 
 /// The ids, among (id, path) pairs, of the sounds whose file is not there: a path the app would

@@ -18,7 +18,9 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|e| e == "msvc") {
         println!("cargo::rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
     }
-    windows_resources();
+    if env::var("CARGO_CFG_WINDOWS").is_ok() {
+        windows_resources();
+    }
 }
 
 /// Properties > Details, Task Manager and the taskbar read these from the exe; without them an
