@@ -537,6 +537,7 @@ impl Engine {
             }
             Ok(None) => false,
             Err(e) => {
+                crate::journal::note(format!("lecture impossible : {e}"));
                 self.shared
                     .error(format!("Lecture impossible de « {} » : {e}", req.title));
                 false

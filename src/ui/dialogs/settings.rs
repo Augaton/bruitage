@@ -17,7 +17,7 @@ impl App {
         let mut hotkeys_off = self.core.hotkeys_off();
         let mut flip_hotkeys = false;
         let (mut find, mut install) = (false, false);
-        let mut check = false;
+        let (mut check, mut diagnostic) = (false, false);
         let (mut export, mut import) = (false, false);
         let (filter_status, busy) = {
             let f = lock(&self.core.filter);
@@ -296,6 +296,10 @@ impl App {
                             check = ui.add_enabled(!checking, Button::new(text)).clicked();
                         }
                     }
+                    rule(ui);
+                    ui.label(RichText::new("Un problème ?").family(strong()).color(TEXT));
+                    hint(ui, "Copie l’état de l’audio et les dernières erreurs, à coller dans ton message. Il contient le nom de tes appareils audio, mais ni tes sons, ni ton invitation.");
+                    diagnostic = ui.button("Copier le diagnostic").clicked();
                 });
                 ui.add_space(4.0);
             });
@@ -331,6 +335,10 @@ impl App {
                 let core = self.core.clone();
                 std::thread::spawn(move || core.refresh_filter());
             }
+        }
+        if diagnostic {
+            ctx.copy_text(self.core.diagnostic());
+            self.core.toast("Diagnostic copié", false);
         }
         if let Some(target) = capture {
             self.settings_error = None;

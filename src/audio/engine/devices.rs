@@ -278,6 +278,7 @@ pub(super) fn control(rx: &Receiver<Command>, sh: &Shared, system: &mut impl Sys
             let mut failed = false;
             for (at, flag) in sh.failed.iter().enumerate() {
                 if flag.swap(false, Ordering::Relaxed) {
+                    crate::journal::note(format!("flux {at} perdu"));
                     out.failed(at, now, pace, sh);
                     failed = true;
                 }
@@ -292,6 +293,13 @@ pub(super) fn control(rx: &Receiver<Command>, sh: &Shared, system: &mut impl Sys
                 let lists = system.lists();
                 listed = Some(now);
                 changed = lists != known;
+                if changed {
+                    crate::journal::note(format!(
+                        "appareils : {} sorties, {} micros",
+                        lists.outputs.len(),
+                        lists.inputs.len()
+                    ));
+                }
                 known = lists;
             }
             // The application closed, or was started again.

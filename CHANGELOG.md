@@ -20,6 +20,15 @@ de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un ta
   Réglages, « Mettre à jour le filtre ».
 - **Moins d'écritures sur le disque** : jouer un son ne réécrit plus la bibliothèque à chaque fois, et les
   images des sons retirés du serveur sont effacées.
+- **Les sons longs partent tout de suite**, sans attendre que tout le fichier soit décodé.
+- **Corrigé : un double appui pendant qu'un son se charge ne le lance plus deux fois.** Il redémarre ou
+  s'arrête, selon ton réglage.
+- **Un fichier modifié sur le disque est relu** sans redémarrer Bruitage : passe la souris dessus, ou
+  joue-le une fois.
+- **Une sortie ou un micro occupé est réessayé tout seul**, et un micro ajouté qui lâche ne coupe plus ta voix.
+- **L'appli rejouée garde sa stéréo.**
+- **Copier le diagnostic**, en bas des réglages : l'état de l'audio et les dernières erreurs, à joindre à un
+  rapport de bug.
 
 ## 0.14 — 24 décembre 2026
 

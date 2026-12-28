@@ -214,6 +214,10 @@ impl Core {
         thread::spawn(move || {
             let result = filter::run(action);
             lock(&core.filter).busy = false;
+            journal::note(format!(
+                "filtre micro, {action:?} : {}",
+                if result.ok { "fait" } else { &result.error }
+            ));
             if result.ok {
                 lock(&core.filter).status = Some(result);
                 core.toast(
