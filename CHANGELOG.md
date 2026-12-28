@@ -3,7 +3,9 @@
 Jusqu'à la 0.10.35, chaque push sur `main` publiait une Release : 0.3.8 était la huitième exécution
 de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un tag `v<version>`.
 
-## À venir
+## 0.15.0-beta.2 — 28 décembre 2026
+
+Version bêta, avec tout ce que contient la 0.15.0-beta.1.
 
 - **Les sons longs partent tout de suite**, sans attendre que tout le fichier soit décodé.
 - **Corrigé : un double appui pendant qu'un son se charge ne le lance plus deux fois.** Il redémarre ou
