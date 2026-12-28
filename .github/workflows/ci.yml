@@ -157,4 +157,12 @@ jobs:
             $kind = @('--prerelease', '--latest=false')
             $notes = "Version bêta, pour essayer avant tout le monde. Bruitage ne la propose pas aux utilisateurs de la version stable.`n`n$notes"
           }
-          gh release create "v$v" "Bruitage-$v.exe" bruitage-server-linux-x86_64 --verify-tag --title "Bruitage $v" --notes $notes --generate-notes @kind
+          $files = "Bruitage-$v.exe", 'bruitage-server-linux-x86_64'
+          gh release view "v$v" --json tagName
+          if ($LASTEXITCODE -eq 0) {
+            gh release edit "v$v" --title "Bruitage $v" --notes $notes @kind
+            if ($LASTEXITCODE -ne 0) { throw 'Release impossible à modifier' }
+            gh release upload "v$v" @files --clobber
+          } else {
+            gh release create "v$v" @files --verify-tag --title "Bruitage $v" --notes $notes --generate-notes @kind
+          }

@@ -78,7 +78,8 @@ autre format, compile l'exe avec le numéro du tag (c'est lui que l'appli compar
 à jour, donc le tag doit dépasser la dernière Release), puis publie l'exe, le serveur, la somme SHA-256
 et une attestation de provenance. Un tag
 `v<majeur>.<mineur>.<correctif>-beta.<n>` publie une pre-release : l'appli ne la propose à personne, et
-ceux qui l'ont installée se voient proposer la version stable qui suit. Avant un tag, mets `version` de `Cargo.toml` au même
+ceux qui l'ont installée se voient proposer la version stable qui suit. Le tag peut aussi se créer avec une Release sur le
+site de GitHub : la CI y ajoute les fichiers. Avant un tag, mets `version` de `Cargo.toml` au même
 `<majeur>.<mineur>`, avec `Cargo.lock`, et note les changements dans le [CHANGELOG](CHANGELOG.md).
 
 Les actions de la CI sont épinglées à un commit (Dependabot propose les nouvelles) et cargo tourne
