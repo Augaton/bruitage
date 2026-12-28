@@ -311,7 +311,7 @@ impl Core {
         };
         for v in self
             .engine
-            .voices()
+            .active()
             .into_iter()
             .filter(|v| ids.contains(&v.sound_id))
         {

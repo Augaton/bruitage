@@ -38,6 +38,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, HRESULT, IUnknown, Interface, PCWSTR, Ref, implement};
 
 use super::decode::RATE;
+pub use crate::model::app_label as label;
 
 /// An application running now.
 #[derive(Clone, PartialEq, Debug)]
@@ -55,31 +56,6 @@ impl AppSource {
     pub fn label(&self) -> String {
         label(&self.exe)
     }
-}
-
-/// Programs whose exe is not what they are called.
-const NAMES: [(&str, &str); 6] = [
-    ("ms-teams", "Teams"),
-    ("msedge", "Edge"),
-    ("msedgewebview2", "Edge WebView2"),
-    ("obs64", "OBS Studio"),
-    ("steamwebhelper", "Steam"),
-    ("vlc", "VLC"),
-];
-
-/// "chrome.exe" -> "Chrome", "ms-teams.exe" -> "Teams".
-pub fn label(exe: &str) -> String {
-    let stem = match exe.len().checked_sub(4).and_then(|i| exe.get(i..)) {
-        Some(ext) if ext.eq_ignore_ascii_case(".exe") => &exe[..exe.len() - 4],
-        _ => exe,
-    };
-    if let Some((_, name)) = NAMES.iter().find(|(s, _)| s.eq_ignore_ascii_case(stem)) {
-        return (*name).to_string();
-    }
-    let mut chars = stem.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(chars).collect()
-    })
 }
 
 type Processes = HashMap<u32, (u32, String)>; // pid -> (parent pid, exe)

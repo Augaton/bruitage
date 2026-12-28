@@ -4,6 +4,7 @@ use super::*;
 
 /// Peak and gated RMS of the samples of a sound, given as they come (50 ms blocks, blocks quieter
 /// than -50 dBFS ignored, so silence around a short sound does not drag its loudness down).
+#[derive(Clone)]
 pub struct Loudness {
     block: usize, // samples of a block, every channel counted
     filled: usize,

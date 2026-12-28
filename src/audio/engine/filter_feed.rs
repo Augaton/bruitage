@@ -1,6 +1,7 @@
 // The feed of the microphone filter: the cable bus rendered on its own clock into the filter's ring.
 
 use super::*;
+use crate::audio::ring::{self, Ring};
 
 /// Renders the cable bus at 48 kHz on its own clock and writes it into the filter's ring.
 pub(super) struct FilterFeed {

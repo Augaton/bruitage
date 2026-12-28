@@ -7,7 +7,7 @@ pub(super) const MIC_TARGET: f64 = 0.03 * RATE as f64; // buffered frames the re
 pub(super) const APP_TARGET: f64 = 0.06 * RATE as f64; // more margin: music shows every gap
 const MIC_MAX: usize = (0.2 * RATE as f64) as usize;
 
-/// Your voice or the captured application, mono at 48 kHz, from the capturing thread to the
+/// Your voice or the captured application, stereo at 48 kHz, from the capturing thread to the
 /// cable's.
 pub(super) struct MicPipe {
     pub(super) active: AtomicBool,
@@ -17,7 +17,7 @@ pub(super) struct MicPipe {
 
 #[derive(Default)]
 pub(super) struct MicBuf {
-    pub(super) data: VecDeque<f32>,
+    pub(super) data: VecDeque<[f32; 2]>,
     pos: f64,
     primed: bool, // enough buffered to start reading
 }
@@ -41,9 +41,9 @@ impl MicPipe {
         *lock(&self.buf) = MicBuf::default();
     }
 
-    pub(super) fn push(&self, samples: &[f32]) {
+    pub(super) fn push(&self, frames: impl Iterator<Item = [f32; 2]>) {
         let mut b = lock(&self.buf);
-        b.data.extend(samples);
+        b.data.extend(frames);
         if b.data.len() > MIC_MAX {
             let excess = b.data.len() - self.target as usize;
             b.data.drain(..excess);
@@ -53,11 +53,11 @@ impl MicPipe {
 
     /// Reads at `out_rate`, a little faster or slower to follow the drift between the
     /// microphone's clock and the output's.
-    pub(super) fn pull(&self, out: &mut [f32], out_rate: u32) {
+    pub(super) fn pull(&self, out: &mut [[f32; 2]], out_rate: u32) {
         let mut b = lock(&self.buf);
         let fill = b.data.len() as f64 - b.pos;
         if !b.primed && fill < self.target {
-            out.fill(0.0);
+            out.fill([0.0; 2]);
             return;
         }
         b.primed = true;
@@ -66,12 +66,13 @@ impl MicPipe {
         for o in out.iter_mut() {
             let i0 = b.pos as usize;
             if i0 + 1 >= b.data.len() {
-                *o = 0.0;
+                *o = [0.0; 2];
                 b.primed = false; // ran dry: wait for a fresh margin
                 continue;
             }
             let frac = (b.pos - i0 as f64) as f32;
-            *o = b.data[i0] + (b.data[i0 + 1] - b.data[i0]) * frac;
+            let (from, to) = (b.data[i0], b.data[i0 + 1]);
+            *o = std::array::from_fn(|c| from[c] + (to[c] - from[c]) * frac);
             b.pos += step;
         }
         let used = (b.pos as usize).min(b.data.len());
@@ -101,10 +102,19 @@ impl Fan {
         }
     }
 
-    pub(super) fn push(&self, samples: &[f32]) {
+    /// Adds a microphone's sound, the same on both sides.
+    pub(super) fn push(&self, mono: &[f32]) {
+        self.push_frames(mono.iter().map(|&s| [s, s]));
+    }
+
+    pub(super) fn push_stereo(&self, stereo: &[f32]) {
+        self.push_frames(stereo.as_chunks::<2>().0.iter().copied());
+    }
+
+    fn push_frames(&self, frames: impl Iterator<Item = [f32; 2]> + Clone) {
         for p in &self.pipes {
             if p.active.load(Ordering::Relaxed) {
-                p.push(samples);
+                p.push(frames.clone());
             }
         }
     }

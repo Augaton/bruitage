@@ -3,6 +3,18 @@
 Jusqu'à la 0.10.35, chaque push sur `main` publiait une Release : 0.3.8 était la huitième exécution
 de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un tag `v<version>`.
 
+## À venir
+
+- **Les sons longs partent tout de suite**, sans attendre que tout le fichier soit décodé.
+- **Corrigé : un double appui pendant qu'un son se charge ne le lance plus deux fois.** Il redémarre ou
+  s'arrête, selon ton réglage.
+- **Un fichier modifié sur le disque est relu** sans redémarrer Bruitage : passe la souris dessus, ou
+  joue-le une fois.
+- **Une sortie ou un micro occupé est réessayé tout seul**, et un micro ajouté qui lâche ne coupe plus ta voix.
+- **L'appli rejouée garde sa stéréo.**
+- **Copier le diagnostic**, en bas des réglages : l'état de l'audio et les dernières erreurs, à joindre à un
+  rapport de bug.
+
 ## 0.15.0-beta.1 — 28 décembre 2026
 
 Version bêta : elle n'est pas proposée à ceux qui ont la version stable.

@@ -3,38 +3,36 @@
 // cpal streams cannot leave the thread that made them, so one "audio" thread owns them all;
 // the rest of the app talks to it through a channel and to the voices through the mixer.
 // This file keeps the types the app sees, the cache, and `Engine` with what it shares with that
-// thread. `devices.rs` is the thread itself, `dsp.rs` what an output does to the sound,
+// thread. `devices.rs` is the thread itself, `system.rs` what it asks of Windows, `dsp.rs` what an output does to the sound,
 // `mic.rs` your voice and the captured application, `filter_feed.rs` the feed of the filter.
 
 use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{BufferSize, SampleFormat, StreamConfig};
 use nnnoiseless::DenoiseState;
 
 use crate::model::{
     Cable, Device, FIRST_ADDED, FilterLive, MAX_EXTRA_MICS, MAX_OUTPUTS, Routes, Sends,
-    VoiceEffect, is_cable_capture, resolve_device,
+    VoiceEffect, app_label, is_cable_capture, resolve_device,
 };
 
 use super::decode::{self, Pcm, RATE};
-use super::loopback;
-use super::mixer::{BUSES, CABLE, Levels, MONITOR, Mixer, STOP_FADE, Targets, VoiceInfo};
-use super::ring::{self, Ring};
+use super::mixer::{Active, BUSES, CABLE, Levels, MONITOR, Mixer, STOP_FADE, Targets, VoiceInfo};
 
 mod devices;
 mod dsp;
+#[cfg(windows)]
 mod filter_feed;
 mod mic;
+#[cfg(windows)]
+mod system;
 use devices::*;
 use dsp::*;
-use filter_feed::*;
 use mic::*;
 
 #[cfg(test)]
@@ -42,7 +40,6 @@ mod tests;
 
 const CACHE_LIMIT_BYTES: usize = 768 * 1024 * 1024; // decoded PCM is large: ~11 MB per minute
 const LIMIT: f32 = 0.708; // safety limiter threshold, -3 dBFS
-const POLL: Duration = Duration::from_secs(2); // device list check
 const FILTER_BLOCK: usize = 480; // 10 ms at 48 kHz
 const HISTORY_S: usize = 15; // of the captured application, kept in case you want it
 const HISTORY: usize = HISTORY_S * RATE as usize * 2; // stereo samples
@@ -50,8 +47,12 @@ const HISTORY: usize = HISTORY_S * RATE as usize * 2; // stereo samples
 pub enum Event {
     Started {
         sound_id: String,
-        duration: f64,
+        duration: Option<f64>, // None while the end of a long sound is being decoded
         local: bool,
+    },
+    Length {
+        sound_id: String,
+        duration: f64,
     },
     Error(String),
     Changed, // outputs, devices or the filter's state
@@ -111,16 +112,106 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 // ---------- Decoding cache ----------
 
-type Decoded = Arc<OnceLock<Result<Arc<Pcm>, String>>>;
+type Decoded = Result<Arc<Pcm>, String>;
+
+#[derive(Default)]
+enum Progress {
+    #[default]
+    Idle,
+    Running(Option<Arc<Pcm>>), // what can be played already
+    Over(Decoded),
+}
+
+/// What tells a file from the one that replaced it: when it was written, and its size.
+type Stamp = Option<(SystemTime, u64)>;
+
+fn stamp(path: &str) -> Stamp {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+/// The decoding of one file, done once for all those who wait for it.
+#[derive(Default)]
+struct Load {
+    progress: Mutex<Progress>,
+    news: Condvar,
+    stamp: OnceLock<Stamp>,
+}
+
+impl Load {
+    fn result(&self) -> Option<Decoded> {
+        match &*lock(&self.progress) {
+            Progress::Over(result) => Some(result.clone()),
+            _ => None,
+        }
+    }
+
+    fn tell(&self, progress: Progress) {
+        *lock(&self.progress) = progress;
+        self.news.notify_all();
+    }
+
+    fn idle(&self) -> bool {
+        matches!(*lock(&self.progress), Progress::Idle)
+    }
+
+    /// Decodes the file, or waits for whoever does.
+    fn run(&self, path: &str) -> Decoded {
+        {
+            let mut progress = lock(&self.progress);
+            if !matches!(*progress, Progress::Idle) {
+                drop(progress);
+                return self.wait(|p| match p {
+                    Progress::Over(result) => Some(result.clone()),
+                    _ => None,
+                });
+            }
+            *progress = Progress::Running(None);
+        }
+        let _ = self.stamp.set(stamp(path));
+        let result = decode::decode_live(path, |pcm| {
+            self.tell(Progress::Running(Some(pcm.clone())));
+        });
+        self.tell(Progress::Over(result.clone()));
+        result
+    }
+
+    /// Waits until the sound can be played from `start` seconds.
+    fn playable(&self, start: f64) -> Decoded {
+        let needed = (start * f64::from(RATE)) as usize + RATE as usize;
+        self.wait(|p| match p {
+            Progress::Over(result) => Some(result.clone()),
+            Progress::Running(Some(pcm)) if pcm.frames() >= needed => Some(Ok(pcm.clone())),
+            _ => None,
+        })
+    }
+
+    fn wait<R>(&self, ready: impl Fn(&Progress) -> Option<R>) -> R {
+        let mut progress = lock(&self.progress);
+        loop {
+            if let Some(r) = ready(&progress) {
+                return r;
+            }
+            progress = self.news.wait(progress).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    /// Whether the file is no longer the one that was decoded. One that cannot be read now keeps
+    /// its sound.
+    fn outdated(&self, path: &str) -> bool {
+        self.result().is_some()
+            && stamp(path).is_some_and(|now| self.stamp.get() != Some(&Some(now)))
+    }
+}
 
 #[derive(Default)]
 struct Cache {
-    entries: HashMap<String, (Decoded, u64)>, // path -> (result, last use)
+    entries: HashMap<String, (Arc<Load>, u64)>, // path -> (decoding, last use)
     tick: u64,
 }
 
 impl Cache {
-    fn get(&mut self, path: &str) -> Decoded {
+    fn get(&mut self, path: &str) -> Arc<Load> {
         self.tick += 1;
         let e = self.entries.entry(path.to_string()).or_default();
         e.1 = self.tick;
@@ -132,25 +223,62 @@ impl Cache {
     /// reference.
     fn settle(&mut self, limit: usize) {
         self.entries
-            .retain(|_, (cell, _)| !matches!(cell.get(), Some(Err(_))));
-        let size = |cell: &Decoded| match cell.get() {
-            Some(Ok(p)) => p.bytes(),
-            _ => 0, // still decoding
-        };
-        let mut total: usize = self.entries.values().map(|(c, _)| size(c)).sum();
-        let mut by_age: Vec<(u64, String)> = self
+            .retain(|_, (load, _)| !matches!(load.result(), Some(Err(_))));
+        let mut done: Vec<(u64, String, usize)> = self
             .entries
             .iter()
-            .filter(|(_, (c, _))| size(c) > 0)
-            .map(|(k, (_, t))| (*t, k.clone()))
+            .filter_map(|(path, (load, used))| {
+                let bytes = load.result()?.ok()?.bytes();
+                Some((*used, path.clone(), bytes))
+            })
             .collect();
-        by_age.sort();
-        for (_, path) in by_age {
+        done.sort_unstable();
+        let mut total: usize = done.iter().map(|(_, _, bytes)| bytes).sum();
+        for (_, path, bytes) in done {
             if total <= limit {
                 break;
             }
-            total -= size(&self.entries[&path].0);
+            total -= bytes;
             self.entries.remove(&path);
+        }
+    }
+}
+
+/// The files to decode ahead of time, one after the other.
+#[derive(Default)]
+struct Queue {
+    paths: Mutex<(VecDeque<String>, bool)>, // and whether the engine is gone
+    news: Condvar,
+}
+
+impl Queue {
+    fn push(&self, path: &str, first: bool) {
+        let mut q = lock(&self.paths);
+        if first {
+            q.0.retain(|p| p != path);
+            q.0.push_front(path.to_string());
+        } else if !q.0.iter().any(|p| p == path) {
+            q.0.push_back(path.to_string());
+        }
+        drop(q);
+        self.news.notify_one();
+    }
+
+    fn close(&self) {
+        lock(&self.paths).1 = true;
+        self.news.notify_one();
+    }
+
+    fn next(&self) -> Option<String> {
+        let mut q = lock(&self.paths);
+        loop {
+            if q.1 {
+                return None;
+            }
+            if let Some(path) = q.0.pop_front() {
+                return Some(path);
+            }
+            q = self.news.wait(q).unwrap_or_else(|e| e.into_inner());
         }
     }
 }
@@ -163,10 +291,12 @@ enum Command {
     Quit,
 }
 
-/// Where a stream error is reported: one flag per output (by its number), then the inputs.
-const MIC_FAILED: usize = BUSES;
-const APP_FAILED: usize = BUSES + 1;
-const FAILURES: usize = BUSES + 2;
+/// Where a stream error is reported: one flag per output (by its number), then one per source.
+const MIC: usize = BUSES;
+const LISTEN: usize = BUSES + 1;
+const APP: usize = BUSES + 2;
+const FIRST_EXTRA: usize = BUSES + 3;
+const FAILURES: usize = FIRST_EXTRA + MAX_EXTRA_MICS;
 
 /// A level (0..1) that the audio threads raise and the window reads: the highest one since the
 /// last read. A float that is not negative orders like its bits, which is what lets an atomic
@@ -202,7 +332,7 @@ struct Shared {
     levels: Arc<[Peak; BUSES]>,  // what left each output since last read
     filter_live: Arc<AtomicU32>, // 0 not loaded, 1 idle, else the microphone's rate
     status: Arc<Mutex<Status>>,
-    failed: [Arc<AtomicBool>; FAILURES], // each output's, the microphones', the application's
+    failed: [Arc<AtomicBool>; FAILURES], // each output's, each source's
     mic: Arc<Fan>,
     mic_level: Arc<Peak>, // the main microphone's level since last read
     extras: [Arc<Fan>; MAX_EXTRA_MICS], // the added microphones
@@ -250,25 +380,30 @@ pub struct Engine {
     shared: Shared,
     cache: Mutex<Cache>,
     commands: Sender<Command>,
-    preload: Sender<String>,
+    ahead: Arc<Queue>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Engine {
+    #[cfg(windows)]
     pub fn new(events: Events) -> Arc<Engine> {
+        Engine::with(events, system::Windows::new)
+    }
+
+    fn with<S: System>(events: Events, system: impl FnOnce() -> S + Send + 'static) -> Arc<Engine> {
         let shared = Shared::new(events);
         let (commands, rx) = mpsc::channel();
         let audio = shared.clone();
         let thread = thread::Builder::new()
             .name("audio".into())
-            .spawn(move || run(rx, audio))
+            .spawn(move || control(&rx, &audio, &mut system(), PACE))
             .expect("thread audio");
-        let (preload, preload_rx) = mpsc::channel::<String>();
+        let ahead = Arc::new(Queue::default());
         let engine = Arc::new(Engine {
             shared,
             cache: Mutex::default(),
             commands,
-            preload,
+            ahead: ahead.clone(),
             thread: Mutex::new(Some(thread)),
         });
         // Decodes ahead of time, one file after the other.
@@ -276,10 +411,9 @@ impl Engine {
         thread::Builder::new()
             .name("préchargement".into())
             .spawn(move || {
-                while let Ok(path) = preload_rx.recv() {
+                while let Some(path) = ahead.next() {
                     let Some(engine) = weak.upgrade() else { break };
-                    let cell = lock(&engine.cache).get(&path);
-                    let _ = engine.decode(&path, &cell);
+                    engine.refresh(&path);
                 }
             })
             .expect("thread préchargement");
@@ -313,32 +447,63 @@ impl Engine {
 
     // ---------- Voices ----------
 
-    /// Starts a voice once the file is decoded. Reports Event::Started or Event::Error.
+    /// Starts a voice once its file can be played: a long one while the rest is being decoded.
+    /// Reports Event::Started or Event::Error.
     pub fn play(self: &Arc<Self>, req: PlayRequest) {
-        let generation = self.mixer().generation;
-        let cell = lock(&self.cache).get(&req.path);
-        if let Some(result) = cell.get() {
-            self.start(req, result.clone(), generation);
+        let id = self.mixer().prepare(&req.sound_id, req.local);
+        let load = lock(&self.cache).get(&req.path);
+        if let Some(result) = load.result() {
+            // Played as it was, without waiting for the disk; the next time, as it is now.
+            self.ahead.push(&req.path, false);
+            self.start(&req, result, id);
             return;
         }
         let engine = self.clone();
         thread::spawn(move || {
-            let result = engine.decode(&req.path, &cell);
-            engine.start(req, result, generation);
+            if load.idle() {
+                let (engine, load, path) = (engine.clone(), load.clone(), req.path.clone());
+                thread::spawn(move || engine.decode(&path, &load));
+            }
+            let ready = load.playable(req.start);
+            let growing = matches!(&ready, Ok(pcm) if !pcm.complete());
+            if !engine.start(&req, ready, id) || !growing {
+                return;
+            }
+            match engine.decode(&req.path, &load) {
+                Ok(pcm) => (engine.shared.events)(Event::Length {
+                    sound_id: req.sound_id,
+                    duration: pcm.duration(),
+                }),
+                Err(e) => engine
+                    .shared
+                    .error(format!("Lecture interrompue de « {} » : {e}", req.title)),
+            }
         });
     }
 
-    fn decode(&self, path: &str, cell: &Decoded) -> Result<Arc<Pcm>, String> {
-        let result = cell
-            .get_or_init(|| decode::decode(path).map(Arc::new))
-            .clone();
+    fn decode(&self, path: &str, load: &Load) -> Decoded {
+        let result = load.run(path);
         lock(&self.cache).settle(CACHE_LIMIT_BYTES);
         result
     }
 
-    fn start(&self, req: PlayRequest, decoded: Result<Arc<Pcm>, String>, generation: u64) {
+    /// Decodes a file that is not, or that changed since.
+    fn refresh(&self, path: &str) {
+        let mut load = lock(&self.cache).get(path);
+        if load.outdated(path) {
+            let mut cache = lock(&self.cache);
+            cache.entries.remove(path);
+            load = cache.get(path);
+        }
+        let _ = self.decode(path, &load);
+    }
+
+    fn start(&self, req: &PlayRequest, decoded: Decoded, id: u64) -> bool {
+        if decoded.is_err() && !self.mixer().take_pending(id) {
+            return false; // stopped while the file was decoding
+        }
         let started = decoded.and_then(|pcm| {
-            let duration = pcm.duration();
+            let duration = pcm.complete().then(|| pcm.duration());
             let (id, retired) = {
                 let mut m = self.mixer();
                 let id = m.start(
@@ -347,7 +512,7 @@ impl Engine {
                     pcm,
                     req.volume,
                     req.rate,
-                    generation,
+                    Some(id),
                 );
                 if let Ok(Some(id)) = id {
                     m.trim(id, req.start, req.end);
@@ -362,15 +527,21 @@ impl Engine {
             Ok(id?.map(|_| duration))
         });
         match started {
-            Ok(Some(duration)) => (self.shared.events)(Event::Started {
-                sound_id: req.sound_id,
-                duration,
-                local: req.local,
-            }),
-            Ok(None) => {} // "stop all" while the file was decoding
-            Err(e) => self
-                .shared
-                .error(format!("Lecture impossible de « {} » : {e}", req.title)),
+            Ok(Some(duration)) => {
+                (self.shared.events)(Event::Started {
+                    sound_id: req.sound_id.clone(),
+                    duration,
+                    local: req.local,
+                });
+                true
+            }
+            Ok(None) => false,
+            Err(e) => {
+                crate::journal::note(format!("lecture impossible : {e}"));
+                self.shared
+                    .error(format!("Lecture impossible de « {} » : {e}", req.title));
+                false
+            }
         }
     }
 
@@ -402,7 +573,12 @@ impl Engine {
 
     /// Decodes in the background so the first play starts at once.
     pub fn preload(&self, path: &str) {
-        let _ = self.preload.send(path.to_string());
+        self.ahead.push(path, false);
+    }
+
+    /// The same, before all the others: this sound is about to be played.
+    pub fn preload_first(&self, path: &str) {
+        self.ahead.push(path, true);
     }
 
     pub fn forget(&self, path: &str) {
@@ -416,6 +592,11 @@ impl Engine {
         };
         drop(retired); // unlocked: see Mixer::take_retired
         voices
+    }
+
+    /// The sounds that play, and those asked for that are still being read.
+    pub fn active(&self) -> Vec<Active> {
+        self.mixer().active()
     }
 
     pub fn stop(&self, id: u64) {
@@ -550,5 +731,11 @@ impl Engine {
             1 => FilterLive::Idle,
             rate => FilterLive::Live(rate),
         }
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.ahead.close();
     }
 }

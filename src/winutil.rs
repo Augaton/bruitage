@@ -7,13 +7,14 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use windows::Wdk::System::SystemServices::RtlGetVersion;
 use windows::Win32::Foundation::{HLOCAL, LocalFree};
 use windows::Win32::Security::Cryptography::{
     BCRYPT_SHA256_ALG_HANDLE, BCryptHash, CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN,
     CryptProtectData, CryptUnprotectData,
 };
 use windows::Win32::System::SystemInformation::{
-    GetLocalTime, GetSystemDirectoryW, GetWindowsDirectoryW,
+    GetLocalTime, GetSystemDirectoryW, GetWindowsDirectoryW, OSVERSIONINFOW,
 };
 use windows::Win32::System::Threading::{
     GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
@@ -131,6 +132,24 @@ pub fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
 pub fn today() -> String {
     let now = unsafe { GetLocalTime() };
     format!("{:04}-{:02}-{:02}", now.wYear, now.wMonth, now.wDay)
+}
+
+pub fn now() -> String {
+    let now = unsafe { GetLocalTime() };
+    let time = (now.wHour, now.wMinute, now.wSecond);
+    format!("{} {:02}:{:02}:{:02}", today(), time.0, time.1, time.2)
+}
+
+pub fn windows_version() -> String {
+    let mut info = OSVERSIONINFOW {
+        dwOSVersionInfoSize: size_of::<OSVERSIONINFOW>() as u32,
+        ..Default::default()
+    };
+    if unsafe { RtlGetVersion(&mut info) }.is_err() {
+        return "Windows inconnu".into();
+    }
+    let name = if info.dwBuildNumber >= 22000 { 11 } else { 10 };
+    format!("Windows {name} ({})", info.dwBuildNumber)
 }
 
 /// For a thread that produces sound on time, as cpal does for its own: a game that takes the

@@ -7,7 +7,8 @@ du code.
 
 Ouvre une [issue](https://github.com/Augaton/bruitage/issues/new/choose) avec le modèle qui
 correspond. Pour un bug, donne la version de Bruitage (en bas des réglages), ta version de Windows,
-le mode d'envoi (filtre micro ou VB-Cable) et les étapes pour le reproduire.
+le mode d'envoi (filtre micro ou VB-Cable) et les étapes pour le reproduire. Joins le texte de
+« Copier le diagnostic », en bas des réglages.
 
 Une faille de sécurité ne va pas dans une issue publique : suis [SECURITY.md](SECURITY.md).
 
@@ -40,6 +41,9 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 native\bin\test_apo.exe native\bin    # si tu as touché au filtre (native\)
 ```
+
+Le décodage, le mixeur et la bibliothèque se testent aussi sous Linux, avec la même commande
+`cargo test`. Leur vitesse se mesure avec `cargo test --release speed -- --ignored --nocapture`.
 
 Et à la main : lance l'appli, et vérifie le changement dans la vraie fenêtre.
 

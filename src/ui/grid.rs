@@ -168,12 +168,14 @@ impl App {
         let now = ctx.input(|i| i.time);
         match &self.hover {
             Some((id, since)) if *id == sound.id => {
-                if now - since >= REST && self.warm.insert(sound.id.clone()) {
-                    self.core.engine.preload(&sound.path);
+                if now - since >= REST && self.warm.as_deref() != Some(id) {
+                    self.warm = Some(id.clone());
+                    self.core.engine.preload_first(&sound.path);
                 }
             }
             _ => {
                 self.hover = Some((sound.id.clone(), now));
+                self.warm = None;
                 ctx.request_repaint_after(Duration::from_secs_f64(REST));
             }
         }

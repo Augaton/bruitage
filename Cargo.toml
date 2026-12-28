@@ -6,19 +6,22 @@ description = "Soundboard polyphonique pour Windows : plusieurs sons à la fois,
 publish = false
 
 [dependencies]
-eframe = { version = "0.37", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow"] }
-winit = { version = "0.30", default-features = false } # eframe's own: for its hook on Windows messages
-cpal = "0.18"
 symphonia = { version = "0.6", features = ["all"] }
 symphonia-adapter-libopus = "0.3"
 rubato = "5"
 nnnoiseless = { version = "0.5", default-features = false } # no CLI: it pulled clap and atty
+serde = { version = "1", features = ["derive", "rc"] } # rc: the sounds of a library are Arc
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow"] }
+winit = { version = "0.30", default-features = false } # eframe's own: for its hook on Windows messages
+cpal = "0.18"
 rfd = "0.17"
 raw-window-handle = "0.6"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
-serde = { version = "1", features = ["derive", "rc"] } # rc: the sounds of a library are Arc
-serde_json = "1"
 windows = { version = "0.62", features = [
+  "Wdk_System_SystemServices",
   "Win32_Foundation",
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
@@ -41,7 +44,7 @@ windows = { version = "0.62", features = [
 ] }
 windows-core = "0.62" # what #[implement] expands to
 
-[dev-dependencies]
+[target.'cfg(windows)'.dev-dependencies]
 # Only a test of the installer reads a short path name (GetShortPathNameW): not worth the compile
 # time of this module in the exe.
 windows = { version = "0.62", features = ["Win32_Storage_FileSystem"] }
