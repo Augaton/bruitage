@@ -17,6 +17,9 @@ use symphonia::core::meta::MetadataOptions;
 use crate::model::{Loudness, normalize_gain};
 
 pub const RATE: u32 = 48000;
+pub const AUDIO_EXT: [&str; 10] = [
+    "mp3", "wav", "ogg", "oga", "opus", "m4a", "aac", "flac", "webm", "aiff",
+];
 const MAX_AUDIO_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_MINUTES: u64 = 20; // a small compressed file can unpack to hours: 230 MB at most
 const RATES: std::ops::RangeInclusive<u32> = 8000..=384_000;
@@ -137,6 +140,28 @@ fn to_i16(s: f32) -> i16 {
     (s.clamp(-1.0, 1.0) * 32767.0).round() as i16
 }
 
+/// An audio file the app may open: on a drive (C:\...) or a network share (\\server\share\...),
+/// with an audio extension. Device paths (\\.\pipe\x.mp3, \\?\...) are refused: opening one
+/// from a crafted library could hang a thread or reach a device.
+pub fn is_audio_path(p: &Path) -> bool {
+    local_or_share(p)
+        && p.is_absolute()
+        && p.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| AUDIO_EXT.contains(&e.to_lowercase().as_str()))
+}
+
+#[cfg(windows)]
+fn local_or_share(p: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    matches!(p.components().next(), Some(Component::Prefix(px)) if matches!(px.kind(), Prefix::Disk(_) | Prefix::UNC(..)))
+}
+
+#[cfg(not(windows))]
+fn local_or_share(_: &Path) -> bool {
+    true
+}
+
 /// Reads a whole audio file. A bug of the decoder on a damaged file is an error like any other: it
 /// must not take down the thread that asked (the audio control, the preloader, a download).
 pub fn decode(path: &str) -> Result<Pcm, String> {
@@ -144,7 +169,7 @@ pub fn decode(path: &str) -> Result<Pcm, String> {
 }
 
 fn read(path: &str) -> Result<Pcm, String> {
-    if !crate::store::is_audio_path(Path::new(path)) {
+    if !is_audio_path(Path::new(path)) {
         return Err("fichier audio refusé".into());
     }
     let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
@@ -576,7 +601,7 @@ mod tests {
     #[test]
     fn opus_is_decoded_and_its_silence_cut() {
         // 0.3 s of silence, then 1 s of 440 Hz, stereo, Ogg Opus.
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), r"\src\audio\testdata\tone.opus");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/audio/testdata/tone.opus");
         let pcm = decode(path).unwrap();
         assert!((pcm.duration() - 1.0).abs() < 0.02, "{} s", pcm.duration());
     }

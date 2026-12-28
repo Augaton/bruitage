@@ -1,5 +1,7 @@
 // The audio thread: it keeps the outputs and the microphones open as the configuration asks, and
-// reopens them when a device comes or goes.
+// reopens them when a device comes or goes. What it needs of Windows is behind `System`.
+
+use std::any::Any;
 
 use super::*;
 
@@ -12,121 +14,242 @@ pub(super) struct Lists {
     pub(super) cables_in: Vec<String>, // the capture sides of virtual cables, kept out of `inputs`
 }
 
-fn device_name(d: &cpal::Device) -> Option<String> {
-    d.description().ok().map(|x| x.name().to_string())
-}
-
-fn device_lists(host: &cpal::Host) -> Lists {
-    let names = |devices: Option<Vec<cpal::Device>>| {
-        devices
-            .unwrap_or_default()
-            .iter()
-            .filter_map(device_name)
-            .collect::<Vec<_>>()
-    };
-    let (cables_in, inputs) = names(host.input_devices().ok().map(Iterator::collect))
-        .into_iter()
-        .partition(|n| is_cable_capture(n));
-    Lists {
-        outputs: names(host.output_devices().ok().map(Iterator::collect)),
-        inputs,
-        cables_in,
-        default_out: host
-            .default_output_device()
-            .as_ref()
-            .and_then(device_name)
-            .unwrap_or_default(),
-        default_in: host
-            .default_input_device()
-            .as_ref()
-            .and_then(device_name)
-            .unwrap_or_default(),
-    }
-}
-
 #[derive(Clone, PartialEq, Debug)]
 pub(super) enum CableTarget {
-    Off,
     Filter,
     Device(String),
 }
 
-// Held for as long as the cable output runs: dropping it stops it.
-#[allow(dead_code)]
-enum CableOut {
-    Stream(cpal::Stream),
-    Filter(FilterFeed),
+/// An open stream, held for as long as it runs: dropping it stops it.
+pub(super) type Held = Box<dyn Any>;
+/// A microphone to open, and its noise reduction.
+pub(super) type Input = (String, Option<u8>);
+
+pub(super) trait System {
+    fn lists(&mut self) -> Lists;
+    /// Raises `moved` when a device comes or goes. False when Windows will not tell.
+    fn watch(&mut self, moved: &Arc<AtomicBool>) -> bool;
+    fn output(&mut self, name: &str, bus: usize, sh: &Shared) -> Result<Held, String>;
+    fn filter(&mut self, sh: &Shared) -> Held;
+    fn input(&mut self, input: &Input, at: usize, sh: &Shared) -> Result<Held, String>;
+    /// The process to capture for this application, 0 if there is none.
+    fn process(&mut self, exe: &str, held: u32) -> u32;
+    fn capture(&mut self, pid: u32, sh: &Shared) -> Result<Held, String>;
+}
+
+/// How often the audio thread looks at what may have changed.
+#[derive(Clone, Copy)]
+pub(super) struct Pace {
+    pub(super) tick: Duration, // the streams that failed, the retries that are due
+    pub(super) look: Duration, // the application captured, the devices if Windows says nothing
+    pub(super) watched: Duration, // the devices when Windows tells: only in case it did not
+    pub(super) retry: Duration, // before a first new try, then twice as long each time
+}
+
+pub(super) const PACE: Pace = Pace {
+    tick: Duration::from_millis(500),
+    look: Duration::from_secs(2),
+    watched: Duration::from_secs(30),
+    retry: Duration::from_secs(2),
+};
+const RETRIES_LONGER: u32 = 5;
+const STEADY: u32 = 5;
+
+pub(super) struct Slot<K> {
+    wanted: Option<K>,
+    held: Option<Held>,
+    opened: Option<Instant>,
+    pub(super) again: Option<Instant>,
+    tries: u32,
+}
+
+impl<K> Default for Slot<K> {
+    fn default() -> Slot<K> {
+        Slot {
+            wanted: None,
+            held: None,
+            opened: None,
+            again: None,
+            tries: 0,
+        }
+    }
+}
+
+impl<K: PartialEq> Slot<K> {
+    pub(super) fn due(&self, now: Instant) -> bool {
+        self.again.is_some_and(|at| at <= now)
+    }
+
+    fn try_later(&mut self, now: Instant, pace: Pace) {
+        self.again = Some(now + pace.retry * (1 << self.tries.min(RETRIES_LONGER)));
+        self.tries += 1;
+    }
+
+    fn close(&mut self, running: impl Fn(bool)) {
+        *self = Slot::default();
+        running(false);
+    }
+
+    pub(super) fn failed(&mut self, now: Instant, pace: Pace, running: impl Fn(bool)) {
+        if self.wanted.is_none() {
+            return;
+        }
+        self.held = None;
+        running(false);
+        let steady = |at: Instant| now.duration_since(at) >= pace.retry * STEADY;
+        if self.opened.take().is_some_and(steady) {
+            self.tries = 0;
+            self.again = Some(now);
+        } else {
+            self.try_later(now, pace);
+        }
+    }
+
+    /// Opens what is wanted, unless it is open already or waits for its next try. The error is
+    /// given once, not at every try.
+    pub(super) fn bring(
+        &mut self,
+        wanted: Option<K>,
+        now: Instant,
+        pace: Pace,
+        running: impl Fn(bool),
+        open: impl FnOnce(&K) -> Result<Held, String>,
+    ) -> Result<(), String> {
+        let same = self.wanted == wanted;
+        if same && !self.due(now) {
+            return Ok(());
+        }
+        if !same {
+            self.tries = 0;
+        }
+        (self.held, self.opened, self.again) = (None, None, None);
+        running(false);
+        self.wanted = wanted;
+        let Some(key) = &self.wanted else {
+            return Ok(());
+        };
+        match open(key) {
+            Ok(held) => {
+                self.held = Some(held);
+                self.opened = Some(now);
+                running(true);
+                Ok(())
+            }
+            Err(e) => {
+                let first = self.tries == 0;
+                self.try_later(now, pace);
+                if first { Err(e) } else { Ok(()) }
+            }
+        }
+    }
 }
 
 #[derive(Default)]
 pub(super) struct Outputs {
-    monitor: Option<String>, // device asked for, open or not
-    monitor_stream: Option<cpal::Stream>,
-    cable: Option<CableTarget>,
-    cable_out: Option<CableOut>,
-    added: [Option<String>; MAX_OUTPUTS], // the outputs added beside them: device asked for
-    added_streams: [Option<cpal::Stream>; MAX_OUTPUTS],
-    mic: Option<(String, Option<u8>)>, // device, noise suppression
-    listen: Option<String>,            // the device recorded back
-    listen_stream: Option<cpal::Stream>,
-    mic_stream: Option<cpal::Stream>,
-    extras: [Option<(String, Option<u8>)>; MAX_EXTRA_MICS], // opened beside it, and their noise reduction
-    extra_streams: [Option<cpal::Stream>; MAX_EXTRA_MICS],
-    app: Option<(String, u32)>, // exe, process id (0: not running), captured or not
-    app_capture: Option<loopback::Capture>,
+    monitor: Slot<String>,
+    cable: Slot<CableTarget>,
+    added: [Slot<String>; MAX_OUTPUTS],
+    mic: Slot<Input>,
+    listen: Slot<String>, // the device recorded back
+    extras: [Slot<Input>; MAX_EXTRA_MICS],
+    app: Slot<(String, u32)>, // exe, process id
 }
 
-/// The running process of the application asked for, 0 if there is none. The one already held
-/// is kept as long as it runs.
+impl Outputs {
+    /// When each stream that did not open is tried again.
+    fn retries(&mut self) -> impl Iterator<Item = &mut Instant> {
+        [
+            &mut self.monitor.again,
+            &mut self.cable.again,
+            &mut self.mic.again,
+            &mut self.listen.again,
+            &mut self.app.again,
+        ]
+        .into_iter()
+        .chain(self.added.iter_mut().map(|s| &mut s.again))
+        .chain(self.extras.iter_mut().map(|s| &mut s.again))
+        .flatten()
+    }
+
+    fn due(&mut self, now: Instant) -> bool {
+        self.retries().any(|at| *at <= now)
+    }
+
+    fn failed(&mut self, at: usize, now: Instant, pace: Pace, sh: &Shared) {
+        match at {
+            MONITOR => self.monitor.failed(now, pace, sh.bus(at)),
+            CABLE => self.cable.failed(now, pace, sh.bus(at)),
+            FIRST_ADDED..BUSES => self.added[at - FIRST_ADDED].failed(now, pace, sh.bus(at)),
+            MIC => self.mic.failed(now, pace, sh.source(at)),
+            LISTEN => self.listen.failed(now, pace, sh.source(at)),
+            APP => self.app.failed(now, pace, sh.source(at)),
+            _ => self.extras[at - FIRST_EXTRA].failed(now, pace, sh.source(at)),
+        }
+    }
+
+    fn filter_mode(&self) -> bool {
+        self.cable.wanted == Some(CableTarget::Filter)
+    }
+
+    /// The main microphone, when this app captures it (a virtual cable, voice mixed in).
+    fn main_mic(&self) -> Option<&str> {
+        self.mic.wanted.as_ref().map(|(name, _)| name.as_str())
+    }
+}
+
+impl Shared {
+    fn bus(&self, bus: usize) -> impl Fn(bool) {
+        move |on| self.set_running(bus, on)
+    }
+
+    fn source(&self, at: usize) -> impl Fn(bool) {
+        move |on| {
+            self.fan(at).reset(on);
+            // Never two applications in the same clip, and nothing held once it stops.
+            if at == APP && !on {
+                *lock(&self.history) = VecDeque::new();
+            }
+        }
+    }
+
+    pub(super) fn fan(&self, at: usize) -> &Arc<Fan> {
+        match at {
+            MIC => &self.mic,
+            LISTEN => &self.listen,
+            APP => &self.app,
+            _ => &self.extras[at - FIRST_EXTRA],
+        }
+    }
+}
+
+/// The application asked for and its process, None while it does not run.
 fn app_process(
-    config: Option<&AudioConfig>,
+    system: &mut impl System,
+    config: &AudioConfig,
     held: Option<&(String, u32)>,
 ) -> Option<(String, u32)> {
-    let exe = config?.app.as_ref()?;
-    if let Some((e, pid)) = held
-        && e == exe
-        && *pid != 0
-        && loopback::is_running(exe, *pid)
-    {
-        return Some((exe.clone(), *pid));
-    }
-    // Not before it plays: of two copies of a program, the silent one would be kept. Never the
-    // one that started this app: its tree holds this app's own sound.
-    let pid = loopback::playing(&loopback::list(), exe).unwrap_or(0);
-    Some((exe.clone(), pid))
+    let exe = config.app.as_ref()?;
+    let held = held.filter(|(e, _)| e == exe).map_or(0, |(_, pid)| *pid);
+    let pid = system.process(exe, held);
+    (pid != 0).then(|| (exe.clone(), pid))
 }
 
-pub(super) fn run(rx: Receiver<Command>, sh: Shared) {
-    let host = cpal::default_host();
-    control(
-        &rx,
-        &sh,
-        POLL,
-        || device_lists(&host),
-        |c, lists, out| apply(&host, c, lists, out, &sh),
-    );
-}
-
-/// What the audio thread does until it is told to quit: wait for a command, or `poll` long, and
-/// bring the open streams to what the configuration asks. `lists_now` reads the devices and
-/// `open` opens the streams: the two things that reach into the drivers.
+/// What the audio thread does until it is told to quit: wait for a command, or a tick, and bring
+/// the open streams to what the configuration asks.
 ///
-/// A panic in either would end the thread, close every stream and say nothing. It closes the
-/// streams instead, says so once, and waits: nothing is tried again, neither by the poll nor by
+/// A panic in a driver would end the thread, close every stream and say nothing. It closes the
+/// streams instead, says so once, and waits: nothing is tried again, neither by a tick nor by
 /// a device that comes or goes, until the next configuration.
-pub(super) fn control(
-    rx: &Receiver<Command>,
-    sh: &Shared,
-    poll: Duration,
-    mut lists_now: impl FnMut() -> Lists,
-    mut open: impl FnMut(&AudioConfig, &Lists, &mut Outputs),
-) {
+pub(super) fn control(rx: &Receiver<Command>, sh: &Shared, system: &mut impl System, pace: Pace) {
     let mut out = Outputs::default();
     let mut config: Option<AudioConfig> = None;
     let mut known = Lists::default();
+    let moved = Arc::new(AtomicBool::new(false));
+    let mut watched = false;
+    let (mut listed, mut app_seen) = (None::<Instant>, Instant::now());
     let mut broken = false;
     loop {
-        let command = rx.recv_timeout(poll);
+        let command = rx.recv_timeout(pace.tick);
         if broken && !matches!(command, Ok(Command::Configure(_))) {
             if matches!(
                 command,
@@ -138,7 +261,7 @@ pub(super) fn control(
         }
         broken = false;
         let quit = catch_unwind(AssertUnwindSafe(|| {
-            let lists = lists_now();
+            let mut asked = true;
             match command {
                 Ok(Command::Configure(c)) => config = Some(*c),
                 Ok(Command::Reset) => {
@@ -146,49 +269,48 @@ pub(super) fn control(
                     for bus in 0..BUSES {
                         sh.set_running(bus, false);
                     }
+                    listed = None;
                 }
                 Ok(Command::Quit) | Err(RecvTimeoutError::Disconnected) => return true,
-                Err(RecvTimeoutError::Timeout) => {
-                    // A stream that failed (device unplugged...) is rebuilt; so is anything whose
-                    // device came, went, or became the Windows default.
-                    let failed: Vec<bool> = sh
-                        .failed
-                        .iter()
-                        .map(|f| f.swap(false, Ordering::Relaxed))
-                        .collect();
-                    if failed[MONITOR] {
-                        out.monitor = None;
-                    }
-                    if failed[CABLE] {
-                        out.cable = None;
-                    }
-                    for (i, added) in out.added.iter_mut().enumerate() {
-                        if failed[FIRST_ADDED + i] {
-                            *added = None;
-                        }
-                    }
-                    if failed[MIC_FAILED] {
-                        out.listen = None;
-                        out.mic = None;
-                        out.extras = Default::default();
-                        out.extra_streams = Default::default();
-                        sh.extras.iter().for_each(|p| p.reset(false));
-                    }
-                    if failed[APP_FAILED] {
-                        out.app = None;
-                    }
-                    // The application closed, or was started again.
-                    let app_moved = config.as_ref().is_some_and(|c| {
-                        c.app.is_some() && sends_to_a_running_output(sh, c.routes.app)
-                    }) && app_process(config.as_ref(), out.app.as_ref()) != out.app;
-                    if lists == known && !failed.contains(&true) && !app_moved {
-                        return false;
-                    }
+                Err(RecvTimeoutError::Timeout) => asked = false,
+            }
+            let now = Instant::now();
+            let mut failed = false;
+            for (at, flag) in sh.failed.iter().enumerate() {
+                if flag.swap(false, Ordering::Relaxed) {
+                    out.failed(at, now, pace, sh);
+                    failed = true;
                 }
             }
-            known = lists;
+            if listed.is_none() {
+                watched = system.watch(&moved);
+            }
+            let every = if watched { pace.watched } else { pace.look };
+            let old = listed.is_none_or(|at| now.duration_since(at) >= every);
+            let mut changed = false;
+            if moved.swap(false, Ordering::Relaxed) || asked || failed || old {
+                let lists = system.lists();
+                listed = Some(now);
+                changed = lists != known;
+                known = lists;
+            }
+            // The application closed, or was started again.
+            let mut app_moved = false;
+            if let Some(c) = config.as_ref().filter(|c| c.app.is_some())
+                && now.duration_since(app_seen) >= pace.look
+                && sends_to_a_running_output(sh, c.routes.app)
+            {
+                app_seen = now;
+                app_moved = app_process(system, c, out.app.wanted.as_ref()) != out.app.wanted;
+            }
+            if asked || changed {
+                out.retries().for_each(|at| *at = now);
+            }
+            if !(asked || failed || changed || app_moved || out.due(now)) {
+                return false;
+            }
             if let Some(c) = &config {
-                open(c, &known, &mut out);
+                apply(system, c, &known, &mut out, sh, now, pace);
             }
             publish_status(sh, &known, &out, config.as_ref());
             false
@@ -224,10 +346,10 @@ fn publish_status(sh: &Shared, known: &Lists, out: &Outputs, config: Option<&Aud
         default_output: known.default_out.clone(),
         inputs: known.inputs.clone(),
         running: [false; BUSES],
-        mic: out.mic_stream.is_some(),
-        app: out.app_capture.is_some(),
+        mic: out.mic.held.is_some(),
+        app: out.app.held.is_some(),
         extra_choices: config.map_or_else(Vec::new, |c| {
-            extra_candidates(c, known, filter_mode(out), main_mic(out))
+            extra_candidates(c, known, out.filter_mode(), out.main_mic())
         }),
     };
     *lock(&sh.status) = status;
@@ -246,10 +368,10 @@ pub(super) fn added_outputs(
     c: &AudioConfig,
     l: &Lists,
     monitor: &str,
-    cable: &CableTarget,
+    cable: Option<&CableTarget>,
 ) -> [Option<String>; MAX_OUTPUTS] {
     let mut used = vec![monitor.to_string()];
-    if let CableTarget::Device(name) = cable {
+    if let Some(CableTarget::Device(name)) = cable {
         used.push(name.clone());
     }
     let mut outputs: [Option<String>; MAX_OUTPUTS] = Default::default();
@@ -267,72 +389,59 @@ pub(super) fn added_outputs(
     outputs
 }
 
-fn apply(host: &cpal::Host, c: &AudioConfig, l: &Lists, out: &mut Outputs, sh: &Shared) {
+fn apply(
+    system: &mut impl System,
+    c: &AudioConfig,
+    l: &Lists,
+    out: &mut Outputs,
+    sh: &Shared,
+    now: Instant,
+    pace: Pace,
+) {
+    let tell = |result: Result<(), String>, what: &str| {
+        if let Err(e) = result {
+            sh.error(format!("{what} : {e}"));
+        }
+    };
     // Monitor: the saved device, else the Windows default.
     let monitor = resolve_device(&l.outputs, &c.monitor)
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| l.default_out.clone());
-    if out.monitor.as_ref() != Some(&monitor) {
-        out.monitor_stream = None;
-        sh.set_running(MONITOR, false);
-        match open_output(host, &monitor, MONITOR, sh) {
-            Ok(s) => {
-                out.monitor_stream = Some(s);
-                sh.set_running(MONITOR, true);
-            }
-            Err(e) => sh.error(format!("Sortie casque inaccessible : {e}")),
-        }
-        out.monitor = Some(monitor.clone());
-    }
+    let opened = out
+        .monitor
+        .bring(Some(monitor.clone()), now, pace, sh.bus(MONITOR), |n| {
+            system.output(n, MONITOR, sh)
+        });
+    tell(opened, "Sortie casque inaccessible");
 
     let cable = match &c.cable {
-        Cable::Filter => CableTarget::Filter,
+        Cable::Filter => Some(CableTarget::Filter),
         Cable::Device(d) => resolve_device(&l.outputs, d)
             .filter(|n| !n.is_empty())
-            .map_or(CableTarget::Off, CableTarget::Device),
-        Cable::Off | Cable::Unset => CableTarget::Off,
+            .map(CableTarget::Device),
+        Cable::Off | Cable::Unset => None,
     };
-    if out.cable.as_ref() != Some(&cable) {
-        out.mic_stream = None;
-        out.mic = None;
-        out.cable_out = None;
-        sh.set_running(CABLE, false);
-        match &cable {
-            CableTarget::Off => {}
-            CableTarget::Filter => {
-                out.cable_out = Some(CableOut::Filter(FilterFeed::start(sh)));
-                sh.set_running(CABLE, true);
-            }
-            CableTarget::Device(name) => match open_output(host, name, CABLE, sh) {
-                Ok(s) => {
-                    out.cable_out = Some(CableOut::Stream(s));
-                    sh.set_running(CABLE, true);
-                }
-                Err(e) => sh.error(format!("Envoi aux autres impossible : {e}")),
-            },
-        }
-        out.cable = Some(cable.clone());
+    if out.cable.wanted != cable {
+        out.mic.close(sh.source(MIC));
     }
+    let opened = out.cable.bring(
+        cable.clone(),
+        now,
+        pace,
+        sh.bus(CABLE),
+        |target| match target {
+            CableTarget::Filter => Ok(system.filter(sh)),
+            CableTarget::Device(name) => system.output(name, CABLE, sh),
+        },
+    );
+    tell(opened, "Envoi aux autres impossible");
 
     // The outputs added beside them: a stream, speakers.
-    let added = added_outputs(c, l, &monitor, &cable);
-    for (i, name) in added.into_iter().enumerate() {
-        if out.added[i] == name {
-            continue;
-        }
+    let added = added_outputs(c, l, &monitor, cable.as_ref());
+    for (i, (slot, name)) in out.added.iter_mut().zip(added).enumerate() {
         let bus = FIRST_ADDED + i;
-        out.added_streams[i] = None;
-        sh.set_running(bus, false);
-        if let Some(n) = &name {
-            match open_output(host, n, bus, sh) {
-                Ok(s) => {
-                    out.added_streams[i] = Some(s);
-                    sh.set_running(bus, true);
-                }
-                Err(e) => sh.error(format!("Sortie {} inaccessible : {e}", i + 3)),
-            }
-        }
-        out.added[i] = name;
+        let opened = slot.bring(name, now, pace, sh.bus(bus), |n| system.output(n, bus, sh));
+        tell(opened, &format!("Sortie {} inaccessible", i + 3));
     }
 
     // What is captured is opened only while it goes to an output that runs, so that Windows does
@@ -341,127 +450,79 @@ fn apply(host: &cpal::Host, c: &AudioConfig, l: &Lists, out: &mut Outputs, sh: &
 
     // Your voice joins the sounds. With the filter it already is the real microphone: capturing
     // it would loop the sounds.
-    let mic = (c.mic_enabled && !filter_mode(out) && goes(c.routes.voice)).then(|| {
+    let mic = (c.mic_enabled && !out.filter_mode() && goes(c.routes.voice)).then(|| {
         let name = resolve_device(&l.inputs, &c.mic)
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| l.default_in.clone());
         (name, c.noise_suppression)
     });
-    if out.mic != mic {
-        out.mic_stream = None;
-        sh.mic.reset(false);
-        if let Some((name, ns)) = &mic {
-            match open_mic(host, name, *ns, &sh.mic, sh) {
-                Ok(s) => {
-                    out.mic_stream = Some(s);
-                    sh.mic.reset(true);
-                }
-                Err(e) => sh.error(format!("Micro inaccessible : {e}")),
-            }
-        }
-        out.mic = mic;
-    }
+    let opened = out
+        .mic
+        .bring(mic, now, pace, sh.source(MIC), |i| system.input(i, MIC, sh));
+    tell(opened, "Micro inaccessible");
 
     // Other microphones, mixed in beside it, as long as there is somewhere to send them.
-    let mut wanted = extra_inputs(c, l, filter_mode(out), main_mic(out));
-    for (input, sends) in wanted.iter_mut().zip(c.routes.extras) {
-        if !goes(sends) {
-            *input = None;
-        }
-    }
-    for (i, input) in wanted.into_iter().enumerate() {
-        if out.extras[i] == input {
-            continue;
-        }
-        out.extra_streams[i] = None;
-        sh.extras[i].reset(false);
-        if let Some((n, noise)) = &input {
-            match open_mic(host, n, *noise, &sh.extras[i], sh) {
-                Ok(s) => {
-                    out.extra_streams[i] = Some(s);
-                    sh.extras[i].reset(true);
-                }
-                Err(e) => sh.error(format!("Micro « {n} » inaccessible : {e}")),
-            }
-        }
-        out.extras[i] = input;
+    let wanted = extra_inputs(c, l, out.filter_mode(), out.main_mic());
+    for (i, (slot, input)) in out.extras.iter_mut().zip(wanted).enumerate() {
+        let input = input.filter(|_| goes(c.routes.extras[i]));
+        let what = input
+            .as_ref()
+            .map_or_else(String::new, |(n, _)| format!("Micro « {n} » inaccessible"));
+        let at = FIRST_EXTRA + i;
+        let opened = slot.bring(input, now, pace, sh.source(at), |i| system.input(i, at, sh));
+        tell(opened, &what);
     }
 
     // What the others receive is what an application recording the microphone gets: with the
     // filter that microphone, with a virtual cable its other end.
-    let listen = c
-        .listen
-        .then(|| match (&out.cable_out, &out.cable) {
-            (Some(CableOut::Filter(_)), _) => Some(filtered_mic(&c.filtered, l)),
-            (Some(CableOut::Stream(_)), Some(CableTarget::Device(name))) => {
-                Some(other_end(name, &l.cables_in))
-            }
-            _ => None,
+    let listen = out
+        .cable
+        .wanted
+        .as_ref()
+        .filter(|_| c.listen && out.cable.held.is_some())
+        .map(|target| match target {
+            CableTarget::Filter => filtered_mic(&c.filtered, l),
+            CableTarget::Device(name) => other_end(name, &l.cables_in),
         })
-        .flatten()
         .filter(|name| !name.is_empty());
-    if out.listen != listen {
-        out.listen_stream = None;
-        sh.listen.reset(false);
-        if let Some(name) = &listen {
-            match open_mic(host, name, None, &sh.listen, sh) {
-                Ok(s) => {
-                    out.listen_stream = Some(s);
-                    sh.listen.reset(true);
-                }
-                Err(e) => sh.error(format!("Impossible de t’écouter : {e}")),
-            }
-        }
-        out.listen = listen;
-    }
+    let opened = out
+        .listen
+        .bring(listen, now, pace, sh.source(LISTEN), |name| {
+            system.input(&(name.clone(), None), LISTEN, sh)
+        });
+    tell(opened, "Impossible de t’écouter");
 
     // Only while it has somewhere to go.
-    let app = app_process(Some(c), out.app.as_ref()).filter(|_| goes(c.routes.app));
-    if out.app != app {
-        out.app_capture = None;
-        sh.app.reset(false);
-        // Never two applications in the same clip, and nothing held once it stops.
-        *lock(&sh.history) = VecDeque::new();
-        if let Some((exe, pid)) = app.as_ref().filter(|(_, pid)| *pid != 0) {
-            // Already 48 kHz stereo: only the mixing down of MicInput is used.
-            let mut input = MicInput::new(RATE, 2, None, sh.app.clone());
-            let history = sh.history.clone();
-            let mut last = Instant::now();
-            let push = move |data: &[f32]| {
-                let now = Instant::now();
-                {
-                    let mut h = lock(&history);
-                    let silence = silence_in(now - last, data.len());
-                    if silence > 0 && !h.is_empty() {
-                        remember(&mut h, &vec![0.0; silence], HISTORY);
-                    }
-                    remember(&mut h, data, HISTORY);
-                }
-                last = now;
-                input.push(data);
-            };
-            match loopback::start(*pid, push, sh.failed[APP_FAILED].clone()) {
-                Ok(capture) => {
-                    out.app_capture = Some(capture);
-                    sh.app.reset(true);
-                }
-                Err(e) => sh.error(format!(
-                    "Impossible de capter le son de {} : {e}",
-                    loopback::label(exe)
-                )),
+    let app = goes(c.routes.app)
+        .then(|| app_process(system, c, out.app.wanted.as_ref()))
+        .flatten();
+    let what = app.as_ref().map_or_else(String::new, |(exe, _)| {
+        format!("Impossible de capter le son de {}", app_label(exe))
+    });
+    let opened = out.app.bring(app, now, pace, sh.source(APP), |(_, pid)| {
+        system.capture(*pid, sh)
+    });
+    tell(opened, &what);
+}
+
+/// What the capture of an application hands its sound to, 48 kHz stereo.
+pub(super) fn app_input(sh: &Shared) -> impl FnMut(&[f32]) + Send + 'static {
+    let mut input = MicInput::new(RATE, 2, None, sh.app.clone());
+    let history = sh.history.clone();
+    let mut last = Instant::now();
+    move |data: &[f32]| {
+        let now = Instant::now();
+        {
+            let mut h = lock(&history);
+            let silence = silence_in(now - last, data.len());
+            if silence > 0 && !h.is_empty() {
+                remember(&mut h, &vec![0.0; silence], HISTORY);
             }
+            remember(&mut h, data, HISTORY);
         }
-        out.app = app;
+        last = now;
+        input.push(data);
     }
-}
-
-fn filter_mode(out: &Outputs) -> bool {
-    out.cable == Some(CableTarget::Filter)
-}
-
-/// The main microphone, when this app captures it (a virtual cable, voice mixed in).
-fn main_mic(out: &Outputs) -> Option<&str> {
-    out.mic.as_ref().map(|(name, _)| name.as_str())
 }
 
 /// The microphones that can be added: not the main one (captured already), and, with the
@@ -524,117 +585,4 @@ pub(super) fn other_end(output: &str, captures: &[String]) -> String {
         .or_else(|| captures.first())
         .cloned()
         .unwrap_or_default()
-}
-
-fn find_device(
-    devices: Result<impl Iterator<Item = cpal::Device>, cpal::Error>,
-    name: &str,
-) -> Result<cpal::Device, String> {
-    if name.is_empty() {
-        return Err("aucun périphérique".into());
-    }
-    devices
-        .map_err(|e| e.to_string())?
-        .find(|d| device_name(d).as_deref() == Some(name))
-        .ok_or_else(|| format!("« {name} » introuvable"))
-}
-
-fn open_output(
-    host: &cpal::Host,
-    name: &str,
-    bus: usize,
-    sh: &Shared,
-) -> Result<cpal::Stream, String> {
-    let device = find_device(host.output_devices(), name)?;
-    let make = |config: StreamConfig| {
-        let mut dsp = BusDsp::new(bus, config.sample_rate, sh, true);
-        let channels = usize::from(config.channels);
-        let failed = sh.failed[bus].clone();
-        device.build_output_stream::<f32, _, _>(
-            config,
-            {
-                let failed = failed.clone();
-                // A panic would silently kill the output: silence instead, and the stream is rebuilt.
-                move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
-                    if catch_unwind(AssertUnwindSafe(|| dsp.render(data, channels))).is_err() {
-                        data.fill(0.0);
-                        failed.store(true, Ordering::Relaxed);
-                    }
-                }
-            },
-            move |err| {
-                eprintln!("[audio] sortie {bus} : {err}");
-                failed.store(true, Ordering::Relaxed);
-            },
-            None,
-        )
-    };
-    // Windows converts 48 kHz stereo to whatever the device runs at; the device's own format
-    // is the fallback.
-    let stream = make(StreamConfig {
-        channels: 2,
-        sample_rate: RATE,
-        buffer_size: BufferSize::Default,
-    })
-    .or_else(|_| {
-        let d = device.default_output_config()?;
-        make(StreamConfig {
-            channels: d.channels(),
-            sample_rate: d.sample_rate(),
-            buffer_size: BufferSize::Default,
-        })
-    })
-    .map_err(|e| e.to_string())?;
-    stream.play().map_err(|e| e.to_string())?;
-    Ok(stream)
-}
-
-fn open_mic(
-    host: &cpal::Host,
-    name: &str,
-    noise_suppression: Option<u8>,
-    fan: &Arc<Fan>,
-    sh: &Shared,
-) -> Result<cpal::Stream, String> {
-    let device = find_device(host.input_devices(), name)?;
-    let config = device.default_input_config().map_err(|e| e.to_string())?;
-    let channels = usize::from(config.channels());
-    let mut mic = MicInput::new(
-        config.sample_rate(),
-        channels,
-        noise_suppression,
-        fan.clone(),
-    );
-    let failed = sh.failed[MIC_FAILED].clone();
-    let on_error = move |err| {
-        eprintln!("[audio] micro : {err}");
-        failed.store(true, Ordering::Relaxed);
-    };
-    let stream = match config.sample_format() {
-        SampleFormat::F32 => device.build_input_stream::<f32, _, _>(
-            config.config(),
-            move |data: &[f32], _: &cpal::InputCallbackInfo| {
-                let _ = catch_unwind(AssertUnwindSafe(|| mic.push(data)));
-            },
-            on_error,
-            None,
-        ),
-        SampleFormat::I16 => {
-            let mut buf = Vec::new();
-            device.build_input_stream::<i16, _, _>(
-                config.config(),
-                move |data: &[i16], _: &cpal::InputCallbackInfo| {
-                    buf.clear();
-                    buf.extend(data.iter().map(|&s| f32::from(s) / 32768.0));
-                    let _ = catch_unwind(AssertUnwindSafe(|| mic.push(&buf)));
-                },
-                on_error,
-                None,
-            )
-        }
-        other => return Err(format!("format {other:?} non pris en charge")),
-    }
-    .map_err(|e| e.to_string())?;
-    stream.play().map_err(|e| e.to_string())?;
-    Ok(stream)
 }

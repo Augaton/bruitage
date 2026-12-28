@@ -3,7 +3,7 @@
 // cpal streams cannot leave the thread that made them, so one "audio" thread owns them all;
 // the rest of the app talks to it through a channel and to the voices through the mixer.
 // This file keeps the types the app sees, the cache, and `Engine` with what it shares with that
-// thread. `devices.rs` is the thread itself, `dsp.rs` what an output does to the sound,
+// thread. `devices.rs` is the thread itself, `system.rs` what it asks of Windows, `dsp.rs` what an output does to the sound,
 // `mic.rs` your voice and the captured application, `filter_feed.rs` the feed of the filter.
 
 use std::collections::{HashMap, VecDeque};
@@ -14,27 +14,25 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{BufferSize, SampleFormat, StreamConfig};
 use nnnoiseless::DenoiseState;
 
 use crate::model::{
     Cable, Device, FIRST_ADDED, FilterLive, MAX_EXTRA_MICS, MAX_OUTPUTS, Routes, Sends,
-    VoiceEffect, is_cable_capture, resolve_device,
+    VoiceEffect, app_label, is_cable_capture, resolve_device,
 };
 
 use super::decode::{self, Pcm, RATE};
-use super::loopback;
 use super::mixer::{BUSES, CABLE, Levels, MONITOR, Mixer, STOP_FADE, Targets, VoiceInfo};
-use super::ring::{self, Ring};
 
 mod devices;
 mod dsp;
+#[cfg(windows)]
 mod filter_feed;
 mod mic;
+#[cfg(windows)]
+mod system;
 use devices::*;
 use dsp::*;
-use filter_feed::*;
 use mic::*;
 
 #[cfg(test)]
@@ -42,7 +40,6 @@ mod tests;
 
 const CACHE_LIMIT_BYTES: usize = 768 * 1024 * 1024; // decoded PCM is large: ~11 MB per minute
 const LIMIT: f32 = 0.708; // safety limiter threshold, -3 dBFS
-const POLL: Duration = Duration::from_secs(2); // device list check
 const FILTER_BLOCK: usize = 480; // 10 ms at 48 kHz
 const HISTORY_S: usize = 15; // of the captured application, kept in case you want it
 const HISTORY: usize = HISTORY_S * RATE as usize * 2; // stereo samples
@@ -163,10 +160,12 @@ enum Command {
     Quit,
 }
 
-/// Where a stream error is reported: one flag per output (by its number), then the inputs.
-const MIC_FAILED: usize = BUSES;
-const APP_FAILED: usize = BUSES + 1;
-const FAILURES: usize = BUSES + 2;
+/// Where a stream error is reported: one flag per output (by its number), then one per source.
+const MIC: usize = BUSES;
+const LISTEN: usize = BUSES + 1;
+const APP: usize = BUSES + 2;
+const FIRST_EXTRA: usize = BUSES + 3;
+const FAILURES: usize = FIRST_EXTRA + MAX_EXTRA_MICS;
 
 /// A level (0..1) that the audio threads raise and the window reads: the highest one since the
 /// last read. A float that is not negative orders like its bits, which is what lets an atomic
@@ -202,7 +201,7 @@ struct Shared {
     levels: Arc<[Peak; BUSES]>,  // what left each output since last read
     filter_live: Arc<AtomicU32>, // 0 not loaded, 1 idle, else the microphone's rate
     status: Arc<Mutex<Status>>,
-    failed: [Arc<AtomicBool>; FAILURES], // each output's, the microphones', the application's
+    failed: [Arc<AtomicBool>; FAILURES], // each output's, each source's
     mic: Arc<Fan>,
     mic_level: Arc<Peak>, // the main microphone's level since last read
     extras: [Arc<Fan>; MAX_EXTRA_MICS], // the added microphones
@@ -255,13 +254,18 @@ pub struct Engine {
 }
 
 impl Engine {
+    #[cfg(windows)]
     pub fn new(events: Events) -> Arc<Engine> {
+        Engine::with(events, system::Windows::new)
+    }
+
+    fn with<S: System>(events: Events, system: impl FnOnce() -> S + Send + 'static) -> Arc<Engine> {
         let shared = Shared::new(events);
         let (commands, rx) = mpsc::channel();
         let audio = shared.clone();
         let thread = thread::Builder::new()
             .name("audio".into())
-            .spawn(move || run(rx, audio))
+            .spawn(move || control(&rx, &audio, &mut system(), PACE))
             .expect("thread audio");
         let (preload, preload_rx) = mpsc::channel::<String>();
         let engine = Arc::new(Engine {
