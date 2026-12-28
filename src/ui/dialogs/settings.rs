@@ -165,34 +165,6 @@ impl App {
                         }
                     }
                     rule(ui);
-                    if filter {
-                        toggle_row(ui, &mut s.mix.voice_changer, "Modifier ma voix", "Les autres entendent ta voix transformée. Tes sons ne changent pas.");
-                        if s.mix.voice_changer {
-                            field_label(ui, "Style");
-                            combo("voice-effect").selected_text(s.mix.voice_effect.label()).width(ui.available_width()).show_ui(ui, |ui| {
-                                for group in VoiceGroup::ALL {
-                                    hint(ui, group.label());
-                                    for e in VoiceEffect::all().filter(|e| e.group() == group) {
-                                        ui.selectable_value(&mut s.mix.voice_effect, e, e.label());
-                                    }
-                                }
-                            });
-                            field_label(ui, "Intensité");
-                            let mut amount = f32::from(s.mix.voice_amount) / 100.0;
-                            let width = ui.available_width();
-                            if slider(ui, &mut amount, 0.0..=1.0, width, "Intensité de l’effet").changed() {
-                                s.mix.voice_amount = (amount * 100.0).round() as u8;
-                            }
-                            if filter_status.as_ref().is_some_and(|st| st.outdated) {
-                                hint(ui, "Mets d’abord le filtre à jour, plus haut.");
-                            } else if s.mix.voice_effect.delays_voice() {
-                                hint(ui, "Actif tant que Bruitage est ouvert. Jusqu’à 16 ms de retard en plus.");
-                            } else {
-                                hint(ui, "Actif tant que Bruitage est ouvert, sans retard en plus.");
-                            }
-                        }
-                        rule(ui);
-                    }
                     toggle_row(ui, &mut s.mix.ducking, "Baisser les sons et l’appli rejouée quand je parle", "");
                 });
 

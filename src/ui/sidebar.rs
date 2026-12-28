@@ -47,11 +47,17 @@ impl App {
                 Some(online).filter(|&n| n > 0),
             ),
             (View::Mixer, I_EQUALIZER, "Mixage", None),
+            (View::Voice, I_MIC, "Voix", None),
         ];
         for (view, icon, name, count) in places {
-            let detail = count.map(sounds).unwrap_or_default();
+            let effect = lib.settings.voice_effect().filter(|_| view == View::Voice);
+            let detail = match effect {
+                Some((effect, _)) => format!("{} : les autres l’entendent", effect.label()),
+                None => count.map(sounds).unwrap_or_default(),
+            };
             let selected = self.view == view;
-            if rail_tile(ui, Face::Icon(icon), name, &detail, selected, None).clicked() {
+            let badge = effect.map(|_| ACCENT);
+            if rail_tile(ui, Face::Icon(icon), name, &detail, selected, badge).clicked() {
                 if view == View::Online {
                     self.core.online_refresh();
                 }

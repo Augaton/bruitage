@@ -16,8 +16,8 @@ use crate::filter::FilterAction;
 use crate::images;
 use crate::keys::format_accelerator;
 use crate::model::{
-    Action, Cable, Device, GlobalAction, Library, MAX_FADE, Mode, Profile, Sound, VoiceEffect,
-    VoiceGroup, filter_message, is_virtual_cable, resolve_device,
+    Action, Cable, Device, GlobalAction, Library, MAX_FADE, Mode, Profile, Sound, filter_message,
+    is_virtual_cable, resolve_device,
 };
 use crate::state::{Snapshot, lock};
 
@@ -188,7 +188,12 @@ pub enum Confirm {
 
 const MODES: [Mode; 3] = [Mode::Overlap, Mode::Restart, Mode::Toggle];
 
-fn hotkey_button(ui: &mut Ui, hotkey: Option<&String>, capturing: bool, label: &str) -> bool {
+pub(super) fn hotkey_button(
+    ui: &mut Ui,
+    hotkey: Option<&String>,
+    capturing: bool,
+    label: &str,
+) -> bool {
     let text = if capturing {
         RichText::new("Appuie sur une touche…").color(ACCENT)
     } else if let Some(h) = hotkey {
