@@ -112,20 +112,36 @@ const fn style(
 
 use VoiceGroup::{Characters, Devices, Places};
 
-const STYLES: [Style; 20] = [
+const STYLES: [Style; 32] = [
     style(
         "deep",
         "Grave",
         Characters,
-        Fx { pitch: -2.0, ..DRY },
-        Fx { pitch: -8.0, ..DRY },
+        Fx {
+            pitch: -2.0,
+            gain: 1.02,
+            ..DRY
+        },
+        Fx {
+            pitch: -7.0,
+            gain: 1.05,
+            ..DRY
+        },
     ),
     style(
         "high",
         "Aiguë",
         Characters,
-        Fx { pitch: 2.0, ..DRY },
-        Fx { pitch: 10.0, ..DRY },
+        Fx {
+            pitch: 2.0,
+            gain: 0.98,
+            ..DRY
+        },
+        Fx {
+            pitch: 8.0,
+            gain: 0.95,
+            ..DRY
+        },
     ),
     style(
         "robot",
@@ -133,20 +149,22 @@ const STYLES: [Style; 20] = [
         Characters,
         Fx {
             ring_hz: 60.0,
-            ring: 0.35,
+            ring: 0.4,
             delay_ms: 8.0,
-            feedback: 0.3,
-            delay: 0.3,
-            gain: 1.3,
+            feedback: 0.35,
+            delay: 0.35,
+            drive: 1.0,
+            gain: 0.97,
             ..DRY
         },
         Fx {
             ring_hz: 60.0,
             ring: 1.0,
             delay_ms: 8.0,
-            feedback: 0.6,
-            delay: 0.6,
-            gain: 0.85,
+            feedback: 0.65,
+            delay: 0.65,
+            drive: 1.0,
+            gain: 0.66,
             ..DRY
         },
     ),
@@ -157,12 +175,16 @@ const STYLES: [Style; 20] = [
         Fx {
             pitch: -5.0,
             drive: 1.0,
+            gain: 0.75,
             ..DRY
         },
         Fx {
-            pitch: -12.0,
-            drive: 5.0,
-            gain: 1.15,
+            pitch: -11.0,
+            drive: 4.0,
+            delay_ms: 35.0,
+            feedback: 0.2,
+            delay: 0.25,
+            gain: 0.53,
             ..DRY
         },
     ),
@@ -173,18 +195,19 @@ const STYLES: [Style; 20] = [
         Fx {
             pitch: -4.0,
             high_cut: 6000.0,
-            delay_ms: 60.0,
+            delay_ms: 70.0,
             feedback: 0.1,
             delay: 0.15,
+            gain: 1.02,
             ..DRY
         },
         Fx {
-            pitch: -10.0,
-            high_cut: 3500.0,
-            delay_ms: 60.0,
-            feedback: 0.3,
-            delay: 0.35,
-            gain: 0.95,
+            pitch: -9.0,
+            high_cut: 3200.0,
+            delay_ms: 70.0,
+            feedback: 0.35,
+            delay: 0.45,
+            gain: 0.97,
             ..DRY
         },
     ),
@@ -197,18 +220,18 @@ const STYLES: [Style; 20] = [
             second_pitch: -8.0,
             second: 0.5,
             drive: 1.0,
-            gain: 0.9,
+            gain: 0.67,
             ..DRY
         },
         Fx {
-            pitch: -6.0,
+            pitch: -5.0,
             second_pitch: -12.0,
-            second: 1.0,
-            drive: 6.0,
+            second: 0.9,
+            drive: 4.0,
             delay_ms: 90.0,
             feedback: 0.3,
-            delay: 0.2,
-            gain: 0.85,
+            delay: 0.25,
+            gain: 0.42,
             ..DRY
         },
     ),
@@ -222,19 +245,20 @@ const STYLES: [Style; 20] = [
             vibrato: 0.2,
             low_cut: 200.0,
             delay_ms: 180.0,
-            feedback: 0.3,
-            delay: 0.3,
+            feedback: 0.35,
+            delay: 0.35,
+            gain: 1.05,
             ..DRY
         },
         Fx {
-            pitch: 4.0,
+            pitch: 3.0,
             vibrato_hz: 5.0,
-            vibrato: 0.9,
+            vibrato: 0.8,
             low_cut: 400.0,
             delay_ms: 180.0,
             feedback: 0.65,
-            delay: 0.6,
-            gain: 0.9,
+            delay: 0.75,
+            gain: 0.92,
             ..DRY
         },
     ),
@@ -245,19 +269,21 @@ const STYLES: [Style; 20] = [
         Fx {
             pitch: 3.0,
             ring_hz: 90.0,
-            ring: 0.15,
+            ring: 0.2,
             vibrato_hz: 7.0,
-            vibrato: 0.2,
-            gain: 1.15,
+            vibrato: 0.3,
+            drive: 1.0,
+            gain: 0.88,
             ..DRY
         },
         Fx {
-            pitch: 7.0,
-            ring_hz: 140.0,
-            ring: 0.6,
+            pitch: 6.0,
+            ring_hz: 130.0,
+            ring: 0.55,
             vibrato_hz: 7.0,
-            vibrato: 1.0,
-            gain: 1.4,
+            vibrato: 1.1,
+            drive: 1.5,
+            gain: 0.94,
             ..DRY
         },
     ),
@@ -269,16 +295,18 @@ const STYLES: [Style; 20] = [
             pitch: 5.0,
             ring_hz: 180.0,
             ring: 0.3,
-            low_cut: 300.0,
-            gain: 1.45,
+            low_cut: 250.0,
+            drive: 2.0,
+            gain: 0.91,
             ..DRY
         },
         Fx {
             pitch: 9.0,
-            ring_hz: 260.0,
-            ring: 0.9,
-            low_cut: 600.0,
-            gain: 1.25,
+            ring_hz: 240.0,
+            ring: 0.75,
+            low_cut: 450.0,
+            drive: 4.0,
+            gain: 0.75,
             ..DRY
         },
     ),
@@ -293,19 +321,21 @@ const STYLES: [Style; 20] = [
             delay_ms: 12.0,
             feedback: 0.3,
             delay: 0.3,
-            gain: 0.85,
+            drive: 1.0,
+            gain: 0.67,
             ..DRY
         },
         Fx {
             pitch: -3.0,
-            second_pitch: -10.0,
-            second: 0.8,
+            second_pitch: -9.0,
+            second: 0.7,
             ring_hz: 36.0,
-            ring: 0.4,
+            ring: 0.35,
             delay_ms: 12.0,
             feedback: 0.65,
             delay: 0.6,
-            gain: 0.85,
+            drive: 1.5,
+            gain: 0.62,
             ..DRY
         },
     ),
@@ -316,19 +346,21 @@ const STYLES: [Style; 20] = [
         Fx {
             pitch: -2.0,
             high_cut: 3500.0,
-            delay_ms: 10.0,
-            feedback: 0.15,
-            delay: 0.2,
+            delay_ms: 11.0,
+            feedback: 0.3,
+            delay: 0.35,
+            drive: 0.5,
+            gain: 0.83,
             ..DRY
         },
         Fx {
             pitch: -6.0,
-            high_cut: 2200.0,
-            delay_ms: 10.0,
-            feedback: 0.45,
-            delay: 0.5,
-            drive: 1.0,
-            gain: 0.85,
+            high_cut: 2400.0,
+            delay_ms: 11.0,
+            feedback: 0.6,
+            delay: 0.65,
+            drive: 1.5,
+            gain: 0.55,
             ..DRY
         },
     ),
@@ -338,14 +370,116 @@ const STYLES: [Style; 20] = [
         Characters,
         Fx {
             second_pitch: -3.0,
-            second: 0.4,
-            gain: 0.95,
+            second: 0.6,
+            gain: 0.86,
             ..DRY
         },
         Fx {
             second_pitch: -7.0,
             second: 1.0,
-            gain: 0.7,
+            gain: 0.73,
+            ..DRY
+        },
+    ),
+    style(
+        "goblin",
+        "Lutin",
+        Characters,
+        Fx {
+            pitch: 4.0,
+            low_cut: 200.0,
+            drive: 1.0,
+            gain: 0.77,
+            ..DRY
+        },
+        Fx {
+            pitch: 9.0,
+            low_cut: 350.0,
+            vibrato_hz: 6.0,
+            vibrato: 0.4,
+            drive: 2.0,
+            gain: 0.66,
+            ..DRY
+        },
+    ),
+    style(
+        "witch",
+        "Sorcière",
+        Characters,
+        Fx {
+            pitch: 2.0,
+            vibrato_hz: 6.0,
+            vibrato: 0.3,
+            low_cut: 250.0,
+            drive: 2.0,
+            gain: 0.69,
+            ..DRY
+        },
+        Fx {
+            pitch: 4.0,
+            second_pitch: 9.0,
+            second: 0.4,
+            vibrato_hz: 6.5,
+            vibrato: 0.9,
+            low_cut: 400.0,
+            drive: 6.0,
+            delay_ms: 120.0,
+            feedback: 0.3,
+            delay: 0.25,
+            gain: 0.5,
+            ..DRY
+        },
+    ),
+    style(
+        "dragon",
+        "Dragon",
+        Characters,
+        Fx {
+            pitch: -4.0,
+            ring_hz: 28.0,
+            ring: 0.2,
+            drive: 2.0,
+            delay_ms: 55.0,
+            feedback: 0.2,
+            delay: 0.2,
+            gain: 0.77,
+            ..DRY
+        },
+        Fx {
+            pitch: -9.0,
+            second_pitch: -12.0,
+            second: 0.6,
+            ring_hz: 28.0,
+            ring: 0.55,
+            drive: 5.0,
+            delay_ms: 55.0,
+            feedback: 0.45,
+            delay: 0.4,
+            gain: 0.62,
+            ..DRY
+        },
+    ),
+    style(
+        "zombie",
+        "Zombie",
+        Characters,
+        Fx {
+            pitch: -3.0,
+            vibrato_hz: 2.5,
+            vibrato: 0.4,
+            high_cut: 4500.0,
+            drive: 1.5,
+            gain: 0.67,
+            ..DRY
+        },
+        Fx {
+            pitch: -6.0,
+            vibrato_hz: 3.0,
+            vibrato: 1.8,
+            high_cut: 2800.0,
+            drive: 5.0,
+            crush: 4.0,
+            gain: 0.53,
             ..DRY
         },
     ),
@@ -357,14 +491,33 @@ const STYLES: [Style; 20] = [
             low_cut: 300.0,
             high_cut: 4000.0,
             drive: 1.0,
-            gain: 1.1,
+            gain: 0.91,
+            ..DRY
+        },
+        Fx {
+            low_cut: 450.0,
+            high_cut: 2900.0,
+            drive: 8.0,
+            gain: 0.7,
+            ..DRY
+        },
+    ),
+    style(
+        "phone",
+        "Téléphone",
+        Devices,
+        Fx {
+            low_cut: 300.0,
+            high_cut: 3800.0,
+            gain: 1.3,
             ..DRY
         },
         Fx {
             low_cut: 500.0,
             high_cut: 2800.0,
-            drive: 9.0,
-            gain: 1.45,
+            drive: 2.0,
+            crush: 5.0,
+            gain: 1.16,
             ..DRY
         },
     ),
@@ -379,7 +532,7 @@ const STYLES: [Style; 20] = [
             delay_ms: 90.0,
             feedback: 0.05,
             delay: 0.1,
-            gain: 1.15,
+            gain: 0.73,
             ..DRY
         },
         Fx {
@@ -389,7 +542,7 @@ const STYLES: [Style; 20] = [
             delay_ms: 90.0,
             feedback: 0.2,
             delay: 0.3,
-            gain: 1.6,
+            gain: 0.8,
             ..DRY
         },
     ),
@@ -402,15 +555,41 @@ const STYLES: [Style; 20] = [
             high_cut: 3000.0,
             drive: 3.0,
             crush: 2.0,
-            gain: 1.25,
+            gain: 1.02,
             ..DRY
         },
         Fx {
-            low_cut: 800.0,
-            high_cut: 2200.0,
-            drive: 12.0,
-            crush: 10.0,
-            gain: 2.0,
+            low_cut: 750.0,
+            high_cut: 2400.0,
+            drive: 11.0,
+            crush: 9.0,
+            gain: 1.02,
+            ..DRY
+        },
+    ),
+    style(
+        "cockpit",
+        "Pilote",
+        Devices,
+        Fx {
+            low_cut: 350.0,
+            high_cut: 3600.0,
+            drive: 2.0,
+            ring_hz: 22.0,
+            ring: 0.1,
+            gain: 0.95,
+            ..DRY
+        },
+        Fx {
+            low_cut: 550.0,
+            high_cut: 2800.0,
+            drive: 8.0,
+            ring_hz: 22.0,
+            ring: 0.45,
+            delay_ms: 9.0,
+            feedback: 0.3,
+            delay: 0.35,
+            gain: 1.09,
             ..DRY
         },
     ),
@@ -419,17 +598,17 @@ const STYLES: [Style; 20] = [
         "Console rétro",
         Devices,
         Fx {
-            crush: 4.0,
+            crush: 5.0,
             drive: 1.0,
             high_cut: 8000.0,
-            gain: 1.05,
+            gain: 0.73,
             ..DRY
         },
         Fx {
-            crush: 18.0,
-            drive: 4.0,
+            crush: 16.0,
+            drive: 3.0,
             high_cut: 5000.0,
-            gain: 1.15,
+            gain: 0.58,
             ..DRY
         },
     ),
@@ -439,18 +618,64 @@ const STYLES: [Style; 20] = [
         Devices,
         Fx {
             vibrato_hz: 0.8,
-            vibrato: 0.2,
-            high_cut: 6000.0,
+            vibrato: 0.3,
+            high_cut: 5500.0,
             drive: 1.0,
+            gain: 0.72,
             ..DRY
         },
         Fx {
             vibrato_hz: 1.4,
-            vibrato: 1.2,
+            vibrato: 1.3,
             high_cut: 3000.0,
             low_cut: 200.0,
             drive: 3.0,
-            gain: 1.1,
+            gain: 0.66,
+            ..DRY
+        },
+    ),
+    style(
+        "gramophone",
+        "Gramophone",
+        Devices,
+        Fx {
+            low_cut: 350.0,
+            high_cut: 3500.0,
+            vibrato_hz: 1.2,
+            vibrato: 0.15,
+            drive: 1.5,
+            gain: 0.92,
+            ..DRY
+        },
+        Fx {
+            low_cut: 650.0,
+            high_cut: 2300.0,
+            vibrato_hz: 1.3,
+            vibrato: 0.6,
+            drive: 5.0,
+            delay_ms: 6.0,
+            feedback: 0.4,
+            delay: 0.4,
+            gain: 1.09,
+            ..DRY
+        },
+    ),
+    style(
+        "fan",
+        "Ventilateur",
+        Devices,
+        Fx {
+            ring_hz: 8.0,
+            ring: 0.35,
+            drive: 0.5,
+            gain: 1.16,
+            ..DRY
+        },
+        Fx {
+            ring_hz: 12.0,
+            ring: 1.0,
+            drive: 1.0,
+            gain: 0.78,
             ..DRY
         },
     ),
@@ -462,14 +687,14 @@ const STYLES: [Style; 20] = [
             delay_ms: 250.0,
             feedback: 0.2,
             delay: 0.3,
-            gain: 0.95,
+            gain: 0.97,
             ..DRY
         },
         Fx {
             delay_ms: 250.0,
             feedback: 0.6,
-            delay: 0.7,
-            gain: 0.75,
+            delay: 0.75,
+            gain: 0.77,
             ..DRY
         },
     ),
@@ -480,15 +705,114 @@ const STYLES: [Style; 20] = [
         Fx {
             delay_ms: 110.0,
             feedback: 0.35,
-            delay: 0.3,
+            delay: 0.35,
             high_cut: 7000.0,
-            gain: 0.95,
+            gain: 0.97,
             ..DRY
         },
         Fx {
             delay_ms: 140.0,
             feedback: 0.75,
-            delay: 0.7,
+            delay: 0.8,
+            high_cut: 4500.0,
+            gain: 0.67,
+            ..DRY
+        },
+    ),
+    style(
+        "cathedral",
+        "Cathédrale",
+        Places,
+        Fx {
+            delay_ms: 75.0,
+            feedback: 0.5,
+            delay: 0.3,
+            gain: 0.97,
+            ..DRY
+        },
+        Fx {
+            delay_ms: 85.0,
+            feedback: 0.8,
+            delay: 0.75,
+            high_cut: 6000.0,
+            gain: 0.67,
+            ..DRY
+        },
+    ),
+    style(
+        "station",
+        "Annonce de gare",
+        Places,
+        Fx {
+            low_cut: 300.0,
+            high_cut: 5000.0,
+            drive: 1.0,
+            delay_ms: 130.0,
+            feedback: 0.2,
+            delay: 0.25,
+            gain: 0.91,
+            ..DRY
+        },
+        Fx {
+            low_cut: 450.0,
+            high_cut: 3400.0,
+            drive: 4.0,
+            delay_ms: 170.0,
+            feedback: 0.55,
+            delay: 0.65,
+            gain: 0.66,
+            ..DRY
+        },
+    ),
+    style(
+        "stadium",
+        "Stade",
+        Places,
+        Fx {
+            low_cut: 150.0,
+            high_cut: 6500.0,
+            drive: 1.0,
+            delay_ms: 280.0,
+            feedback: 0.2,
+            delay: 0.3,
+            gain: 0.73,
+            ..DRY
+        },
+        Fx {
+            low_cut: 250.0,
+            high_cut: 4500.0,
+            drive: 4.0,
+            delay_ms: 310.0,
+            feedback: 0.5,
+            delay: 0.75,
+            gain: 0.48,
+            ..DRY
+        },
+    ),
+    style(
+        "space",
+        "Espace",
+        Places,
+        Fx {
+            pitch: -1.0,
+            vibrato_hz: 0.5,
+            vibrato: 0.2,
+            delay_ms: 220.0,
+            feedback: 0.4,
+            delay: 0.35,
+            high_cut: 7000.0,
+            gain: 0.95,
+            ..DRY
+        },
+        Fx {
+            pitch: -3.0,
+            second_pitch: 9.0,
+            second: 0.3,
+            vibrato_hz: 0.6,
+            vibrato: 0.8,
+            delay_ms: 300.0,
+            feedback: 0.7,
+            delay: 0.8,
             high_cut: 4500.0,
             gain: 0.7,
             ..DRY
@@ -499,17 +823,17 @@ const STYLES: [Style; 20] = [
         "Sous l’eau",
         Places,
         Fx {
-            high_cut: 1500.0,
+            high_cut: 1600.0,
             vibrato_hz: 2.0,
             vibrato: 0.3,
-            gain: 1.2,
+            gain: 1.11,
             ..DRY
         },
         Fx {
-            high_cut: 500.0,
+            high_cut: 650.0,
             vibrato_hz: 2.6,
             vibrato: 1.2,
-            gain: 2.0,
+            gain: 1.47,
             ..DRY
         },
     ),
@@ -614,7 +938,7 @@ mod tests {
     fn the_amount_goes_from_soft_to_strong() {
         let deep = VoiceEffect::from_key("deep").unwrap();
         assert_eq!(deep.params(0)[0], ((16.0 - 2.0) * 8.0) as u8);
-        assert_eq!(deep.params(100)[0], ((16.0 - 8.0) * 8.0) as u8);
+        assert_eq!(deep.params(100)[0], ((16.0 - 7.0) * 8.0) as u8);
         assert_eq!(deep.params(200), deep.params(100));
     }
 }
