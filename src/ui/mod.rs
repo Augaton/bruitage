@@ -15,6 +15,7 @@ mod strips;
 mod theme;
 mod tray;
 mod updater;
+mod voice;
 mod widgets;
 mod wizard;
 
@@ -96,7 +97,8 @@ pub struct App {
     settings_opened: u32,        // times opened: a new page of settings starts at its top
     settings_other: bool, // choosing the output of a cable Bruitage does not know: nothing saved yet
     settings_error: Option<(capture::Target, String)>, // about the key being set
-    autostart: bool,      // read from the registry when the settings open
+    voice_icons: Option<TextureHandle>,
+    autostart: bool, // read from the registry when the settings open
     confirm: Option<Confirm>,
     link: Option<LinkDialog>,
     category_hotkey: Option<CategoryHotkey>,
@@ -224,6 +226,7 @@ impl App {
             settings_opened: 0,
             settings_other: false,
             settings_error: None,
+            voice_icons: None,
             autostart: false,
             confirm: None,
             link: None,
@@ -470,7 +473,7 @@ impl eframe::App for App {
         // and under a dialog the key would move the focus out of it. `focus_search` stays set
         // until the search shows, so a Ctrl+F that nothing could take would jump to it later.
         if !self.dialog_open()
-            && self.view != View::Mixer
+            && !matches!(self.view, View::Mixer | View::Voice)
             && ctx
                 .input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::CTRL, Key::F)))
         {
@@ -534,7 +537,7 @@ impl eframe::App for App {
             }))
             .show(ui, |ui| self.sidebar(ui, &snap));
         // The mixing has the whole width: the sound shown at the right is not its business.
-        let mixing = self.view == View::Mixer;
+        let mixing = matches!(self.view, View::Mixer | View::Voice);
         if !mixing {
             Panel::right("micro")
                 .resizable(false)

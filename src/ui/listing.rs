@@ -14,6 +14,7 @@ pub enum View {
     Online,
     /// The mixing console: not sounds either, see panel.rs and mixer.rs.
     Mixer,
+    Voice,
 }
 
 /// The sounds a view shows, as positions in `lib.sounds`: those the profile in use does not put
@@ -23,7 +24,7 @@ pub fn visible(lib: &Library, view: &View, query: &str, sort: Sort) -> Vec<usize
     let mut list: Vec<usize> = match view {
         View::All => (0..sounds.len()).collect(),
         View::Favorites => (0..sounds.len()).filter(|&i| sounds[i].favorite).collect(),
-        View::Online | View::Mixer => Vec::new(), // not these sounds: see online.rs, mixer.rs
+        View::Online | View::Mixer | View::Voice => Vec::new(), // not these sounds: see online.rs, mixer.rs
         View::Category(id) => {
             let index: HashMap<&str, usize> = sounds
                 .iter()
@@ -89,7 +90,7 @@ pub fn same_list(a: &Library, b: &Library, sort: Sort) -> bool {
 /// place. Any other view stays, since the person has moved on in the meantime.
 pub fn after_keeping(view: View) -> View {
     match view {
-        View::Mixer => View::All,
+        View::Mixer | View::Voice => View::All,
         other => other,
     }
 }
@@ -172,6 +173,7 @@ mod tests {
     #[test]
     fn a_clip_kept_on_the_mixing_page_goes_to_the_library_and_nowhere_else() {
         assert!(after_keeping(View::Mixer) == View::All);
+        assert!(after_keeping(View::Voice) == View::All);
         for stays in [
             View::All,
             View::Favorites,

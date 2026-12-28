@@ -20,6 +20,10 @@ impl App {
             self.mixer_page(ui, lib, status);
             return;
         }
+        if self.view == View::Voice {
+            self.voice_page(ui, lib);
+            return;
+        }
         if !lib.sounds.is_empty() {
             self.view_title(ui, lib);
         }
@@ -266,7 +270,7 @@ impl App {
                     }
                 }
             }
-            View::All | View::Favorites | View::Online | View::Mixer => {
+            View::All | View::Favorites | View::Online | View::Mixer | View::Voice => {
                 let at = |x: &str| lib.sounds.iter().position(|s| s.id == x);
                 if let (Some(from), Some(to)) = (at(&id), at(&target)) {
                     reorder(&mut lib.sounds, from, to, after);
@@ -371,7 +375,7 @@ impl App {
                 .iter()
                 .find(|c| c.id == *id)
                 .map_or_else(String::new, |c| c.name.clone()),
-            View::Online | View::Mixer => String::new(),
+            View::Online | View::Mixer | View::Voice => String::new(),
         };
         // Not under the scroll bar's room, which the grid below leaves free.
         ui.allocate_ui_with_layout(
