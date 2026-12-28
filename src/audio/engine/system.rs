@@ -16,6 +16,7 @@ use windows::core::{PCWSTR, implement};
 use super::filter_feed::FilterFeed;
 use super::*;
 use crate::audio::loopback;
+use crate::journal::note;
 
 pub(super) struct Windows {
     host: cpal::Host,
@@ -43,17 +44,20 @@ impl System for Windows {
     }
 
     fn output(&mut self, name: &str, bus: usize, sh: &Shared) -> Result<Held, String> {
-        open_output(&self.host, name, bus, sh).map(|s| Box::new(s) as Held)
+        let opened = open_output(&self.host, name, bus, sh);
+        noted(&format!("sortie {} « {name} »", bus + 1), opened)
     }
 
     fn filter(&mut self, sh: &Shared) -> Held {
+        note("envoi au filtre micro : démarré");
         Box::new(FilterFeed::start(sh))
     }
 
     fn input(&mut self, input: &Input, at: usize, sh: &Shared) -> Result<Held, String> {
         let (name, noise) = input;
         let (fan, failed) = (sh.fan(at), sh.failed[at].clone());
-        open_mic(&self.host, name, *noise, fan, failed).map(|s| Box::new(s) as Held)
+        let opened = open_mic(&self.host, name, *noise, fan, failed);
+        noted(&format!("micro « {name} »"), opened)
     }
 
     fn process(&mut self, exe: &str, held: u32) -> u32 {
@@ -67,8 +71,17 @@ impl System for Windows {
 
     fn capture(&mut self, pid: u32, sh: &Shared) -> Result<Held, String> {
         let push = app_input(sh);
-        loopback::start(pid, push, sh.failed[APP].clone()).map(|c| Box::new(c) as Held)
+        let opened = loopback::start(pid, push, sh.failed[APP].clone());
+        noted("appli rejouée", opened)
     }
+}
+
+fn noted<S: 'static>(what: &str, opened: Result<S, String>) -> Result<Held, String> {
+    match &opened {
+        Ok(_) => note(format!("{what} : ouverture réussie")),
+        Err(e) => note(format!("{what} : ouverture refusée, {e}")),
+    }
+    opened.map(|s| Box::new(s) as Held)
 }
 
 struct Watch {
@@ -204,7 +217,7 @@ fn open_output(
                 }
             },
             move |err| {
-                eprintln!("[audio] sortie {bus} : {err}");
+                note(format!("sortie {} : {err}", bus + 1));
                 failed.store(true, Ordering::Relaxed);
             },
             None,
@@ -247,7 +260,7 @@ fn open_mic(
         fan.clone(),
     );
     let on_error = move |err| {
-        eprintln!("[audio] micro : {err}");
+        note(format!("micro : {err}"));
         failed.store(true, Ordering::Relaxed);
     };
     let stream = match config.sample_format() {

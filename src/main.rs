@@ -3,6 +3,7 @@
 #![cfg_attr(not(windows), allow(dead_code, unused_imports))]
 
 mod audio;
+mod journal;
 mod keys;
 mod model;
 

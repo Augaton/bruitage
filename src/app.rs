@@ -71,6 +71,12 @@ pub fn run() -> eframe::Result {
     if already_running() {
         return Ok(());
     }
+    crate::journal::start(crate::store::data_dir().join("journal.txt"));
+    crate::journal::note(format!(
+        "Bruitage {} démarre, {}",
+        crate::state::VERSION.unwrap_or("compilé depuis les sources"),
+        crate::winutil::windows_version()
+    ));
     let hidden = std::env::args().any(|a| a == crate::autostart::HIDDEN);
     let core = crate::state::Core::new();
     let wizard = crate::ui::App::wants_wizard(&core, hidden);

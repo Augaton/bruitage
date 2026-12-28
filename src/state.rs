@@ -14,6 +14,7 @@ use crate::audio::engine::{Engine, Event};
 use crate::audio::mixer::CABLE;
 use crate::hotkeys::Hotkeys;
 use crate::images;
+use crate::journal;
 use crate::keys;
 use crate::link;
 use crate::model::{Action, Cable, FilterStatus, GlobalAction, Library, Sound, Taken};
@@ -464,8 +465,39 @@ impl Core {
         let _w = lock(&self.write_lock);
         let snapshot = lock(&self.lib).clone();
         if let Err(e) = store::save_library(&snapshot) {
+            journal::note(format!("sauvegarde impossible : {e}"));
             self.toast(format!("Sauvegarde impossible : {e}"), true);
         }
+    }
+
+    /// What to send with a bug report: nothing of the sounds, nor the invitation code.
+    pub fn diagnostic(&self) -> String {
+        let (settings, sounds) = self.read(|l| (l.settings.clone(), l.sounds.len()));
+        let status = self.engine.status();
+        let cable = match &settings.cable_device {
+            Cable::Unset | Cable::Off => "rien".to_string(),
+            Cable::Filter => "filtre micro".to_string(),
+            Cable::Device(d) => format!("câble « {} »", d.label),
+        };
+        let filter = match lock(&self.filter).status.as_ref() {
+            None => "inconnu".to_string(),
+            Some(f) if !f.ok => format!("erreur {}", f.error),
+            Some(f) if f.installed.is_empty() => "absent".to_string(),
+            Some(f) if f.outdated => "installé, à mettre à jour".to_string(),
+            Some(_) => "installé".to_string(),
+        };
+        format!(
+            "Bruitage {}, {}\nSons : {sounds}\nEnvoi : {cable}\nFiltre : {filter}, {:?}\nSorties ouvertes : {:?}\nMicro ouvert : {}, appli rejouée : {}\nSorties : {}\nMicros : {}\n\n{}\n",
+            VERSION.unwrap_or("compilé depuis les sources"),
+            crate::winutil::windows_version(),
+            self.engine.filter_live(),
+            status.running,
+            status.mic,
+            status.app,
+            status.outputs.join(", "),
+            status.inputs.join(", "),
+            journal::recent(),
+        )
     }
 
     pub fn shutdown(&self) {

@@ -21,6 +21,7 @@ rfd = "0.17"
 raw-window-handle = "0.6"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 windows = { version = "0.62", features = [
+  "Wdk_System_SystemServices",
   "Win32_Foundation",
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
