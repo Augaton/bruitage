@@ -121,7 +121,7 @@ pub struct App {
     invitation: String,                                     // to the shared library, being typed
     downloaded: (u64, HashSet<String>), // titles already fetched, as of that library revision
     seeking: HashMap<u64, f32>,         // voice id -> position (0..1) while its bar is dragged
-    warm: HashSet<String>,              // sounds already decoded ahead on hover
+    warm: Option<String>,               // the sound under the pointer, once decoded ahead
     hover: Option<(String, f64)>,       // the sound under the pointer, since when (egui time)
     selected: HashSet<String>,          // sound ids, picked with Ctrl or Shift + click
     focus: Option<String>, // the sound played last by a click, or edited: the right column shows it
@@ -250,7 +250,7 @@ impl App {
             invitation: String::new(),
             downloaded: (u64::MAX, HashSet::new()),
             seeking: HashMap::new(),
-            warm: HashSet::new(),
+            warm: None,
             hover: None,
             selected: HashSet::new(),
             focus: None,

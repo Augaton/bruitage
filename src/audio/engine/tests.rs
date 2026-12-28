@@ -179,8 +179,15 @@ fn the_limiter_keeps_stacked_sounds_below_full_scale() {
         m.normalize = false;
         m.master = [1.0; BUSES];
         for _ in 0..4 {
-            m.start("s", "t", Arc::new(Pcm::new(&[0.9; 9600], 1.0)), 1.0, 1.0, 0)
-                .unwrap();
+            m.start(
+                "s",
+                "t",
+                Arc::new(Pcm::new(&[0.9; 9600], 1.0)),
+                1.0,
+                1.0,
+                None,
+            )
+            .unwrap();
         }
     }
     let mut dsp = BusDsp::new(MONITOR, RATE, &sh, false);
@@ -333,7 +340,7 @@ fn an_added_microphone_lowers_the_sounds_unless_it_is_muted() {
             Arc::new(Pcm::new(&[0.4; 480_000], 1.0)), // 5 s
             1.0,
             1.0,
-            0,
+            None,
         )
         .unwrap();
     }
@@ -369,7 +376,7 @@ fn a_muted_voice_does_not_lower_the_sounds_and_is_still_measured() {
             Arc::new(Pcm::new(&[0.4; 480_000], 1.0)),
             1.0,
             1.0,
-            0,
+            None,
         )
         .unwrap();
     }
@@ -420,7 +427,7 @@ fn five_seconds(sh: &Shared, value: f32) {
             Arc::new(Pcm::new(&vec![value; 480_000 * 2], 1.0)),
             1.0,
             1.0,
-            0,
+            None,
         )
         .unwrap();
 }
@@ -439,7 +446,7 @@ fn an_audition_is_still_heard_while_you_listen_to_yourself() {
                 Arc::new(Pcm::new(&vec![0.3; 480_000 * 2], 1.0)),
                 1.0,
                 1.0,
-                0,
+                None,
             )
             .unwrap()
             .unwrap();
@@ -523,7 +530,7 @@ fn an_audition_is_heard_whatever_is_sent_where() {
     five_seconds(&sh, 0.4); // a sound for the others
     let pcm = Arc::new(Pcm::new(&vec![0.2; 480_000 * 2], 1.0));
     let id = lock(&sh.mixer)
-        .start("a", "audition", pcm, 1.0, 1.0, 0)
+        .start("a", "audition", pcm, 1.0, 1.0, None)
         .unwrap()
         .unwrap();
     lock(&sh.mixer).make_local(id);
@@ -917,11 +924,11 @@ fn a_stream_that_keeps_failing_is_tried_less_and_less_often() {
 
 /// A cache entry whose decoding is over: `bytes` of PCM, or a failure.
 fn finish(cache: &mut Cache, path: &str, result: Result<usize, &str>) {
-    let cell = cache.get(path);
+    let load = cache.get(path);
     let result = result
         .map(|bytes| Arc::new(Pcm::new(&vec![0.1; bytes / 2], 1.0)))
         .map_err(String::from);
-    assert!(cell.set(result).is_ok(), "{path} was decoded twice");
+    load.tell(Progress::Over(result));
 }
 
 fn kept(cache: &Cache) -> Vec<&str> {
@@ -938,7 +945,7 @@ fn a_failed_decode_leaves_the_cache_so_that_the_next_try_decodes_again() {
     cache.settle(usize::MAX);
     assert_eq!(kept(&cache), ["fine.mp3"]);
     assert!(
-        cache.get("broken.mp3").get().is_none(),
+        cache.get("broken.mp3").idle(),
         "a fresh cell to decode into"
     );
 }
@@ -954,7 +961,7 @@ fn a_sound_still_being_decoded_is_never_evicted() {
         ["pending.mp3"],
         "only the finished sound goes"
     );
-    assert!(pending.get().is_none());
+    assert!(pending.idle());
 }
 
 #[test]
@@ -981,4 +988,166 @@ fn a_cache_at_its_limit_keeps_everything() {
     assert_eq!(kept(&cache), ["a.mp3", "b.mp3"]);
     cache.settle(3999);
     assert_eq!(kept(&cache), ["b.mp3"], "a is older");
+}
+
+// ---------- Starting a sound ----------
+
+struct Player {
+    engine: Arc<Engine>,
+    events: Receiver<Event>,
+    file: std::path::PathBuf,
+}
+
+impl Player {
+    fn new(name: &str, seconds: usize) -> Player {
+        let (stage, config) = with_a_cable();
+        let (tx, events) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let fake = Fake(Arc::new(Mutex::new(stage)));
+        let engine = Engine::with(
+            Arc::new(move |e| {
+                let _ = lock(&tx).send(e);
+            }),
+            move || fake,
+        );
+        engine.configure(config);
+        while !engine.sends(MONITOR) {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let name = format!("bruitage-play-{name}-{}.wav", std::process::id());
+        let file = std::env::temp_dir().join(name);
+        let player = Player {
+            engine,
+            events,
+            file,
+        };
+        player.write(seconds, 0.3);
+        player
+    }
+
+    fn write(&self, seconds: usize, value: f32) {
+        let sound = vec![value; seconds * 2 * RATE as usize];
+        std::fs::write(&self.file, decode::wav(&sound)).unwrap();
+    }
+
+    fn path(&self) -> String {
+        self.file.to_string_lossy().into_owned()
+    }
+
+    fn play(&self) {
+        self.engine.play(PlayRequest {
+            sound_id: "s".into(),
+            path: self.path(),
+            title: "t".into(),
+            volume: 1.0,
+            rate: 1.0,
+            local: false,
+            start: 0.0,
+            end: None,
+            fade_in: 0.0,
+            fade_out: 0.0,
+        });
+    }
+
+    fn next(&self) -> Event {
+        loop {
+            match self.events.recv_timeout(Duration::from_secs(20)) {
+                Ok(Event::Changed) => {}
+                Ok(event) => return event,
+                Err(e) => panic!("no event: {e}"),
+            }
+        }
+    }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        self.engine.shutdown();
+        let _ = std::fs::remove_file(&self.file);
+    }
+}
+
+#[test]
+fn a_second_press_while_the_sound_is_read_sees_the_first() {
+    use crate::model::{Mode, plan_play};
+    let press = |player: &Player, mode| {
+        let ids: Vec<u64> = player.engine.active().iter().map(|a| a.id).collect();
+        let (stop, play) = plan_play(mode, &ids, &ids, false);
+        stop.into_iter().for_each(|id| player.engine.stop(id));
+        if play {
+            player.play();
+        }
+    };
+    let player = Player::new("twice", 60);
+    press(&player, Mode::Restart);
+    press(&player, Mode::Restart);
+    assert_eq!(player.engine.active().len(), 1);
+    assert!(matches!(player.next(), Event::Started { .. }));
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(player.engine.voices().len(), 1);
+    player.engine.stop_all();
+    player.engine.forget(&player.path());
+    press(&player, Mode::Toggle);
+    press(&player, Mode::Toggle);
+    assert!(player.engine.active().is_empty(), "started, then stopped");
+}
+
+#[test]
+fn a_long_sound_starts_first_and_gives_its_length_after() {
+    let player = Player::new("long", 120);
+    player.play();
+    let Event::Started { duration, .. } = player.next() else {
+        panic!("it starts first");
+    };
+    if duration.is_none() {
+        let Event::Length { duration, .. } = player.next() else {
+            panic!("then its length");
+        };
+        assert_eq!(duration, 120.0);
+    }
+    assert_eq!(player.engine.voices()[0].duration, 120.0);
+}
+
+#[test]
+fn a_file_that_changed_is_read_again() {
+    let player = Player::new("changed", 1);
+    let path = player.path();
+    let length = |p: &Player| {
+        let load = lock(&p.engine.cache).get(&path);
+        load.run(&path).unwrap().duration()
+    };
+    player.engine.refresh(&path);
+    assert_eq!(length(&player), 1.0);
+    player.write(2, 0.3);
+    player.engine.refresh(&path);
+    assert_eq!(length(&player), 2.0);
+    std::fs::remove_file(&player.file).unwrap();
+    player.engine.refresh(&path);
+    assert_eq!(length(&player), 2.0, "gone for now: what was read stays");
+}
+
+#[test]
+fn the_sound_about_to_be_played_goes_before_the_others() {
+    let queue = Queue::default();
+    for path in ["a", "b", "c", "b"] {
+        queue.push(path, false);
+    }
+    queue.push("c", true);
+    let order: Vec<String> = (0..3).filter_map(|_| queue.next()).collect();
+    assert_eq!(order, ["c", "a", "b"]);
+    queue.close();
+    assert_eq!(queue.next(), None);
+}
+
+#[test]
+fn a_sound_that_cannot_start_says_why() {
+    let player = Player::new("mute", 1);
+    lock(&player.engine.shared.mixer).running = [false; BUSES];
+    player.play();
+    assert!(matches!(player.next(), Event::Error(e) if e.contains("aucune sortie")));
+    std::fs::write(&player.file, b"not a sound").unwrap();
+    player.engine.forget(&player.path());
+    player.play();
+    assert!(matches!(player.next(), Event::Error(_)));
+    assert!(player.engine.active().is_empty());
 }

@@ -146,8 +146,8 @@ impl Core {
 
     /// Alt + click on a sound: in your headphones only. Again while it plays, it stops.
     pub fn listen(&self, sound: &Sound) {
-        let voices = self.engine.voices();
-        if voices.iter().any(|v| v.local && v.sound_id == sound.id) {
+        let active = self.engine.active();
+        if active.iter().any(|v| v.local && v.sound_id == sound.id) {
             self.engine.stop_local(&sound.id);
         } else {
             self.preview(sound);
@@ -159,13 +159,13 @@ impl Core {
             self.toast(format!("Fichier introuvable : {}", sound.path), true);
             return;
         }
-        let voices = self.engine.voices();
-        let same: Vec<u64> = voices
+        let active = self.engine.active();
+        let same: Vec<u64> = active
             .iter()
             .filter(|v| v.sound_id == sound.id && v.local == local)
             .map(|v| v.id)
             .collect();
-        let all: Vec<u64> = voices.iter().map(|v| v.id).collect();
+        let all: Vec<u64> = active.iter().map(|v| v.id).collect();
         let (stop, play) = plan_play(mode, &same, &all, exclusive);
         for id in stop {
             self.engine.stop(id);
