@@ -183,6 +183,8 @@ pub enum Confirm {
     RemoveProfile { id: String, name: String },
     RemoveSounds { ids: Vec<String>, label: String }, // label: "« title »", or "12 sons"
     ShareSounds { ids: Vec<String> },
+    RemoveOnline { id: String, title: String },
+    LeaveServer,
     Install,
 }
 

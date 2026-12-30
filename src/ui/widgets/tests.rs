@@ -498,6 +498,7 @@ fn no_text_of_a_pad_crosses_another_or_leaves_its_room() {
                 ra.left() >= rect.left() - 0.5 && ra.right() <= rect.right() + 0.5,
                 "{a:?} {ra:?} leaves {rect:?}"
             );
+            assert!(ra.bottom() <= rect.bottom() + 0.5, "{a:?} {ra:?}");
             for (b, rb) in &all[i + 1..] {
                 assert!(!ra.intersects(*rb), "{a:?} {ra:?} over {b:?} {rb:?}");
             }

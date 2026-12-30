@@ -336,7 +336,12 @@ impl App {
             return;
         }
         self.visible = listing::visible(lib, &self.view, &self.query, sort);
+        listing::keep_shown(&mut self.selected, lib, &self.visible);
         self.visible_for = Some((snap.clone(), key));
+    }
+
+    fn full_width(&self) -> bool {
+        matches!(self.view, View::Mixer | View::Voice)
     }
 
     fn view_category(&self) -> Option<String> {
@@ -482,7 +487,7 @@ impl eframe::App for App {
         // and under a dialog the key would move the focus out of it. `focus_search` stays set
         // until the search shows, so a Ctrl+F that nothing could take would jump to it later.
         if !self.dialog_open()
-            && !matches!(self.view, View::Mixer | View::Voice)
+            && !self.full_width()
             && ctx
                 .input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::CTRL, Key::F)))
         {
@@ -497,6 +502,9 @@ impl eframe::App for App {
             {
                 let sounds = &self.snap.lib.sounds;
                 self.selected = self.visible.iter().map(|&i| sounds[i].id.clone()).collect();
+            }
+            if !self.selected.is_empty() && ctx.input(|i| i.key_pressed(Key::Delete)) {
+                self.confirm_removal();
             }
         }
         self.handle_drop(&ctx);
@@ -546,8 +554,7 @@ impl eframe::App for App {
             }))
             .show(ui, |ui| self.sidebar(ui, &snap));
         // The mixing has the whole width: the sound shown at the right is not its business.
-        let mixing = matches!(self.view, View::Mixer | View::Voice);
-        if !mixing {
+        if !self.full_width() {
             Panel::right("micro")
                 .resizable(false)
                 .exact_size(MICRO_WIDTH)

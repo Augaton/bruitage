@@ -5,6 +5,14 @@ de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un ta
 
 ## À venir
 
+- **Les titres des sons tiennent sur deux lignes** avant d'être coupés.
+- **Suppr retire les sons sélectionnés**, après confirmation, et **Entrée enregistre** le titre d'un son.
+- **« Déjà ajouté »** remplace « Ajouter » sur les sons en ligne que tu as déjà pris.
+- **Corrigé : une recherche ne laisse plus de sons cachés dans la sélection.** « Retirer » les enlevait aussi.
+- **Corrigé : la page « Voix » ne dit plus que les autres t'entendent** quand le filtre micro manque ou doit
+  être mis à jour.
+- **Une confirmation** avant de retirer un son du serveur, ou d'oublier l'invitation en changeant de serveur.
+- **Les messages ne cachent plus** les boutons du bas, ni ceux des fenêtres ouvertes.
 - **Bruitage pèse moins derrière un jeu** : sa fenêtre se redessine 5 fois par seconde au lieu de 30 quand elle
   n'est pas au premier plan, et plus du tout quand elle est réduite.
 - **Moins de mémoire** : 256 Mo de sons décodés sont gardés au plus, au lieu de 768.

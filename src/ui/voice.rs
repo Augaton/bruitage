@@ -8,7 +8,7 @@ use super::capture::Target;
 use super::dialogs::hotkey_button;
 use super::theme::*;
 use super::widgets::*;
-use crate::model::{Cable, GlobalAction, Library, VoiceEffect, VoiceGroup};
+use crate::model::{Cable, FilterStatus, GlobalAction, Library, VoiceEffect, VoiceGroup};
 use crate::state::lock;
 
 const SHEET: &[u8] = include_bytes!("../../res/voix.png");
@@ -26,6 +26,27 @@ struct Page<'a> {
     error: Option<&'a str>,
     notice: Option<&'a str>,
     usable: bool,
+}
+
+const WAITING: &str = "En attente du filtre micro";
+
+fn state_text(on: bool, waiting: bool) -> &'static str {
+    match (on, waiting) {
+        (true, true) => WAITING,
+        (true, false) => "Les autres entendent cette voix",
+        (false, _) => "Coupé : ta voix est normale",
+    }
+}
+
+fn filter_notice(cable: &Cable, filter: Option<&FilterStatus>) -> Option<&'static str> {
+    if *cable != Cable::Filter {
+        return Some("Le modificateur de voix ne marche qu’avec le filtre micro.");
+    }
+    match filter.filter(|s| s.ok) {
+        Some(s) if s.installed.is_empty() => Some("Le filtre micro n’est pas installé."),
+        Some(s) if s.outdated => Some("Mets d’abord le filtre micro à jour."),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -141,11 +162,7 @@ fn header(ui: &mut Ui, page: &Page, icons: &TextureHandle, changes: &mut Changes
                                 .size(18.0)
                                 .color(TEXT),
                         );
-                        let state = if page.on {
-                            "Les autres entendent cette voix"
-                        } else {
-                            "Coupé : ta voix est normale"
-                        };
+                        let state = state_text(page.on, page.notice.is_some());
                         ui.label(RichText::new(state).size(12.5).color(TEXT_2));
                     });
                 });
@@ -223,6 +240,20 @@ fn show(ui: &mut Ui, page: &Page, icons: &TextureHandle) -> Changes {
 }
 
 impl App {
+    fn voice_notice(&self, lib: &Library) -> Option<&'static str> {
+        let filter = lock(&self.core.filter);
+        filter_notice(&lib.settings.cable_device, filter.status.as_ref())
+    }
+
+    pub(super) fn voice_badge(&self, lib: &Library) -> Option<(String, Color32)> {
+        let (effect, _) = lib.settings.voice_effect()?;
+        let (state, color) = match self.voice_notice(lib) {
+            Some(_) => ("en attente du filtre micro", BRAND),
+            None => ("les autres l’entendent", ACCENT),
+        };
+        Some((format!("{} : {state}", effect.label()), color))
+    }
+
     pub(super) fn voice_page(&mut self, ui: &mut Ui, lib: &Library) {
         let icons = self
             .voice_icons
@@ -230,16 +261,7 @@ impl App {
             .clone();
         let target = Target::Global(GlobalAction::ToggleVoice);
         let usable = lib.settings.cable_device == Cable::Filter;
-        let notice = if usable {
-            let filter = lock(&self.core.filter);
-            match filter.status.as_ref().filter(|s| s.ok) {
-                Some(s) if s.installed.is_empty() => Some("Le filtre micro n’est pas installé."),
-                Some(s) if s.outdated => Some("Mets d’abord le filtre micro à jour."),
-                _ => None,
-            }
-        } else {
-            Some("Le modificateur de voix ne marche qu’avec le filtre micro.")
-        };
+        let notice = self.voice_notice(lib);
         let mix = &lib.settings.mix;
         let error = self.settings_error.as_ref().filter(|(t, _)| *t == target);
         let page = Page {
@@ -297,6 +319,24 @@ mod tests {
                 .count();
             assert!(inked > 200, "{}", effect.label());
         }
+    }
+
+    #[test]
+    fn a_voice_the_filter_cannot_play_is_not_said_to_be_heard() {
+        let mut filter = FilterStatus {
+            ok: true,
+            ..Default::default()
+        };
+        let waits = |f: Option<&FilterStatus>| filter_notice(&Cable::Filter, f).is_some();
+        assert!(waits(Some(&filter)));
+        filter.installed.push("Micro".into());
+        assert!(!waits(Some(&filter)));
+        filter.outdated = true;
+        assert!(waits(Some(&filter)));
+        assert!(!waits(None));
+        assert!(filter_notice(&Cable::Off, None).is_some());
+        assert_eq!(state_text(true, true), WAITING);
+        assert_ne!(state_text(true, false), WAITING);
     }
 
     #[test]

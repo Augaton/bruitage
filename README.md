@@ -229,11 +229,6 @@ Réglages, « Mises à jour », permet de vérifier tout de suite.
 Chaque version publiée est compilée et testée par la [CI](.github/workflows/ci.yml) à partir de ce
 dépôt, filtre micro compris.
 
-**Mises à jour** : quand une version est publiée, une icône avec un point turquoise apparaît en bas
-du rail de gauche (« Mettre à jour vers X » au survol). Un clic ouvre la fenêtre de la mise à jour,
-qui télécharge la version, vérifie sa somme SHA-256 (publiée par GitHub), puis ferme Bruitage et
-le relance. Rien d'autre n'est modifié : ta bibliothèque et tes réglages restent là où ils sont.
-
 ## Premiers pas
 
 1. **Ajoute des sons** : « Importer depuis Soundpad » si tu l'utilisais, sinon glisse des fichiers
@@ -256,7 +251,7 @@ le relance. Rien d'autre n'est modifié : ta bibliothèque et tes réglages rest
 | Clic sur un son | Le joue, selon son comportement (superposer par défaut) |
 | Alt+clic sur un son | L'écoute au casque seulement : les autres n'entendent rien. De nouveau, l'arrête |
 | Clic droit, ou bouton `•••` | Modifier : titre, image, partie jouée et fondus, raccourci, catégories, partage. Le volume, la vitesse, le comportement et le favori se règlent dans la colonne de droite, qui montre ce son |
-| Ctrl+clic, Maj+clic, Ctrl+A | Sélectionner plusieurs sons. Échap désélectionne |
+| Ctrl+clic, Maj+clic, Ctrl+A | Sélectionner plusieurs sons. Suppr les retire, Échap désélectionne. Une recherche ne garde que ceux qu'elle montre |
 | Glisser un son | Le ranger dans une catégorie, en le lâchant sur elle dans le rail (toute la sélection, s'il en fait partie) ; ou le déplacer, avec le tri « Mon ordre » et sans recherche en cours |
 | Clic droit sur une catégorie | La renommer (F2), la supprimer (Suppr), ou lui donner un raccourci, qui joue un de ses sons au hasard |
 | Glisser une catégorie | La déplacer dans le rail ; au clavier, Alt + Haut ou Bas |
