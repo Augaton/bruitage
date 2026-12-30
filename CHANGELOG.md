@@ -13,6 +13,10 @@ de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un ta
   être mis à jour.
 - **Une confirmation** avant de retirer un son du serveur, ou d'oublier l'invitation en changeant de serveur.
 - **Les messages ne cachent plus** les boutons du bas, ni ceux des fenêtres ouvertes.
+- **Bruitage pèse moins derrière un jeu** : sa fenêtre se redessine 5 fois par seconde au lieu de 30 quand elle
+  n'est pas au premier plan, et plus du tout quand elle est réduite.
+- **Moins de mémoire** : 256 Mo de sons décodés sont gardés au plus, au lieu de 768.
+- **Démarrage plus léger** : l'état du filtre micro est lu sans lancer PowerShell.
 
 ## 0.15.0-beta.2 — 28 décembre 2026
 
