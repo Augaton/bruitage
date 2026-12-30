@@ -392,6 +392,15 @@ impl App {
     }
 }
 
+fn next_frame(active: bool, waiting: bool, focused: bool, minimized: bool) -> Option<Duration> {
+    match (minimized, active, focused) {
+        (true, ..) => None,
+        (false, true, true) => Some(Duration::from_millis(33)),
+        (false, true, false) => Some(Duration::from_millis(200)),
+        (false, false, _) => waiting.then_some(Duration::from_millis(200)),
+    }
+}
+
 impl eframe::App for App {
     /// Runs even while the window is hidden in the notification area.
     fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
@@ -572,12 +581,18 @@ impl eframe::App for App {
             || self.app_meter > 0.0
             || self.extra_meters.iter().any(|&m| m > 0.0)
             || self.out_meters.iter().any(|&m| m > 0.0);
-        if moving || speaking || self.capture.is_some() {
-            ctx.request_repaint_after(Duration::from_millis(33));
-        } else if status.app || status.mic || !snap.lib.settings.mix.extra_mics.is_empty() {
-            // A captured application or an added microphone may make sound at any time: look
-            // now and then.
-            ctx.request_repaint_after(Duration::from_millis(200));
+        // A captured application or an added microphone may make sound at any time: look
+        // now and then.
+        let waiting = status.app || status.mic || !snap.lib.settings.mix.extra_mics.is_empty();
+        let (focused, minimized) = ctx.input(|i| (i.focused, i.viewport().minimized));
+        let next = next_frame(
+            moving || speaking || self.capture.is_some(),
+            waiting,
+            focused,
+            minimized == Some(true),
+        );
+        if let Some(delay) = next {
+            ctx.request_repaint_after(delay);
         }
     }
 
@@ -586,5 +601,22 @@ impl eframe::App for App {
             tray.remove();
         }
         self.core.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_draws_less_behind_another_one() {
+        let ms = |active, waiting, focused, minimized| {
+            next_frame(active, waiting, focused, minimized).map(|d| d.as_millis())
+        };
+        assert_eq!(ms(true, true, true, false), Some(33));
+        assert_eq!(ms(true, true, false, false), Some(200));
+        assert_eq!(ms(false, true, true, false), Some(200));
+        assert_eq!(ms(false, false, true, false), None);
+        assert_eq!(ms(true, true, false, true), None);
     }
 }

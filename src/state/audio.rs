@@ -188,7 +188,7 @@ impl Core {
         self.configure_audio();
     }
 
-    /// Asks mic-filter.ps1 which microphones have the filter (about a second).
+    /// Looks again at which microphones have the filter.
     pub fn refresh_filter(&self) {
         let status = filter::status();
         if status.outdated && self.read(|l| l.settings.cable_device == Cable::Filter) {

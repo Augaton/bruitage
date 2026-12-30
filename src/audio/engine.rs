@@ -38,7 +38,7 @@ use mic::*;
 #[cfg(test)]
 mod tests;
 
-const CACHE_LIMIT_BYTES: usize = 768 * 1024 * 1024; // decoded PCM is large: ~11 MB per minute
+const CACHE_LIMIT_BYTES: usize = 256 * 1024 * 1024; // decoded PCM is large: ~11 MB per minute
 const LIMIT: f32 = 0.708; // safety limiter threshold, -3 dBFS
 const FILTER_BLOCK: usize = 480; // 10 ms at 48 kHz
 const HISTORY_S: usize = 15; // of the captured application, kept in case you want it

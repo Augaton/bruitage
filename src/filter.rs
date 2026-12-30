@@ -1,7 +1,8 @@
-// The microphone filter (native/): status, install and uninstall, through native/mic-filter.ps1.
-// Install and uninstall need an administrator: they go through Windows' UAC prompt and answer
-// with their exit code only, then the status is read as the user. The elevated run writes no file
-// in the user's folders: a link left there could turn that write onto a system file.
+// The microphone filter (native/): its status, read in the registry, and install and uninstall,
+// through native/mic-filter.ps1. These two need an administrator: they go through Windows' UAC
+// prompt and answer with their exit code only, then the status is read as the user. The elevated
+// run writes no file in the user's folders: a link left there could turn that write onto a system
+// file.
 //
 // The script and the filter DLL are embedded in the exe and written, for each run, to a new
 // folder of the user's temp directory, which anything running as the user can change. So
@@ -15,17 +16,17 @@
 // original effect to give back.
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
 
-use serde_json::Value;
 use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+use windows::Win32::System::Registry::{HKEY, HKEY_LOCAL_MACHINE};
 use windows::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
 use windows::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::model::FilterStatus;
-use crate::winutil::{powershell, quote, run_script, sha256};
+use crate::reg::Key;
+use crate::winutil::{powershell, quote, sha256};
 
 const SCRIPT: &str = include_str!("../native/mic-filter.ps1");
 #[cfg(apo_dll)]
@@ -40,14 +41,29 @@ fn has_mark(dll: &[u8]) -> bool {
     dll.windows(FILTER_MARK.len()).any(|w| w == FILTER_MARK)
 }
 
+fn installed_dll() -> Option<PathBuf> {
+    let dir = std::env::var_os("ProgramFiles")?;
+    Some(PathBuf::from(dir).join(r"Soundpad Improved\SoundpadImprovedApo.dll"))
+}
+
 /// Whether the DLL Windows runs is an older one than the DLL this app carries.
 fn outdated() -> bool {
-    let Some(dir) = std::env::var_os("ProgramFiles") else {
-        return false;
-    };
-    let installed = PathBuf::from(dir).join(r"Soundpad Improved\SoundpadImprovedApo.dll");
-    DLL.is_some_and(has_mark) && fs::read(installed).is_ok_and(|dll| !has_mark(&dll))
+    DLL.is_some_and(has_mark)
+        && installed_dll()
+            .and_then(|dll| fs::read(dll).ok())
+            .is_some_and(|dll| !has_mark(&dll))
 }
+
+/// The names mic-filter.ps1 gives to the same keys.
+const CLSID: &str = "{827590FA-FFF1-4967-86E6-97F259A0E755}";
+const SOUNDPAD_CLSID: &str = "{27384E53-9860-0AC3-9519-C60EBCAA2C71}";
+const EFFECT: &str = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},7";
+const COMPOSITE: &str = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},15";
+const NAME: &str = "{a45c254e-df1c-4efd-8020-67d146a850e0},2";
+const INTERFACE: &str = "{b3f8fa53-0004-438e-9003-51a46e139bfc},6";
+const CAPTURE: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Capture";
+const CABLES: [&str; 3] = ["cable", "vb-audio", "voicemeeter"];
+const ACTIVE: u32 = 1;
 
 const TAMPERED: u32 = 3; // the launcher's exit code when the script on disk is not ours
 /// mic-filter.ps1's exit codes for its known errors.
@@ -120,53 +136,56 @@ fn failed(error: &str) -> FilterStatus {
     }
 }
 
-fn parse(text: &str) -> FilterStatus {
-    let text = text.trim().trim_start_matches('\u{feff}');
-    let Ok(v) = serde_json::from_str::<Value>(text) else {
-        return failed(if text.is_empty() { "no-result" } else { text });
+fn microphones(root: HKEY, capture: &str) -> Result<FilterStatus, String> {
+    let mut status = FilterStatus {
+        ok: true,
+        ..Default::default()
     };
-    // ConvertTo-Json writes a one-item list as a plain string on some PowerShell versions.
-    let list = |k: &str| match &v[k] {
-        Value::Array(a) => a
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_string)
-            .collect(),
-        Value::String(s) => vec![s.clone()],
-        _ => Vec::new(),
-    };
-    FilterStatus {
-        ok: v["ok"].as_bool() == Some(true),
-        error: v["error"].as_str().unwrap_or_default().to_string(),
-        dll: v["dll"].as_bool() == Some(true),
-        installed: list("installed"),
-        soundpad: list("soundpad"),
-        eligible: list("eligible"),
-        outdated: false, // set by status_from
+    let capture = Key::open(root, capture)?;
+    for id in capture.children() {
+        let Some(mic) = capture
+            .child(&id)
+            .filter(|m| m.number("DeviceState") == Some(ACTIVE))
+        else {
+            continue;
+        };
+        let named = mic.child("Properties");
+        let text = |name| named.as_ref().and_then(|p| p.string(name));
+        let name = format!(
+            "{} ({})",
+            text(NAME).unwrap_or_default(),
+            text(INTERFACE).unwrap_or_default()
+        );
+        let Some(fx) = mic.child("FxProperties").filter(Key::has_values) else {
+            continue;
+        };
+        let effect = fx.string(EFFECT).unwrap_or_default();
+        let ours = effect.eq_ignore_ascii_case(CLSID);
+        let soundpad = effect.eq_ignore_ascii_case(SOUNDPAD_CLSID);
+        if ours {
+            status.installed.push(name.clone());
+        }
+        if soundpad {
+            status.soundpad.push(name.clone());
+        }
+        let lower = name.to_lowercase();
+        let cable = CABLES.iter().any(|c| lower.contains(c));
+        let free = ours || soundpad || !fx.filled(EFFECT);
+        if free && !cable && !fx.filled(COMPOSITE) {
+            status.eligible.push(name);
+        }
     }
+    Ok(status)
 }
 
-/// PowerShell running the staged script as the user, without a window.
-fn as_user(staged: &Staged, args: &str) -> Command {
-    run_script(&staged.command(args))
-}
-
-fn status_from(staged: &Staged) -> FilterStatus {
-    match as_user(staged, "-Action status").output() {
-        Ok(o) if o.status.code() == Some(TAMPERED as i32) => failed("tampered"),
-        Ok(o) => {
-            let mut status = parse(&String::from_utf8_lossy(&o.stdout));
+/// Which microphones have the filter, read in the registry.
+pub fn status() -> FilterStatus {
+    match microphones(HKEY_LOCAL_MACHINE, CAPTURE) {
+        Ok(mut status) => {
+            status.dll = installed_dll().is_some_and(|dll| dll.exists());
             status.outdated = !status.installed.is_empty() && outdated();
             status
         }
-        Err(e) => failed(&e.to_string()),
-    }
-}
-
-/// Which microphones have the filter. Runs as the user, takes about a second.
-pub fn status() -> FilterStatus {
-    match Staged::new(false) {
-        Ok(staged) => status_from(&staged),
         Err(e) => failed(&e),
     }
 }
@@ -195,7 +214,7 @@ pub fn run(action: FilterAction) -> FilterStatus {
     match run_elevated(&params) {
         None => failed("cancelled"), // the UAC prompt was declined
         Some(TAMPERED) => failed("tampered"),
-        Some(0) => status_from(&staged), // the new state, read as the user
+        Some(0) => status(), // the new state, read as the user
         Some(code) => match SCRIPT_ERRORS.iter().find(|(c, _)| *c == code) {
             Some((_, error)) => failed(error),
             None => failed(&format!("le script a échoué (code {code})")),
@@ -230,7 +249,53 @@ fn run_elevated(params: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
+
+    use serde_json::Value;
+    use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+
     use super::*;
+    use crate::reg;
+    use crate::winutil::run_script;
+
+    fn parse(text: &str) -> FilterStatus {
+        let text = text.trim().trim_start_matches('\u{feff}');
+        let Ok(v) = serde_json::from_str::<Value>(text) else {
+            return failed(if text.is_empty() { "no-result" } else { text });
+        };
+        // ConvertTo-Json writes a one-item list as a plain string on some PowerShell versions.
+        let list = |k: &str| match &v[k] {
+            Value::Array(a) => a
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect(),
+            Value::String(s) => vec![s.clone()],
+            _ => Vec::new(),
+        };
+        FilterStatus {
+            ok: v["ok"].as_bool() == Some(true),
+            error: v["error"].as_str().unwrap_or_default().to_string(),
+            dll: v["dll"].as_bool() == Some(true),
+            installed: list("installed"),
+            soundpad: list("soundpad"),
+            eligible: list("eligible"),
+            outdated: false,
+        }
+    }
+
+    /// PowerShell running the staged script as the user, without a window.
+    fn as_user(staged: &Staged, args: &str) -> Command {
+        run_script(&staged.command(args))
+    }
+
+    fn answer(staged: &Staged) -> FilterStatus {
+        let out = as_user(staged, "-Action status").output().unwrap();
+        if out.status.code() == Some(TAMPERED as i32) {
+            return failed("tampered");
+        }
+        parse(&String::from_utf8_lossy(&out.stdout))
+    }
 
     #[test]
     fn the_built_filter_carries_its_mark() {
@@ -267,13 +332,13 @@ mod tests {
     #[test]
     fn the_script_runs_only_unchanged() {
         let staged = Staged::new(false).unwrap();
-        let s = status_from(&staged);
+        let s = answer(&staged);
         assert!(
             s.error != "tampered" && s.error != "no-result",
             "the embedded script ran: {s:?}"
         );
         fs::write(&staged.script, "'{\"ok\":true}'").unwrap(); // what another program could leave there
-        assert_eq!(status_from(&staged).error, "tampered");
+        assert_eq!(answer(&staged).error, "tampered");
         let dir = staged.dir.clone();
         drop(staged);
         assert!(!dir.exists());
@@ -306,5 +371,67 @@ mod tests {
         let text = String::from_utf8_lossy(&out.stdout);
         assert!(!text.contains("hijacked"), "{text}");
         assert!(parse(&text).error != "no-result", "{text}");
+    }
+
+    #[test]
+    fn the_registry_is_read_as_the_script_reads_it() {
+        let root = format!(r"Software\Bruitage-test-{}", crate::model::new_id());
+        let mic = |id: &str, state: u32, name: &str, fx: &[(&str, &str)]| {
+            let key = format!(r"{root}\{id}");
+            reg::set_number(&key, "DeviceState", state).unwrap();
+            reg::set_string(&format!(r"{key}\Properties"), NAME, name).unwrap();
+            reg::set_string(&format!(r"{key}\Properties"), INTERFACE, "É").unwrap();
+            for (name, value) in fx {
+                reg::set_string(&format!(r"{key}\FxProperties"), name, value).unwrap();
+            }
+        };
+        let other = ("autre", "x");
+        let lower = CLSID.to_lowercase();
+        mic("1", 1, "Pris", &[(EFFECT, &lower)]);
+        mic("2", 1, "Soundpad", &[(EFFECT, SOUNDPAD_CLSID)]);
+        mic("3", 1, "Libre", &[other]);
+        mic("4", 1, "Vide", &[(EFFECT, ""), (COMPOSITE, "")]);
+        mic("5", 1, "Fabricant", &[(EFFECT, "{0}")]);
+        mic("6", 1, "Composite", &[(EFFECT, CLSID), (COMPOSITE, "{0}")]);
+        mic("7", 1, "Cable Output", &[other]);
+        mic("8", 1, "Sans effets", &[]);
+        mic("9", 4, "Débranché", &[(EFFECT, CLSID)]);
+        let found = microphones(HKEY_CURRENT_USER, &root);
+        let script = SCRIPT.replace(&format!(r"HKLM:\{CAPTURE}"), &format!(r"HKCU:\{root}"));
+        assert_ne!(script, SCRIPT);
+        let staged = Staged::new(false).unwrap();
+        fs::write(&staged.script, format!("\u{feff}{script}")).unwrap();
+        let out = run_script(&format!("& {} -Action status", quote(&staged.script)))
+            .output()
+            .unwrap();
+        reg::delete_tree(&root);
+        let found = found.unwrap();
+        assert_eq!(found.installed, ["Pris (É)", "Composite (É)"]);
+        assert_eq!(found.soundpad, ["Soundpad (É)"]);
+        assert_eq!(
+            found.eligible,
+            ["Pris (É)", "Soundpad (É)", "Libre (É)", "Vide (É)"]
+        );
+        let told = parse(&String::from_utf8_lossy(&out.stdout));
+        assert!(told.ok, "{told:?}");
+        assert_eq!(
+            (told.installed, told.soundpad, told.eligible),
+            (found.installed, found.soundpad, found.eligible)
+        );
+    }
+
+    #[test]
+    fn the_names_are_those_of_the_script() {
+        for name in [
+            CLSID,
+            SOUNDPAD_CLSID,
+            EFFECT,
+            COMPOSITE,
+            NAME,
+            INTERFACE,
+            CAPTURE,
+        ] {
+            assert!(SCRIPT.contains(&format!("{name}'")), "{name}");
+        }
     }
 }

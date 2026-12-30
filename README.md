@@ -479,7 +479,7 @@ Bruitage est écrit en Rust : [egui](https://github.com/emilk/egui) pour l'inter
 | `src/audio/ring.rs` | L'écriture dans la mémoire partagée du filtre (`native/shared.h`) |
 | `src/hotkeys.rs` | Raccourcis globaux via l'API Windows `RegisterHotKey`, toutes touches comprises |
 | `src/talk.rs` | La touche « appuyer pour parler » tenue pendant qu'un son part vers les autres |
-| `src/filter.rs` | État, installation et retrait du filtre, par `native/mic-filter.ps1` (embarqué avec la DLL) |
+| `src/filter.rs` | État du filtre, lu dans le registre ; installation et retrait, par `native/mic-filter.ps1` (embarqué avec la DLL) |
 | `src/link.rs` | Un son depuis un lien : trouvé dans la page (schema.org, puis Open Graph), téléchargé en HTTPS seulement par WinHTTP, plafonné, gardé seulement s'il se décode |
 | `src/images.rs`, `src/online.rs`, `server/` | Les images des sons, la bibliothèque entre amis et son serveur |
 | `src/reg.rs` | Lire et écrire le registre de l'utilisateur (une valeur texte ou nombre, supprimer une valeur ou une branche), pour `installer.rs` et `autostart.rs` |

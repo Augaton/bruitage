@@ -3,6 +3,13 @@
 Jusqu'à la 0.10.35, chaque push sur `main` publiait une Release : 0.3.8 était la huitième exécution
 de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un tag `v<version>`.
 
+## À venir
+
+- **Bruitage pèse moins derrière un jeu** : sa fenêtre se redessine 5 fois par seconde au lieu de 30 quand elle
+  n'est pas au premier plan, et plus du tout quand elle est réduite.
+- **Moins de mémoire** : 256 Mo de sons décodés sont gardés au plus, au lieu de 768.
+- **Démarrage plus léger** : l'état du filtre micro est lu sans lancer PowerShell.
+
 ## 0.15.0-beta.2 — 28 décembre 2026
 
 Version bêta, avec tout ce que contient la 0.15.0-beta.1.
