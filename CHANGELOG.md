@@ -3,6 +3,17 @@
 Jusqu'à la 0.10.35, chaque push sur `main` publiait une Release : 0.3.8 était la huitième exécution
 de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un tag `v<version>`.
 
+## À venir
+
+- **Les titres des sons tiennent sur deux lignes** avant d'être coupés.
+- **Suppr retire les sons sélectionnés**, après confirmation, et **Entrée enregistre** le titre d'un son.
+- **« Déjà ajouté »** remplace « Ajouter » sur les sons en ligne que tu as déjà pris.
+- **Corrigé : une recherche ne laisse plus de sons cachés dans la sélection.** « Retirer » les enlevait aussi.
+- **Corrigé : la page « Voix » ne dit plus que les autres t'entendent** quand le filtre micro manque ou doit
+  être mis à jour.
+- **Une confirmation** avant de retirer un son du serveur, ou d'oublier l'invitation en changeant de serveur.
+- **Les messages ne cachent plus** les boutons du bas, ni ceux des fenêtres ouvertes.
+
 ## 0.15.0-beta.2 — 28 décembre 2026
 
 Version bêta, avec tout ce que contient la 0.15.0-beta.1.

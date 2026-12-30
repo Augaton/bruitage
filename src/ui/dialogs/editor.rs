@@ -4,6 +4,10 @@
 
 use super::*;
 
+fn seconds(value: f32) -> String {
+    format!("{value:.1} s").replace('.', ",")
+}
+
 impl App {
     pub(super) fn editor_ui(&mut self, ctx: &Context, snap: &Snapshot, voices: &[VoiceInfo]) {
         let lib = &snap.lib;
@@ -74,11 +78,12 @@ impl App {
                     ui.set_width(448.0); // room for the scroll bar
                     ui.add_space(12.0);
                     field_label(ui, "Titre");
-                    ui.add(
+                    let title = ui.add(
                         TextEdit::singleline(&mut ed.title)
                             .char_limit(200)
                             .desired_width(f32::INFINITY),
                     );
+                    save = title.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         let (rect, _) =
@@ -110,10 +115,10 @@ impl App {
                             hint(
                                 ui,
                                 &format!(
-                                    "Début {:.1} s, fin {:.1} s : {:.1} s gardées.",
-                                    ed.start,
-                                    ed.end,
-                                    ed.end - ed.start
+                                    "Début {}, fin {} : {} gardées.",
+                                    seconds(ed.start),
+                                    seconds(ed.end),
+                                    seconds(ed.end - ed.start)
                                 ),
                             );
                             ui.add_space(6.0);
@@ -200,7 +205,7 @@ impl App {
             ui.horizontal(|ui| {
                 remove = danger(ui, "Retirer de la bibliothèque").clicked();
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    save = primary(ui, "Enregistrer").clicked();
+                    save |= primary(ui, "Enregistrer").clicked();
                     cancel = ui.button("Annuler").clicked();
                     preview |= icon_text(ui, I_PLAY, "Écouter")
                         .on_hover_text("Dans ton casque seulement")

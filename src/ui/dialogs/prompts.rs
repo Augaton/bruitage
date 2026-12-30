@@ -413,6 +413,16 @@ impl App {
                 "Ils seront ajoutés à la bibliothèque en ligne.",
                 "Partager",
             ),
+            Confirm::RemoveOnline { title, .. } => (
+                format!("Retirer « {title} » de la bibliothèque en ligne ?"),
+                "Il est effacé du serveur : tes amis ne pourront plus l’ajouter. Ta copie reste chez toi.",
+                "Retirer",
+            ),
+            Confirm::LeaveServer => (
+                "Changer de serveur ?".to_string(),
+                "Bruitage oublie l’invitation actuelle : garde-la quelque part si tu veux revenir.",
+                "Changer",
+            ),
             Confirm::Install => (
                 "Installer Bruitage ?".to_string(),
                 "Bruitage se copie dans ton profil (sans droits administrateur), s’ajoute au menu Démarrer et à la liste des applications installées, puis se relance. Les mises à jour se font alors depuis l’appli. Ta bibliothèque et tes réglages ne bougent pas ; le fichier téléchargé reste où il est, tu pourras le supprimer.",
@@ -477,6 +487,11 @@ impl App {
                     .read(|l| ids.iter().filter_map(|id| l.sound(id)).cloned().collect());
                 self.core.share_all(sounds);
                 self.selected.clear();
+            }
+            Some(Confirm::RemoveOnline { id, .. }) => self.core.online_delete(id),
+            Some(Confirm::LeaveServer) => {
+                self.core.change(|l| l.settings.library_code.clear());
+                lock(&self.core.online).items.clear();
             }
             Some(Confirm::Install) => self.core.install_app(),
             None => {}

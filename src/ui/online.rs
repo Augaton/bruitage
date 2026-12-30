@@ -4,6 +4,7 @@ use eframe::egui::{
 };
 
 use super::App;
+use super::dialogs::Confirm;
 use super::theme::*;
 use super::widgets::*;
 use crate::model::search_key;
@@ -54,8 +55,7 @@ impl App {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(14.0);
                 if ui.button("Changer de serveur").clicked() {
-                    self.core.change(|l| l.settings.library_code.clear());
-                    lock(&self.core.online).items.clear();
+                    self.confirm = Some(Confirm::LeaveServer);
                 }
                 if ui
                     .add_enabled(!loading, egui::Button::new("Actualiser"))
@@ -104,12 +104,13 @@ impl App {
                         .collect()
                 };
                 for item in &rows {
-                    self.online_row(ui, item, busy.contains(&item.id));
+                    let added = self.downloaded.1.contains(&item.title.to_lowercase());
+                    self.online_row(ui, item, busy.contains(&item.id), added);
                 }
             });
     }
 
-    fn online_row(&mut self, ui: &mut Ui, item: &Remote, busy: bool) {
+    fn online_row(&mut self, ui: &mut Ui, item: &Remote, busy: bool, added: bool) {
         let width = ui.available_width() - 14.0; // room for the floating scroll bar
         let (rect, _) = ui.allocate_exact_size(vec2(width, ROW), Sense::hover());
         ui.painter().rect_filled(rect, RADIUS, SURFACE_2);
@@ -130,7 +131,9 @@ impl App {
                 .layout(Layout::right_to_left(Align::Min)),
         );
         buttons.add_enabled_ui(!busy, |ui| {
-            if primary(ui, "Ajouter").clicked() {
+            if added {
+                ui.add_enabled(false, egui::Button::new("Déjà ajouté"));
+            } else if primary(ui, "Ajouter").clicked() {
                 self.core.online_add(item.clone());
             }
             if ui
@@ -141,7 +144,10 @@ impl App {
                 self.core.online_listen(item.clone());
             }
             if item.mine && danger(ui, "Retirer").clicked() {
-                self.core.online_delete(item.id.clone());
+                self.confirm = Some(Confirm::RemoveOnline {
+                    id: item.id.clone(),
+                    title: item.title.clone(),
+                });
             }
         });
         let buttons_left = buttons.min_rect().left();
