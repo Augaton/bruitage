@@ -241,6 +241,21 @@ fn is_newer_compares_dotted_numbers() {
 }
 
 #[test]
+fn a_beta_is_followed_by_its_release_and_never_offered() {
+    assert!(is_newer("0.15.0", "0.15.0-beta.1"));
+    assert!(is_newer("0.15.1", "0.15.0-beta.2"));
+    assert!(!is_newer("0.14.9", "0.15.0-beta.1"));
+    assert!(!is_newer("0.15.0-beta.2", "0.15.0-beta.1"));
+    assert!(!is_newer("0.15.0-beta.1", "0.14.0"));
+    assert!(is_newer_minor("0.16.0", "0.15.0-beta.1"));
+    assert!(!is_newer_minor("0.15.0", "0.15.0-beta.1"));
+    assert!(!is_newer_minor("0.15.0-beta.1", "0.14.0"));
+    for odd in ["0.15.0-beta.", "0.15.0-beta.x", "0.15.0-rc.1"] {
+        assert_eq!(release_of(odd), odd);
+    }
+}
+
+#[test]
 fn a_later_feature_release_is_told_from_a_later_build() {
     assert!(is_newer_minor("0.12.0", "0.11.9"));
     assert!(is_newer_minor("1.0.0", "0.99.9"));

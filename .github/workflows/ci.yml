@@ -35,7 +35,7 @@ jobs:
         id: version
         run: |
           if ($env:GITHUB_REF_TYPE -eq 'tag') {
-            if ($env:GITHUB_REF_NAME -notmatch '^v(\d+\.\d+\.\d+)$') { throw "Tag invalide : $env:GITHUB_REF_NAME (attendu : v1.2.3)" }
+            if ($env:GITHUB_REF_NAME -notmatch '^v(\d+\.\d+\.\d+(-beta\.\d+)?)$') { throw "Tag invalide : $env:GITHUB_REF_NAME (attendu : v1.2.3 ou v1.2.3-beta.1)" }
             $version = $Matches[1]
           } else {
             $base = (Select-String -Path Cargo.toml -Pattern '^version = "(\d+\.\d+)').Matches[0].Groups[1].Value
@@ -163,4 +163,17 @@ jobs:
           # The SHA-256 in the notes lets anyone check a download, whatever the antivirus says of it.
           $hash = (Get-FileHash "Bruitage-$v.exe" -Algorithm SHA256).Hash.ToLower()
           $notes = "SHA-256 de ``Bruitage-$v.exe`` : ``$hash``"
-          gh release create "v$v" "Bruitage-$v.exe" bruitage-server-linux-x86_64 --verify-tag --title "Bruitage $v" --notes $notes --generate-notes
+          $kind = @()
+          if ($v -like '*-beta.*') {
+            $kind = @('--prerelease', '--latest=false')
+            $notes = "Version bêta, pour essayer avant tout le monde. Bruitage ne la propose pas aux utilisateurs de la version stable.`n`n$notes"
+          }
+          $files = "Bruitage-$v.exe", 'bruitage-server-linux-x86_64'
+          gh release view "v$v" --json tagName
+          if ($LASTEXITCODE -eq 0) {
+            gh release edit "v$v" --title "Bruitage $v" --notes $notes @kind
+            if ($LASTEXITCODE -ne 0) { throw 'Release impossible à modifier' }
+            gh release upload "v$v" @files --clobber
+          } else {
+            gh release create "v$v" @files --verify-tag --title "Bruitage $v" --notes $notes --generate-notes @kind
+          }

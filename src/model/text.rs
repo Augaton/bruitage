@@ -104,17 +104,25 @@ fn version_numbers(v: &str) -> Option<Vec<u64>> {
 /// Whether `saved` ("0.12.3") is a later feature release than `current` ("0.11.7"): the first
 /// two numbers only, for the third is a build number.
 pub fn is_newer_minor(saved: &str, current: &str) -> bool {
-    match (version_numbers(saved), version_numbers(current)) {
+    match (version_numbers(saved), version_numbers(release_of(current))) {
         (Some(s), Some(c)) if s.len() >= 2 && c.len() >= 2 => s[..2] > c[..2],
         _ => false,
+    }
+}
+
+pub fn release_of(version: &str) -> &str {
+    match version.split_once("-beta.") {
+        Some((release, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => release,
+        _ => version,
     }
 }
 
 /// Whether the release `latest` ("v0.2.14") is newer than the running `current` ("0.2.13").
 /// Anything but dotted numbers is never newer.
 pub fn is_newer(latest: &str, current: &str) -> bool {
-    match (version_numbers(latest), version_numbers(current)) {
-        (Some(l), Some(c)) => l > c,
+    let release = release_of(current);
+    match (version_numbers(latest), version_numbers(release)) {
+        (Some(l), Some(c)) => l > c || (l == c && release != current),
         _ => false,
     }
 }

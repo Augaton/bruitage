@@ -3,10 +3,27 @@
 Jusqu'à la 0.10.35, chaque push sur `main` publiait une Release : 0.3.8 était la huitième exécution
 de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un tag `v<version>`.
 
-## À venir
+## 0.15.0-beta.2 — 28 décembre 2026
+
+Version bêta, avec tout ce que contient la 0.15.0-beta.1.
+
+- **Les sons longs partent tout de suite**, sans attendre que tout le fichier soit décodé.
+- **Corrigé : un double appui pendant qu'un son se charge ne le lance plus deux fois.** Il redémarre ou
+  s'arrête, selon ton réglage.
+- **Un fichier modifié sur le disque est relu** sans redémarrer Bruitage : passe la souris dessus, ou
+  joue-le une fois.
+- **Une sortie ou un micro occupé est réessayé tout seul**, et un micro ajouté qui lâche ne coupe plus ta voix.
+- **L'appli rejouée garde sa stéréo.**
+- **Copier le diagnostic**, en bas des réglages : l'état de l'audio et les dernières erreurs, à joindre à un
+  rapport de bug.
+
+## 0.15.0-beta.1 — 28 décembre 2026
+
+Version bêta : elle n'est pas proposée à ceux qui ont la version stable.
 
 - **Modificateur de voix**, avec le filtre micro : trente-deux styles (robot, démon, fantôme, mégaphone,
-  talkie-walkie, grotte…), avec leur intensité. Une page « Voix », dans le rail de gauche, avec une icône par voix. Un raccourci l'active ou le coupe. Il faut d'abord
+  talkie-walkie, grotte…), avec leur intensité. Une page « Voix », dans le rail de gauche,
+  avec une icône par voix. Un raccourci l'active ou le coupe. Il faut d'abord
   « Mettre à jour le filtre ».
 - **Serveur : un envoi ne bloque plus les autres.** La liste et l'écoute répondent pendant qu'un son
   s'écrit sur le disque.
@@ -20,15 +37,6 @@ de la CI pour la 0.3. Depuis la 0.11, une Release est publiée en poussant un ta
   Réglages, « Mettre à jour le filtre ».
 - **Moins d'écritures sur le disque** : jouer un son ne réécrit plus la bibliothèque à chaque fois, et les
   images des sons retirés du serveur sont effacées.
-- **Les sons longs partent tout de suite**, sans attendre que tout le fichier soit décodé.
-- **Corrigé : un double appui pendant qu'un son se charge ne le lance plus deux fois.** Il redémarre ou
-  s'arrête, selon ton réglage.
-- **Un fichier modifié sur le disque est relu** sans redémarrer Bruitage : passe la souris dessus, ou
-  joue-le une fois.
-- **Une sortie ou un micro occupé est réessayé tout seul**, et un micro ajouté qui lâche ne coupe plus ta voix.
-- **L'appli rejouée garde sa stéréo.**
-- **Copier le diagnostic**, en bas des réglages : l'état de l'audio et les dernières erreurs, à joindre à un
-  rapport de bug.
 
 ## 0.14 — 24 décembre 2026
 
