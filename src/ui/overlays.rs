@@ -60,12 +60,14 @@ impl App {
             ctx.request_repaint_after(d);
         }
         let (mut dismiss, mut undo) = (None, None);
-        // At the bottom of the sounds, left of the right column; at the bottom left while a
-        // dialog is open, where its buttons are not.
         let anchor = if self.dialog_open() {
-            (Align2::LEFT_BOTTOM, vec2(16.0, -16.0))
+            (Align2::CENTER_TOP, vec2(0.0, 12.0))
         } else {
-            (Align2::RIGHT_BOTTOM, vec2(-(MICRO_WIDTH + 16.0), -16.0))
+            let column = if self.full_width() { 0.0 } else { MICRO_WIDTH };
+            (
+                Align2::RIGHT_BOTTOM,
+                vec2(-(column + 16.0), -(BAR_HEIGHT + 8.0)),
+            )
         };
         egui::Area::new(Id::unique("toasts"))
             .anchor(anchor.0, anchor.1)

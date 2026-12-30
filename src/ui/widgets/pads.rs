@@ -166,8 +166,8 @@ pub enum PadAction {
 }
 
 /// A pad is its picture with the name under it, and the hotkey under the name: no card around.
-pub const PAD_HEIGHT: f32 = 120.0;
-pub const PAD_MIN_WIDTH: f32 = 96.0;
+pub const PAD_HEIGHT: f32 = 136.0;
+pub const PAD_MIN_WIDTH: f32 = 108.0;
 pub(super) const PICTURE: f32 = 80.0;
 
 /// A small label on a ground of its own, set against a corner of `anchor`'s side: over a picture
@@ -254,7 +254,7 @@ pub fn pad(ui: &mut Ui, rect: Rect, id: Id, p: &Pad, draggable: bool) -> (PadAct
         painter.rect_stroke(art, round, stroke, StrokeKind::Inside);
     }
 
-    // The name, on one line (the grid shows it whole when the pointer rests on the pad).
+    // The name, on two lines at most (the grid shows it whole when the pointer rests on the pad).
     let mut job = LayoutJob::single_section(
         p.title.to_string(),
         TextFormat {
@@ -268,13 +268,14 @@ pub fn pad(ui: &mut Ui, rect: Rect, id: Id, p: &Pad, draggable: bool) -> (PadAct
         },
     );
     job.wrap = TextWrapping {
-        max_width: rect.width() - 8.0,
-        max_rows: 1,
-        break_anywhere: true,
+        max_width: rect.width() - 4.0,
+        max_rows: 2,
+        break_anywhere: false,
         overflow_character: Some('…'),
     };
+    job.halign = egui::Align::Center;
     let name = painter.layout_job(job);
-    let name_at = pos2(rect.center().x - name.size().x / 2.0, place.bottom() + 6.0);
+    let name_at = pos2(rect.center().x, place.bottom() + 6.0);
     let line_y = name_at.y + name.size().y + 3.0;
     painter.galley(name_at, name, TEXT);
 

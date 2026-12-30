@@ -95,6 +95,14 @@ pub fn after_keeping(view: View) -> View {
     }
 }
 
+pub fn keep_shown(selected: &mut HashSet<String>, lib: &Library, visible: &[usize]) {
+    if selected.is_empty() {
+        return;
+    }
+    let shown: HashSet<&str> = visible.iter().map(|&i| lib.sounds[i].id.as_str()).collect();
+    selected.retain(|id| shown.contains(id.as_str()));
+}
+
 /// Ctrl-click: the sound goes into the selection or out of it, and starts the next range.
 pub fn toggle(selected: &mut HashSet<String>, anchor: &mut Option<String>, id: &str) {
     if !selected.remove(id) {
@@ -182,6 +190,15 @@ mod tests {
         ] {
             assert!(after_keeping(stays.clone()) == stays);
         }
+    }
+
+    #[test]
+    fn a_search_leaves_no_hidden_sound_selected() {
+        let lib = library();
+        let mut selected: HashSet<String> = ["a", "c"].map(String::from).into();
+        let shown = visible(&lib, &View::All, "alpha", Sort::Manual);
+        keep_shown(&mut selected, &lib, &shown);
+        assert_eq!(selected, HashSet::from(["c".to_string()]));
     }
 
     #[test]

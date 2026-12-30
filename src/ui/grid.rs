@@ -281,6 +281,14 @@ impl App {
         });
     }
 
+    pub(super) fn confirm_removal(&mut self) {
+        let n = self.selected.len();
+        self.confirm = Some(Confirm::RemoveSounds {
+            label: format!("{n} son{}", if n > 1 { "s" } else { "" }),
+            ids: self.selected.iter().cloned().collect(),
+        });
+    }
+
     /// What can be done to the selected sounds at once.
     /// Drawn at every frame: one pass over the library, the selection looked up in its set.
     fn selection_bar(&mut self, ui: &mut Ui, lib: &Library) {
@@ -354,11 +362,11 @@ impl App {
                     self.selected.clear();
                 }
             }
-            if danger(ui, "Retirer de la bibliothèque").clicked() {
-                self.confirm = Some(Confirm::RemoveSounds {
-                    label: format!("{n} son{plural}"),
-                    ids: self.selected.iter().cloned().collect(),
-                });
+            if danger(ui, "Retirer de la bibliothèque")
+                .on_hover_text("Suppr")
+                .clicked()
+            {
+                self.confirm_removal();
             }
             if ui.button("Désélectionner").on_hover_text("Échap").clicked() {
                 self.selected.clear();
